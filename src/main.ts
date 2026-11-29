@@ -1,0 +1,904 @@
+import { Application } from 'pixi.js';
+import { AudioEngine } from './audio/AudioEngine';
+import { BUILDINGS, FACTIONS, type CameraRotation } from './shared/constants';
+import {
+  isAtlasManifest,
+  isAudioManifest,
+  isGameData,
+  isMapData,
+  isMapIndex,
+  isScenarioDef,
+  isScenarioIndex,
+} from './shared/guards';
+import type {
+  ActiveFireInfo,
+  DiplomacyEntry,
+  FlotsamView,
+  GroundUnitSummary,
+  MainToSimMessage,
+  MapData,
+  MapIndexEntry,
+  ProjectileView,
+  SaveGameSnapshot,
+  ScenarioDef,
+  ShipSummary,
+  SimToMainMessage,
+  WarehouseInfo,
+} from './shared/types';
+import { stepCameraRotation, type IsoPoint } from './render/iso/IsoMath';
+import { AssetLoader } from './render/AssetLoader';
+import { BuildPreview } from './render/BuildPreview';
+import { CameraController } from './render/CameraController';
+import { MapRenderer } from './render/MapRenderer';
+import { ViewSync } from './render/ViewSync';
+import { WorldMirror } from './render/WorldMirror';
+import { createRenderLayers } from './render/layers/Layers';
+import { BuildMenu, type ActiveTool } from './ui/BuildMenu';
+import { DiplomacyPanel } from './ui/DiplomacyPanel';
+import { Hud } from './ui/Hud';
+import { Minimap } from './ui/Minimap';
+import { ResourceBar } from './ui/ResourceBar';
+import { downloadSnapshotJson, loadFromIndexedDb, parseImportedSnapshot, saveToIndexedDb } from './ui/SaveStorage';
+import { ScenarioPanel } from './ui/ScenarioPanel';
+import { ShipPanel } from './ui/ShipPanel';
+import { StartOverlay } from './ui/StartOverlay';
+import { StatsPanel } from './ui/StatsPanel';
+
+const WORLD_SEED = 1602;
+
+async function fetchJson(url: string): Promise<unknown> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} loading ${url}`);
+  return res.json() as Promise<unknown>;
+}
+
+async function loadMapByEntry(entry: MapIndexEntry): Promise<MapData> {
+  const raw = await fetchJson(`./${entry.file}`);
+  if (!isMapData(raw)) throw new Error(`Invalid map data in ${entry.file}`);
+  return raw;
+}
+
+async function bootstrap(): Promise<void> {
+  const hud = new Hud();
+  const resourceBar = new ResourceBar();
+  const buildMenu = new BuildMenu();
+  const diplomacyPanel = new DiplomacyPanel();
+  const statsPanel = new StatsPanel();
+  const scenarioPanel = new ScenarioPanel();
+  const shipPanel = new ShipPanel();
+  const minimap = new Minimap();
+  const startOverlay = new StartOverlay();
+  const audio = new AudioEngine();
+  const container = document.getElementById('app');
+  if (!container) throw new Error('#app container not found');
+
+  const app = new Application();
+  await app.init({
+    resizeTo: window,
+    background: 0x0d1b2a,
+    antialias: false,
+    roundPixels: true,
+  });
+  container.appendChild(app.canvas);
+
+  const layers = createRenderLayers();
+  const camera = new CameraController(app, layers.root);
+  app.stage.addChild(camera.viewport);
+
+  hud.setStatus('Lade Spieldaten, Audio & Textur-Atlanten...');
+  const [rawGameData, rawMapIndex, rawManifest, rawAudioManifest, rawScenarioIndex] = await Promise.all([
+    fetchJson('./assets/game-data.json'),
+    fetchJson('./assets/maps/index.json'),
+    fetchJson('./assets/atlases/manifest.json'),
+    fetchJson('./assets/audio/manifest.json'),
+    fetchJson('./assets/scenarios/index.json'),
+  ]);
+
+  if (!isGameData(rawGameData)) throw new Error('Invalid game-data.json');
+  if (!isMapIndex(rawMapIndex)) throw new Error('Invalid maps/index.json');
+  if (!isAtlasManifest(rawManifest)) throw new Error('Invalid atlases/manifest.json');
+  if (!isAudioManifest(rawAudioManifest)) throw new Error('Invalid audio/manifest.json');
+  if (!isScenarioIndex(rawScenarioIndex)) throw new Error('Invalid scenarios/index.json');
+  audio.setManifest(rawAudioManifest);
+
+  const assets = new AssetLoader();
+  await assets.loadCategories(rawManifest, [
+    'base',
+    'terrain',
+    'misc',
+    'buildings-sailors',
+    'buildings-pioneers',
+    'buildings-settlers',
+    'buildings-citizens',
+    'buildings-merchants',
+    'units-workers',
+    'units-ships',
+  ]);
+
+  const mapRenderer = new MapRenderer(layers, assets, rawGameData);
+  const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
+  const viewSync = new ViewSync();
+  const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
+
+  let currentMap: MapData | null = null;
+  let worldMirror: WorldMirror | null = null;
+  let buildRotation: CameraRotation = 45;
+  let hoverGrid: IsoPoint | null = null;
+  let roadDragStart: IsoPoint | null = null;
+  let pathTestStart: IsoPoint | null = null;
+  let lastPathResult: Array<[number, number]> | null = null;
+  let lastSimTick = 0;
+  let lastZoomShown = -1;
+  let buildingCount = 0;
+  let unitsDirty = false;
+  let elapsedMs = 0;
+  let currentShips: ShipSummary[] = [];
+  let currentGroundUnits: GroundUnitSummary[] = [];
+  let selectedGroundUnitId: number | null = null;
+  let currentWarehouses: WarehouseInfo[] = [];
+  let activeFires: ActiveFireInfo[] = [];
+  let activePlagues: ActiveFireInfo[] = [];
+  let currentProjectiles: ProjectileView[] = [];
+  let currentFlotsam: FlotsamView[] = [];
+  let currentDiplomacy: DiplomacyEntry[] = [];
+  let lastUnitSlots: readonly import('./render/ViewSync').InterpolatedUnitSlot[] = [];
+  let activeIslandId = 0;
+  let inspectedBuildingId: number | null = null;
+  let activeScenario: ScenarioDef | null = null;
+  let activeScenarioId = 'freeplay';
+  let nextSaveReqId = 1;
+  const pendingSaveModes = new Map<number, 'idb' | 'download'>();
+  const camCenterGrid: IsoPoint = { x: 0, y: 0 };
+
+  const applySpeed = (speed: number): void => {
+    hud.setActiveSpeedButton(speed);
+    if (speed <= 0) {
+      worker.postMessage({ type: 'PAUSE', paused: true } satisfies MainToSimMessage);
+    } else {
+      worker.postMessage({ type: 'PAUSE', paused: false } satisfies MainToSimMessage);
+      worker.postMessage({ type: 'SET_SPEED', multiplier: speed } satisfies MainToSimMessage);
+      viewSync.setSpeedMultiplier(speed);
+    }
+  };
+
+  const toggleLeftPanel = (target: 'diplomacy' | 'stats' | 'scenario'): void => {
+    const nextDiplo = target === 'diplomacy' ? !diplomacyPanel.isVisible() : false;
+    const nextStats = target === 'stats' ? !statsPanel.isVisible() : false;
+    const nextScen = target === 'scenario' ? !scenarioPanel.isVisible() : false;
+    diplomacyPanel.setVisible(nextDiplo);
+    statsPanel.setVisible(nextStats);
+    scenarioPanel.setVisible(nextScen);
+    audio.playUiSfx('flippage');
+  };
+
+  const tempGrid: IsoPoint = { x: 0, y: 0 };
+
+  const updateHudStatus = (): void => {
+    const mapName = currentMap?.name ?? '-';
+    const tiles = currentMap?.tiles.length ?? 0;
+    hud.setStatus(`UH Web | Karte: ${mapName} (${tiles} Kacheln, ${buildingCount} Objekte) | Tick: ${lastSimTick}`);
+  };
+
+  const hasBoatBuilderOnActiveIsland = (): boolean => {
+    if (!worldMirror) return false;
+    for (const b of worldMirror.buildings.values()) {
+      if (
+        b.buildingId === BUILDINGS.BOAT_BUILDER &&
+        worldMirror.grid.getIslandId(b.x, b.y) === activeIslandId
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const refreshShipPanel = (): void => {
+    shipPanel.update(currentShips, currentWarehouses, activeIslandId, hasBoatBuilderOnActiveIsland());
+  };
+
+  const refreshHoverPreview = (): void => {
+    const tool = buildMenu.getActiveTool();
+    if (!worldMirror || !hoverGrid || tool.kind === 'none') {
+      buildPreview.clearHover();
+      return;
+    }
+    const camRot = camera.getRotation();
+    if (tool.kind === 'demolish') {
+      const targetId = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
+      buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, targetId > 0, camRot);
+      return;
+    }
+    if (tool.kind === 'pathTest') {
+      buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, worldMirror.grid.isRoad(hoverGrid.x, hoverGrid.y), camRot);
+      return;
+    }
+    if (tool.buildingId === BUILDINGS.TRAIL && roadDragStart) {
+      const line = worldMirror.previewRoadLine(
+        roadDragStart.x,
+        roadDragStart.y,
+        hoverGrid.x,
+        hoverGrid.y,
+        camRot === 45 || camRot === 225,
+      );
+      buildPreview.showRoadLine(line.tiles, line.valid, camRot);
+      return;
+    }
+    const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
+    const def = rawGameData.buildings[tool.buildingId];
+    buildPreview.showSingleBuilding(
+      tool.buildingId,
+      { x: hoverGrid.x, y: hoverGrid.y, sizeX: check.sizeX, sizeY: check.sizeY, valid: check.valid, rotation: check.rotation, radius: def?.radius ?? 0 },
+      camRot,
+    );
+  };
+
+  const setTool = (tool: ActiveTool): void => {
+    buildMenu.setActiveTool(tool);
+    roadDragStart = null;
+    pathTestStart = null;
+    camera.setDragEnabled(tool.kind === 'none');
+    if (tool.kind !== 'pathTest') {
+      lastPathResult = null;
+      buildPreview.clearPath();
+    }
+    refreshHoverPreview();
+  };
+
+  const openMap = async (entry: MapIndexEntry): Promise<void> => {
+    hud.setStatus(`Lade Karte "${entry.name}"...`);
+    const mapData = await loadMapByEntry(entry);
+    currentMap = mapData;
+    worldMirror = new WorldMirror(mapData, rawGameData);
+    viewSync.clear();
+    unitsDirty = false;
+    selectedGroundUnitId = null;
+    shipPanel.setSelectedShipId(null);
+    setTool({ kind: 'none' });
+
+    const focusBounds = mapData.islands[0] ?? mapData.bounds;
+    camera.centerOnGrid((focusBounds.minX + focusBounds.maxX) * 0.5, (focusBounds.minY + focusBounds.maxY) * 0.5);
+    minimap.setMap(mapData);
+    startOverlay.syncSelections(entry.id, activeScenarioId);
+    inspectedBuildingId = null;
+    statsPanel.showInspector(null);
+    worker.postMessage({
+      type: 'INIT',
+      seed: WORLD_SEED,
+      mapData,
+      gameData: rawGameData,
+      scenario: activeScenario,
+    } satisfies MainToSimMessage);
+  };
+
+  const initialEntry = rawMapIndex.find((m) => m.id === 'development') ?? rawMapIndex[0];
+  if (!initialEntry) throw new Error('No converted maps found in maps/index.json');
+
+  const importSnapshotIntoWorker = async (snapshot: SaveGameSnapshot, label: string): Promise<void> => {
+    const entry = rawMapIndex.find((m) => m.id === snapshot.mapId);
+    if (!entry) {
+      resourceBar.showMessage(`Karte "${snapshot.mapId}" nicht gefunden.`, true);
+      return;
+    }
+    const mapData = currentMap?.id === entry.id ? currentMap : await loadMapByEntry(entry);
+    currentMap = mapData;
+    hud.setSelectedMap(entry.id);
+    worldMirror = new WorldMirror(mapData, rawGameData);
+    viewSync.clear();
+    unitsDirty = false;
+    selectedGroundUnitId = null;
+    shipPanel.setSelectedShipId(null);
+    setTool({ kind: 'none' });
+    const focusBounds = mapData.islands[0] ?? mapData.bounds;
+    camera.centerOnGrid((focusBounds.minX + focusBounds.maxX) * 0.5, (focusBounds.minY + focusBounds.maxY) * 0.5);
+    minimap.setMap(mapData);
+    worker.postMessage({ type: 'IMPORT_SAVE', snapshot, mapData, gameData: rawGameData } satisfies MainToSimMessage);
+    resourceBar.showMessage(`${label} (Tick ${snapshot.tick}) geladen.`);
+  };
+
+  const selectScenarioById = async (scenarioId: string): Promise<void> => {
+    activeScenarioId = scenarioId;
+    if (scenarioId === 'freeplay') {
+      activeScenario = null;
+      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId);
+      worker.postMessage({ type: 'SET_SCENARIO', scenario: null } satisfies MainToSimMessage);
+      return;
+    }
+    const entry = rawScenarioIndex.find((s) => s.id === scenarioId);
+    if (!entry) return;
+    const raw = await fetchJson(`./${entry.file}`);
+    if (!isScenarioDef(raw)) return;
+    activeScenario = raw;
+    startOverlay.syncSelections(raw.mapId, activeScenarioId);
+    if (currentMap?.id !== raw.mapId) {
+      const targetMap = rawMapIndex.find((m) => m.id === raw.mapId);
+      if (targetMap) {
+        hud.setSelectedMap(targetMap.id);
+        await openMap(targetMap);
+        return;
+      }
+    }
+    worker.postMessage({ type: 'SET_SCENARIO', scenario: raw } satisfies MainToSimMessage);
+  };
+
+  const hasQuickSave = (await loadFromIndexedDb().catch(() => null)) !== null;
+
+  minimap.bind({
+    onNavigateGrid: (gx, gy) => {
+      camera.centerOnGrid(gx, gy);
+    },
+  });
+
+  startOverlay.bind(rawMapIndex, rawScenarioIndex, initialEntry.id, hasQuickSave, {
+    onStartOrResume: async (mapId, scenarioId) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      if (scenarioId !== activeScenarioId) {
+        await selectScenarioById(scenarioId);
+      }
+      if (scenarioId === 'freeplay' && mapId !== currentMap?.id) {
+        const target = rawMapIndex.find((m) => m.id === mapId);
+        if (target) {
+          hud.setSelectedMap(target.id);
+          await openMap(target);
+        }
+      }
+    },
+    onLoadSaved: () => {
+      audio.unlock();
+      loadFromIndexedDb()
+        .then((snap) => {
+          if (!snap) return;
+          return importSnapshotIntoWorker(snap, 'Spielstand aus IndexedDB');
+        })
+        .catch((err: unknown) => {
+          resourceBar.showMessage(err instanceof Error ? err.message : 'Fehler beim Laden.', true);
+        });
+    },
+  });
+
+  hud.bind(rawMapIndex, initialEntry.id, {
+    onSelectMap: (mapId) => {
+      const target = rawMapIndex.find((m) => m.id === mapId);
+      if (target) openMap(target).catch((err: unknown) => console.error(err));
+    },
+    onRotateLeft: () => camera.rotateBy(-1),
+    onRotateRight: () => camera.rotateBy(1),
+    onSpeedChange: (speed) => applySpeed(speed),
+    onToggleAudio: () => audio.toggleMuted(),
+    onSaveIndexedDb: () => {
+      if (!currentMap) return;
+      const requestId = nextSaveReqId++;
+      pendingSaveModes.set(requestId, 'idb');
+      worker.postMessage({ type: 'EXPORT_SAVE', requestId, mapId: currentMap.id } satisfies MainToSimMessage);
+    },
+    onLoadIndexedDb: () => {
+      loadFromIndexedDb()
+        .then((snap) => {
+          if (!snap) {
+            resourceBar.showMessage('Kein gespeicherter Spielstand in IndexedDB gefunden.', true);
+            return;
+          }
+          return importSnapshotIntoWorker(snap, 'Spielstand aus IndexedDB');
+        })
+        .catch((err: unknown) => {
+          resourceBar.showMessage(err instanceof Error ? err.message : 'Fehler beim Laden.', true);
+        });
+    },
+    onExportJson: () => {
+      if (!currentMap) return;
+      const requestId = nextSaveReqId++;
+      pendingSaveModes.set(requestId, 'download');
+      worker.postMessage({ type: 'EXPORT_SAVE', requestId, mapId: currentMap.id } satisfies MainToSimMessage);
+    },
+    onImportJson: (jsonText) => {
+      try {
+        const snap = parseImportedSnapshot(jsonText);
+        importSnapshotIntoWorker(snap, 'JSON-Spielstand').catch((err: unknown) => {
+          resourceBar.showMessage(err instanceof Error ? err.message : 'Import fehlgeschlagen.', true);
+        });
+      } catch (err: unknown) {
+        resourceBar.showMessage(err instanceof Error ? err.message : 'Ungültiges JSON.', true);
+      }
+    },
+  });
+
+  buildMenu.bind(
+    {
+      onSelectTool: (tool) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        setTool(tool);
+      },
+      onRotateBuilding: () => {
+        audio.playUiSfx('click');
+        buildRotation = stepCameraRotation(buildRotation, 1);
+        refreshHoverPreview();
+      },
+    },
+    rawGameData,
+  );
+
+  shipPanel.bind({
+    onSelectShip: () => {
+      selectedGroundUnitId = null;
+    },
+    onFocusShip: (shipId) => {
+      const s = currentShips.find((item) => item.id === shipId);
+      if (s) camera.centerOnGrid(s.x, s.y);
+    },
+    onSelectSettlement: (islandId) => {
+      worker.postMessage({ type: 'SELECT_SETTLEMENT', islandId } satisfies MainToSimMessage);
+    },
+    onBuildShip: (unitTypeId) => {
+      if (!worldMirror) return;
+      for (const b of worldMirror.buildings.values()) {
+        if (b.buildingId === BUILDINGS.BOAT_BUILDER && worldMirror.grid.getIslandId(b.x, b.y) === activeIslandId) {
+          worker.postMessage({ type: 'BUILD_SHIP', boatBuilderId: b.id, unitTypeId } satisfies MainToSimMessage);
+          return;
+        }
+      }
+    },
+    onRepairShip: (shipId) => {
+      worker.postMessage({ type: 'REPAIR_SHIP', shipId } satisfies MainToSimMessage);
+    },
+    onSetTradeRoute: (shipId, route) => {
+      worker.postMessage({ type: 'SET_TRADE_ROUTE', shipId, route } satisfies MainToSimMessage);
+    },
+    onSetWarehouseTrade: (warehouseId, resourceId, mode, limit) => {
+      audio.playUiSfx('click');
+      worker.postMessage({
+        type: 'SET_WAREHOUSE_TRADE',
+        warehouseId,
+        resourceId,
+        mode,
+        limit,
+      } satisfies MainToSimMessage);
+    },
+  });
+
+  diplomacyPanel.bind({
+    onAction: (factionId, action) => {
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'SET_DIPLOMACY', factionId, action } satisfies MainToSimMessage);
+    },
+  });
+
+  statsPanel.bind(
+    {
+      onFocusLocation: (x, y) => {
+        camera.centerOnGrid(x, y);
+        audio.playUiSfx('click');
+      },
+      onCloseInspector: () => {
+        inspectedBuildingId = null;
+        statsPanel.showInspector(null);
+      },
+      onRepairBuilding: (buildingInstanceId) => {
+        audio.playUiSfx('build');
+        worker.postMessage({ type: 'REPAIR_BUILDING', buildingInstanceId } satisfies MainToSimMessage);
+      },
+      onRecruitSoldier: (barracksId) => {
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'RECRUIT_SOLDIER', barracksId } satisfies MainToSimMessage);
+      },
+    },
+    rawGameData,
+  );
+  resourceBar.bindPlagueFocus((x, y) => {
+    camera.centerOnGrid(x, y);
+    audio.playUiSfx('click');
+  });
+
+  scenarioPanel.bind(rawScenarioIndex, {
+    onSelectScenario: async (scenarioId) => {
+      audio.playUiSfx('flippage');
+      await selectScenarioById(scenarioId);
+    },
+  });
+
+  const btnDiploEl = document.getElementById('btn-diplomacy');
+  if (btnDiploEl) btnDiploEl.onclick = () => toggleLeftPanel('diplomacy');
+  const btnStatsEl = document.getElementById('btn-stats');
+  if (btnStatsEl) btnStatsEl.onclick = () => toggleLeftPanel('stats');
+  const btnScenarioEl = document.getElementById('btn-scenario');
+  if (btnScenarioEl) btnScenarioEl.onclick = () => toggleLeftPanel('scenario');
+
+  camera.setOnRotate((rotation) => {
+    mapRenderer.setRotation(rotation);
+    hud.setCamera(rotation, camera.getZoom());
+    buildPreview.showRoadPath(lastPathResult, rotation);
+    refreshHoverPreview();
+  });
+
+  app.canvas.addEventListener('pointermove', (e: PointerEvent) => {
+    const rect = app.canvas.getBoundingClientRect();
+    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
+    if (!hoverGrid || hoverGrid.x !== tempGrid.x || hoverGrid.y !== tempGrid.y) {
+      hoverGrid = { x: tempGrid.x, y: tempGrid.y };
+      refreshHoverPreview();
+    }
+  });
+
+  app.canvas.addEventListener('pointerdown', (e: PointerEvent) => {
+    audio.unlock();
+    const rect = app.canvas.getBoundingClientRect();
+    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
+    const gx = tempGrid.x;
+    const gy = tempGrid.y;
+    const tool = buildMenu.getActiveTool();
+
+    if (e.button === 2) {
+      if (tool.kind !== 'none') {
+        setTool({ kind: 'none' });
+        return;
+      }
+      if (selectedGroundUnitId !== null) {
+        const enemyUnit = currentGroundUnits.find(
+          (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 1.8,
+        );
+        if (enemyUnit) {
+          worker.postMessage({
+            type: 'ATTACK_GROUND_TARGET',
+            attackerUnitId: selectedGroundUnitId,
+            targetUnitId: enemyUnit.id,
+          } satisfies MainToSimMessage);
+          return;
+        }
+        const bid = worldMirror ? worldMirror.grid.getBuildingIdAt(gx, gy) : 0;
+        const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
+        const hostileBuilding =
+          b &&
+          b.ownerId > 0 &&
+          b.ownerId !== FACTIONS.PLAYER &&
+          (b.maxHp ?? 0) > 0 &&
+          currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war');
+        if (hostileBuilding && b) {
+          worker.postMessage({
+            type: 'ATTACK_GROUND_TARGET',
+            attackerUnitId: selectedGroundUnitId,
+            targetBuildingId: b.id,
+          } satisfies MainToSimMessage);
+        } else {
+          worker.postMessage({
+            type: 'MOVE_GROUND_UNIT',
+            unitId: selectedGroundUnitId,
+            targetX: gx,
+            targetY: gy,
+          } satisfies MainToSimMessage);
+        }
+        return;
+      }
+      const shipId = shipPanel.getSelectedShipId();
+      if (shipId !== null) {
+        const enemyTarget = currentShips.find(
+          (s) => s.ownerId !== FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.5,
+        );
+        if (enemyTarget) {
+          worker.postMessage({ type: 'ATTACK_SHIP', attackerShipId: shipId, targetShipId: enemyTarget.id } satisfies MainToSimMessage);
+        } else {
+          const bid = worldMirror ? worldMirror.grid.getBuildingIdAt(gx, gy) : 0;
+          const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
+          const isHostile =
+            b &&
+            b.ownerId > 0 &&
+            b.ownerId !== FACTIONS.PLAYER &&
+            (b.maxHp ?? 0) > 0 &&
+            (b.ownerId === FACTIONS.PIRATES ||
+              currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
+          if (isHostile && b) {
+            worker.postMessage({ type: 'ATTACK_BUILDING', attackerShipId: shipId, targetBuildingId: b.id } satisfies MainToSimMessage);
+          } else {
+            worker.postMessage({ type: 'MOVE_SHIP', shipId, targetX: gx, targetY: gy } satisfies MainToSimMessage);
+          }
+        }
+      }
+      return;
+    }
+    if (e.button !== 0 || !worldMirror) return;
+
+    if (tool.kind === 'none') {
+      const clickedSoldier = currentGroundUnits.find(
+        (u) => u.ownerId === FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 1.25,
+      );
+      if (clickedSoldier) {
+        selectedGroundUnitId = clickedSoldier.id;
+        shipPanel.setSelectedShipId(null);
+        inspectedBuildingId = null;
+        statsPanel.showInspector(null);
+        audio.playUiSfx('click');
+        resourceBar.showMessage(`${clickedSoldier.name} (${clickedSoldier.hp}/${clickedSoldier.maxHp} TP) — Rechtsklick zum Marschieren/Angreifen.`);
+        return;
+      }
+      const clickedShip = currentShips.find(
+        (s) => s.ownerId === FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.2,
+      );
+      if (clickedShip) {
+        selectedGroundUnitId = null;
+        shipPanel.setSelectedShipId(clickedShip.id);
+        inspectedBuildingId = null;
+        statsPanel.showInspector(null);
+        audio.playUiSfx('ships_bell');
+        resourceBar.showMessage(`${clickedShip.name} ausgewählt (Rechtsklick auf Wasser: Segeln).`);
+        return;
+      }
+      const bId = worldMirror.grid.getBuildingIdAt(gx, gy);
+      const b = bId > 0 ? worldMirror.buildings.get(bId) : undefined;
+      if (b && b.buildingId !== BUILDINGS.TRAIL) {
+        inspectedBuildingId = b.id;
+        worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: b.id } satisfies MainToSimMessage);
+        if (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId === FACTIONS.PLAYER) {
+          const iid = worldMirror.grid.getIslandId(b.x, b.y);
+          if (iid >= 0) worker.postMessage({ type: 'SELECT_SETTLEMENT', islandId: iid } satisfies MainToSimMessage);
+        }
+      } else {
+        inspectedBuildingId = null;
+        statsPanel.showInspector(null);
+      }
+      return;
+    }
+
+    if (tool.kind === 'build') {
+      if (tool.buildingId === BUILDINGS.TRAIL) {
+        roadDragStart = { x: gx, y: gy };
+        hoverGrid = { x: gx, y: gy };
+        refreshHoverPreview();
+      } else {
+        worker.postMessage({ type: 'PLACE_BUILDING', buildingId: tool.buildingId, x: gx, y: gy, rotation: buildRotation } satisfies MainToSimMessage);
+      }
+    } else if (tool.kind === 'demolish') {
+      worker.postMessage({ type: 'DEMOLISH', x: gx, y: gy } satisfies MainToSimMessage);
+    } else if (tool.kind === 'pathTest') {
+      if (!pathTestStart) {
+        pathTestStart = { x: gx, y: gy };
+        resourceBar.showMessage(`Startpunkt (${gx}, ${gy}) gewählt — Zielstraße anklicken.`);
+      } else {
+        worker.postMessage({ type: 'FIND_ROAD_PATH', startX: pathTestStart.x, startY: pathTestStart.y, endX: gx, endY: gy } satisfies MainToSimMessage);
+        pathTestStart = null;
+      }
+    }
+  });
+
+  app.canvas.addEventListener('pointerup', (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    const tool = buildMenu.getActiveTool();
+    if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && roadDragStart) {
+      const rect = app.canvas.getBoundingClientRect();
+      camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
+      const camRot = camera.getRotation();
+      worker.postMessage({
+        type: 'PLACE_ROAD_LINE',
+        startX: roadDragStart.x,
+        startY: roadDragStart.y,
+        endX: tempGrid.x,
+        endY: tempGrid.y,
+        clockwise: camRot === 45 || camRot === 225,
+      } satisfies MainToSimMessage);
+      roadDragStart = null;
+      refreshHoverPreview();
+    }
+  });
+
+  let isPausedState = false;
+  window.addEventListener('keydown', (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT')) return;
+    audio.unlock();
+
+    if (e.code === 'Escape') {
+      if (startOverlay.isVisible()) {
+        startOverlay.hide();
+        return;
+      }
+      setTool({ kind: 'none' });
+      selectedGroundUnitId = null;
+      diplomacyPanel.setVisible(false);
+      statsPanel.setVisible(false);
+      scenarioPanel.setVisible(false);
+      inspectedBuildingId = null;
+      statsPanel.showInspector(null);
+    } else if (e.code === 'KeyR' && !e.repeat) {
+      buildRotation = stepCameraRotation(buildRotation, 1);
+      refreshHoverPreview();
+    } else if (e.code === 'KeyB' && !e.repeat) {
+      buildMenu.toggleVisible();
+    } else if (e.code === 'KeyT' && !e.repeat) {
+      setTool({ kind: 'build', buildingId: BUILDINGS.TRAIL });
+    } else if (e.code === 'KeyH' && !e.repeat) {
+      setTool({ kind: 'build', buildingId: BUILDINGS.RESIDENTIAL });
+    } else if ((e.code === 'KeyX' || e.code === 'Delete') && !e.repeat) {
+      setTool({ kind: 'demolish' });
+    } else if (e.code === 'KeyK' && !e.repeat) {
+      toggleLeftPanel('stats');
+    } else if (e.code === 'KeyJ' && !e.repeat) {
+      toggleLeftPanel('scenario');
+    } else if (e.code === 'KeyU' && !e.repeat) {
+      toggleLeftPanel('diplomacy');
+    } else if (e.code === 'KeyM' && !e.repeat) {
+      hud.setAudioMuted(audio.toggleMuted());
+    } else if (e.code === 'Space' && !e.repeat) {
+      e.preventDefault();
+      isPausedState = !isPausedState;
+      applySpeed(isPausedState ? 0 : 1);
+    } else if (e.code === 'Digit1' && !e.repeat) {
+      isPausedState = false;
+      applySpeed(1);
+    } else if (e.code === 'Digit2' && !e.repeat) {
+      isPausedState = false;
+      applySpeed(2);
+    } else if (e.code === 'Digit3' && !e.repeat) {
+      isPausedState = false;
+      applySpeed(4);
+    }
+  });
+
+  worker.onmessage = (event: MessageEvent<SimToMainMessage>): void => {
+    const msg = event.data;
+    if (msg.type === 'READY') {
+      lastSimTick = msg.tick;
+      buildingCount = msg.buildings.length;
+      currentShips = msg.ships;
+      currentGroundUnits = msg.groundUnits ?? [];
+      currentWarehouses = msg.warehouses;
+      activeFires = msg.activeFires;
+      activePlagues = msg.activePlagues ?? [];
+      currentProjectiles = msg.projectiles;
+      currentFlotsam = msg.flotsam;
+      activeIslandId = msg.activeIslandId;
+      if (currentMap && worldMirror) {
+        worldMirror.applyReady(msg.buildings, msg.resources, msg.ships);
+        mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
+      }
+      resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
+      currentDiplomacy = msg.diplomacy;
+      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
+      statsPanel.update(msg.economyStats, msg.tierCounts);
+      scenarioPanel.update(msg.scenarioProgress);
+      activeScenarioId = msg.scenarioProgress.scenarioId;
+      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId);
+      if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
+      refreshShipPanel();
+      updateHudStatus();
+    } else if (msg.type === 'UNIT_SNAPSHOT') {
+      lastSimTick = msg.tick;
+      viewSync.onUnitSnapshot(msg.tick, msg.units, performance.now());
+      unitsDirty = true;
+    } else if (msg.type === 'TICK_ACK') {
+      lastSimTick = msg.tick;
+      viewSync.onTickAck(msg.tick);
+      updateHudStatus();
+    } else if (msg.type === 'STATE_DIFF') {
+      lastSimTick = msg.tick;
+      currentShips = msg.ships;
+      currentGroundUnits = msg.groundUnits ?? [];
+      currentWarehouses = msg.warehouses;
+      activeFires = msg.activeFires;
+      activePlagues = msg.activePlagues ?? [];
+      currentProjectiles = msg.projectiles;
+      currentFlotsam = msg.flotsam;
+      activeIslandId = msg.activeIslandId;
+      if (worldMirror) {
+        worldMirror.applyDiff(
+          msg.resources,
+          msg.addedBuildings,
+          msg.updatedBuildings,
+          msg.removedBuildingIds,
+          msg.claimedTiles,
+          msg.ships,
+        );
+        buildingCount = worldMirror.buildings.size;
+      }
+      mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
+      resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
+      currentDiplomacy = msg.diplomacy;
+      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
+      statsPanel.update(msg.economyStats, msg.tierCounts);
+      scenarioPanel.update(msg.scenarioProgress);
+      activeScenarioId = msg.scenarioProgress.scenarioId;
+      if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
+      audio.setMusicMood(msg.projectiles.length > 0 || msg.activeFires.length > 0 ? 'combat' : 'calm');
+
+      if (msg.soundCues && msg.soundCues.length > 0) {
+        camera.getCenterGrid(camCenterGrid);
+        const zoom = camera.getZoom();
+        const rot = camera.getRotation();
+        for (const cue of msg.soundCues) {
+          if (cue.key.startsWith('events_')) audio.playUiSfx(cue.key);
+          else audio.playSpatialSfx(cue.key, cue.x, cue.y, camCenterGrid.x, camCenterGrid.y, zoom, rot);
+        }
+      }
+      if (inspectedBuildingId !== null) {
+        worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: inspectedBuildingId } satisfies MainToSimMessage);
+      }
+
+      refreshShipPanel();
+      refreshHoverPreview();
+      updateHudStatus();
+    } else if (msg.type === 'BUILDING_INSPECTED') {
+      statsPanel.showInspector(msg.building);
+    } else if (msg.type === 'BUILD_REJECTED') {
+      audio.playUiSfx('invalid');
+      resourceBar.showRejection(msg.reason);
+    } else if (msg.type === 'PATH_RESULT') {
+      lastPathResult = msg.path;
+      buildPreview.showRoadPath(msg.path, camera.getRotation());
+      resourceBar.showMessage(
+        msg.path ? `A*-Pfad gefunden: ${msg.path.length} Wegkacheln.` : 'Kein gültiger Straßenpfad zwischen Start und Ziel.',
+        !msg.path,
+      );
+    } else if (msg.type === 'SAVE_EXPORTED') {
+      const mode = pendingSaveModes.get(msg.requestId);
+      pendingSaveModes.delete(msg.requestId);
+      if (mode === 'download') {
+        downloadSnapshotJson(msg.snapshot);
+        resourceBar.showMessage(`Spielstand als JSON exportiert (Tick ${msg.snapshot.tick}).`);
+      } else if (mode === 'idb') {
+        saveToIndexedDb(msg.snapshot)
+          .then(() => {
+            startOverlay.setHasQuickSave(true);
+            resourceBar.showMessage(`Spielstand in IndexedDB gespeichert (Tick ${msg.snapshot.tick}).`);
+          })
+          .catch((err: unknown) => {
+            resourceBar.showMessage(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.', true);
+          });
+      }
+    } else if (msg.type === 'LOAD_FAILED') {
+      resourceBar.showMessage(`Laden fehlgeschlagen: ${msg.reason}`, true);
+    }
+  };
+
+  await openMap(initialEntry);
+  hud.setCamera(camera.getRotation(), camera.getZoom());
+
+  app.ticker.add((ticker) => {
+    elapsedMs += ticker.deltaMS;
+    camera.update(ticker.deltaMS * 0.001);
+    const interpolatedUnits = viewSync.updateAtTime(performance.now());
+    lastUnitSlots = interpolatedUnits;
+    if (interpolatedUnits.length > 0 || unitsDirty) {
+      mapRenderer.renderUnits(interpolatedUnits, elapsedMs, unitsDirty);
+      unitsDirty = false;
+    }
+    const highlightUnitId = selectedGroundUnitId ?? shipPanel.getSelectedShipId();
+    let selSlot = undefined;
+    if (highlightUnitId !== null) {
+      for (let i = 0; i < interpolatedUnits.length; i++) {
+        if (interpolatedUnits[i]?.id === highlightUnitId) {
+          selSlot = interpolatedUnits[i];
+          break;
+        }
+      }
+    }
+    buildPreview.updateSelectedShipRing(
+      selSlot ? selSlot.interpX : null,
+      selSlot ? selSlot.interpY : null,
+      camera.getRotation(),
+    );
+    buildPreview.updateDisasterOverlays(activeFires, activePlagues, camera.getRotation(), elapsedMs);
+    buildPreview.updateCombatVisuals(
+      currentProjectiles,
+      currentFlotsam,
+      currentShips,
+      lastUnitSlots,
+      worldMirror?.buildings ?? null,
+      camera.getRotation(),
+      elapsedMs,
+      currentGroundUnits,
+    );
+
+    camera.getCenterGrid(camCenterGrid);
+    minimap.updateCameraCenter(camCenterGrid.x, camCenterGrid.y);
+
+    const zoom = camera.getZoom();
+    if (Math.abs(zoom - lastZoomShown) > 0.005) {
+      lastZoomShown = zoom;
+      hud.setCamera(camera.getRotation(), zoom);
+    }
+  });
+}
+
+bootstrap().catch((err: unknown) => {
+  const hud = new Hud();
+  const msg = err instanceof Error ? err.message : String(err);
+  hud.setStatus(`Initialisierungsfehler: ${msg}`);
+  console.error(err);
+});

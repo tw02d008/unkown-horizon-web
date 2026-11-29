@@ -1,0 +1,326 @@
+import { FACTIONS, RES, UNITS } from '../shared/constants';
+import { getGermanResourceName } from '../shared/deNames';
+import type { ShipSummary, TradeRouteConfig, WarehouseInfo } from '../shared/types';
+
+export interface ShipPanelCallbacks {
+  onSelectShip: (shipId: number | null) => void;
+  onFocusShip: (shipId: number) => void;
+  onSelectSettlement: (islandId: number) => void;
+  onBuildShip: (unitTypeId: number) => void;
+  onRepairShip: (shipId: number) => void;
+  onSetTradeRoute: (shipId: number, route: TradeRouteConfig) => void;
+  onSetWarehouseTrade?: (
+    warehouseId: number,
+    resourceId: number,
+    mode: 'none' | 'buy' | 'sell',
+    limit: number,
+  ) => void;
+}
+
+const TRADE_RESOURCES: readonly { id: number; label: string }[] = [
+  { id: RES.BOARDS, label: 'Bretter' },
+  { id: RES.FOOD, label: 'Nahrung' },
+  { id: RES.TOOLS, label: 'Werkzeug' },
+  { id: RES.BRICKS, label: 'Ziegel' },
+  { id: RES.TEXTILE, label: 'Textilien' },
+  { id: RES.SALT, label: 'Salz' },
+  { id: RES.LIQUOR, label: 'Spirituosen' },
+  { id: RES.MEDICAL_HERBS, label: 'Heilkräuter' },
+  { id: RES.TOBACCO_PRODUCTS, label: 'Tabakwaren' },
+  { id: RES.SWORD, label: 'Schwerter' },
+];
+
+export class ShipPanel {
+  private readonly panelEl = document.getElementById('ship-panel');
+  private readonly settlementSel = document.getElementById('settlement-select') as HTMLSelectElement | null;
+  private readonly shipSel = document.getElementById('ship-select') as HTMLSelectElement | null;
+  private readonly shipHpEl = document.getElementById('ship-hp');
+  private readonly shipStateEl = document.getElementById('ship-state');
+  private readonly shipCargoEl = document.getElementById('ship-cargo');
+  private readonly focusBtn = document.getElementById('btn-focus-ship') as HTMLButtonElement | null;
+  private readonly repairShipBtn = document.getElementById('btn-repair-ship') as HTMLButtonElement | null;
+  private readonly buildShipBtn = document.getElementById('btn-build-ship') as HTMLButtonElement | null;
+  private readonly buildFrigateBtn = document.getElementById('btn-build-frigate') as HTMLButtonElement | null;
+  private readonly stopASel = document.getElementById('trade-stop-a') as HTMLSelectElement | null;
+  private readonly stopBSel = document.getElementById('trade-stop-b') as HTMLSelectElement | null;
+  private readonly resSel = document.getElementById('trade-res') as HTMLSelectElement | null;
+  private readonly amtInput = document.getElementById('trade-amount') as HTMLInputElement | null;
+  private readonly routeToggleBtn = document.getElementById('btn-route-toggle') as HTMLButtonElement | null;
+  private readonly routeBox = document.getElementById('trade-route-box');
+  private readonly kontorTradeBox = document.getElementById('kontor-trade-box');
+  private readonly kontorResSel = document.getElementById('kontor-trade-res') as HTMLSelectElement | null;
+  private readonly kontorModeSel = document.getElementById('kontor-trade-mode') as HTMLSelectElement | null;
+  private readonly kontorLimitInput = document.getElementById('kontor-trade-limit') as HTMLInputElement | null;
+  private readonly kontorApplyBtn = document.getElementById('btn-kontor-trade-apply') as HTMLButtonElement | null;
+  private readonly kontorListEl = document.getElementById('kontor-trade-list');
+
+  private selectedShipId: number | null = null;
+  private activeIslandId = 0;
+  private ships: ShipSummary[] = [];
+  private warehouses: WarehouseInfo[] = [];
+  private callbacks: ShipPanelCallbacks | null = null;
+
+  bind(callbacks: ShipPanelCallbacks): void {
+    this.callbacks = callbacks;
+    for (const sel of [this.resSel, this.kontorResSel]) {
+      if (!sel) continue;
+      sel.replaceChildren();
+      for (const r of TRADE_RESOURCES) {
+        const opt = document.createElement('option');
+        opt.value = String(r.id);
+        opt.textContent = r.label;
+        sel.appendChild(opt);
+      }
+    }
+    if (this.kontorApplyBtn) {
+      this.kontorApplyBtn.onclick = () => this.applyKontorTrade();
+    }
+
+    if (this.settlementSel) {
+      this.settlementSel.onchange = () => {
+        if (!this.settlementSel) return;
+        const iid = Number.parseInt(this.settlementSel.value, 10);
+        if (Number.isFinite(iid)) this.callbacks?.onSelectSettlement(iid);
+      };
+    }
+
+    if (this.shipSel) {
+      this.shipSel.onchange = () => {
+        if (!this.shipSel) return;
+        const sid = Number.parseInt(this.shipSel.value, 10);
+        this.selectedShipId = Number.isFinite(sid) ? sid : null;
+        this.callbacks?.onSelectShip(this.selectedShipId);
+        this.renderDetails();
+      };
+    }
+
+    if (this.focusBtn) {
+      this.focusBtn.onclick = () => {
+        if (this.selectedShipId !== null) this.callbacks?.onFocusShip(this.selectedShipId);
+      };
+    }
+
+    if (this.buildShipBtn) {
+      this.buildShipBtn.onclick = () => this.callbacks?.onBuildShip(UNITS.HUKER_SHIP);
+    }
+
+    if (this.buildFrigateBtn) {
+      this.buildFrigateBtn.onclick = () => this.callbacks?.onBuildShip(UNITS.FRIGATE);
+    }
+
+    if (this.repairShipBtn) {
+      this.repairShipBtn.onclick = () => {
+        if (this.selectedShipId !== null) this.callbacks?.onRepairShip(this.selectedShipId);
+      };
+    }
+
+    if (this.routeToggleBtn) {
+      this.routeToggleBtn.onclick = () => this.toggleRoute();
+    }
+  }
+
+  setSelectedShipId(shipId: number | null): void {
+    this.selectedShipId = shipId;
+    if (this.shipSel && shipId !== null) {
+      this.shipSel.value = String(shipId);
+    }
+    this.renderDetails();
+  }
+
+  getSelectedShipId(): number | null {
+    return this.selectedShipId;
+  }
+
+  update(
+    allShips: ShipSummary[],
+    allWarehouses: WarehouseInfo[],
+    activeIslandId: number,
+    hasBoatBuilder: boolean,
+  ): void {
+    const ships = allShips.filter((s) => s.ownerId === FACTIONS.PLAYER);
+    const warehouses = allWarehouses.filter((w) => w.ownerId === FACTIONS.PLAYER);
+    this.ships = ships;
+    this.warehouses = warehouses;
+    this.activeIslandId = activeIslandId;
+
+    if (this.selectedShipId === null && ships[0]) {
+      this.selectedShipId = ships[0].id;
+    }
+
+    if (this.panelEl) {
+      this.panelEl.style.display = ships.length > 0 || warehouses.length > 0 ? 'flex' : 'none';
+    }
+
+    if (this.settlementSel) {
+      this.settlementSel.replaceChildren();
+      for (const w of warehouses) {
+        const opt = document.createElement('option');
+        opt.value = String(w.islandId);
+        opt.textContent = w.name;
+        if (w.islandId === activeIslandId) opt.selected = true;
+        this.settlementSel.appendChild(opt);
+      }
+      this.settlementSel.disabled = warehouses.length === 0;
+    }
+
+    if (this.shipSel) {
+      this.shipSel.replaceChildren();
+      for (const s of ships) {
+        const opt = document.createElement('option');
+        opt.value = String(s.id);
+        opt.textContent = s.name;
+        if (s.id === this.selectedShipId) opt.selected = true;
+        this.shipSel.appendChild(opt);
+      }
+    }
+
+    for (const sel of [this.stopASel, this.stopBSel]) {
+      if (!sel) continue;
+      const prev = sel.value;
+      sel.replaceChildren();
+      for (const w of warehouses) {
+        const opt = document.createElement('option');
+        opt.value = String(w.id);
+        opt.textContent = w.name;
+        sel.appendChild(opt);
+      }
+      if (prev && warehouses.some((w) => String(w.id) === prev)) {
+        sel.value = prev;
+      } else if (sel === this.stopBSel && warehouses[1]) {
+        sel.value = String(warehouses[1].id);
+      }
+    }
+
+    if (this.buildShipBtn) {
+      this.buildShipBtn.style.display = hasBoatBuilder ? 'block' : 'none';
+    }
+    if (this.buildFrigateBtn) {
+      this.buildFrigateBtn.style.display = hasBoatBuilder ? 'block' : 'none';
+    }
+
+    if (this.routeBox) {
+      this.routeBox.style.display = warehouses.length >= 2 ? 'flex' : 'none';
+    }
+    if (this.kontorTradeBox) {
+      this.kontorTradeBox.style.display = warehouses.length > 0 ? 'flex' : 'none';
+    }
+
+    this.renderDetails();
+    this.renderKontorTradeList();
+  }
+
+  private getActiveWarehouse(): WarehouseInfo | null {
+    return (
+      this.warehouses.find((w) => w.islandId === this.activeIslandId) ??
+      this.warehouses[0] ??
+      null
+    );
+  }
+
+  private applyKontorTrade(): void {
+    const wh = this.getActiveWarehouse();
+    if (!wh) return;
+    const resId = Number.parseInt(this.kontorResSel?.value ?? String(RES.BOARDS), 10);
+    const modeVal = this.kontorModeSel?.value;
+    const mode: 'none' | 'buy' | 'sell' =
+      modeVal === 'buy' || modeVal === 'sell' ? modeVal : 'none';
+    const limit = Math.max(0, Math.min(200, Number.parseInt(this.kontorLimitInput?.value ?? '15', 10) || 0));
+    if (Number.isFinite(resId)) {
+      this.callbacks?.onSetWarehouseTrade?.(wh.id, resId, mode, limit);
+    }
+  }
+
+  private renderKontorTradeList(): void {
+    if (!this.kontorListEl) return;
+    this.kontorListEl.replaceChildren();
+    const wh = this.getActiveWarehouse();
+    if (!wh?.tradeOffers) return;
+
+    for (const [k, offer] of Object.entries(wh.tradeOffers)) {
+      if (!offer || offer.mode === 'none') continue;
+      const resId = Number.parseInt(k, 10);
+      const row = document.createElement('div');
+      row.className = 'ship-row';
+      const label = document.createElement('span');
+      label.className = 'diplo-meta';
+      const prefix = offer.mode === 'sell' ? 'Verkauf' : 'Ankauf';
+      const sym = offer.mode === 'sell' ? '>' : '<';
+      label.textContent = `${prefix}: ${getGermanResourceName(resId)} ${sym} ${offer.limit}`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.textContent = '✕';
+      del.style.padding = '1px 5px';
+      del.onclick = () => this.callbacks?.onSetWarehouseTrade?.(wh.id, resId, 'none', 0);
+      row.append(label, del);
+      this.kontorListEl.appendChild(row);
+    }
+  }
+
+  private renderDetails(): void {
+    const ship = this.ships.find((s) => s.id === this.selectedShipId) ?? null;
+    if (!ship) {
+      if (this.shipHpEl) this.shipHpEl.textContent = 'TP: -';
+      if (this.shipStateEl) this.shipStateEl.textContent = 'Kein Schiff gewählt';
+      if (this.shipCargoEl) this.shipCargoEl.textContent = '-';
+      if (this.repairShipBtn) this.repairShipBtn.style.display = 'none';
+      return;
+    }
+
+    if (this.shipHpEl) {
+      const kindLabel = ship.unitTypeId === UNITS.FRIGATE ? 'Kriegsschiff' : 'Handelsschiff';
+      this.shipHpEl.textContent = `${kindLabel} · TP: ${ship.hp} / ${ship.maxHp}`;
+    }
+
+    if (this.repairShipBtn) {
+      this.repairShipBtn.style.display = ship.hp < ship.maxHp ? 'block' : 'none';
+    }
+
+    const stateLabel =
+      ship.state === 'SAILING'
+        ? 'Segelt'
+        : ship.state === 'TRADING'
+          ? 'Verlädt am Kontor'
+          : ship.tradeRoute?.enabled
+            ? 'Handelsroute aktiv'
+            : 'Vor Anker (Rechtsklick: Segeln)';
+    if (this.shipStateEl) this.shipStateEl.textContent = stateLabel;
+
+    if (this.shipCargoEl) {
+      const boards = ship.cargo[RES.BOARDS] ?? 0;
+      const food = ship.cargo[RES.FOOD] ?? 0;
+      const tools = ship.cargo[RES.TOOLS] ?? 0;
+      this.shipCargoEl.textContent = `Ladung: ${boards} Holz · ${food} Nahrung · ${tools} Werkz.`;
+    }
+
+    if (this.routeToggleBtn) {
+      const active = Boolean(ship.tradeRoute?.enabled);
+      this.routeToggleBtn.textContent = active ? 'Handelsroute stoppen' : 'Handelsroute starten';
+      this.routeToggleBtn.classList.toggle('active', active);
+    }
+  }
+
+  private toggleRoute(): void {
+    const ship = this.ships.find((s) => s.id === this.selectedShipId);
+    if (!ship || this.warehouses.length < 2) return;
+
+    const currentlyEnabled = Boolean(ship.tradeRoute?.enabled);
+    if (currentlyEnabled) {
+      this.callbacks?.onSetTradeRoute(ship.id, { enabled: false, stops: [] });
+      return;
+    }
+
+    const whA = Number.parseInt(this.stopASel?.value ?? '', 10);
+    const whB = Number.parseInt(this.stopBSel?.value ?? '', 10);
+    const resId = Number.parseInt(this.resSel?.value ?? String(RES.BOARDS), 10);
+    const amount = Math.max(1, Math.min(50, Number.parseInt(this.amtInput?.value ?? '10', 10) || 10));
+    if (!Number.isFinite(whA) || !Number.isFinite(whB) || whA === whB) return;
+
+    this.callbacks?.onSetTradeRoute(ship.id, {
+      enabled: true,
+      stops: [
+        { warehouseId: whA, resourceId: resId, mode: 'load', amount },
+        { warehouseId: whB, resourceId: resId, mode: 'unload', amount },
+      ],
+    });
+  }
+}

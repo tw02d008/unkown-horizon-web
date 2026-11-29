@@ -1,0 +1,36 @@
+{
+  "name": "unknown-horizons-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-2.0-only",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:data": "tsx scripts/build-data.ts && tsx scripts/build-scenarios-audio.ts",
+    "build:assets": "tsx scripts/build-assets.ts",
+    "etl": "npm run build:data && npm run build:assets",
+    "verify:cf-limits": "node -e \"const fs=require('fs'),path=require('path');const MAX=25*1024*1024;function walk(d){for(const f of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,f.name);if(f.isDirectory())walk(p);else{const s=fs.statSync(p).size;if(s>MAX){console.error('CF 25MiB Limit ueberschritten:',p,s);process.exit(1);}}}}walk('dist');console.log('Cloudflare 25MiB-Check OK');\""
+  },
+  "dependencies": {
+    "@pixi/tilemap": "^5.0.0",
+    "pixi-viewport": "^6.0.0",
+    "pixi.js": "^8.6.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.10.0",
+    "better-sqlite3": "^11.7.0",
+    "fast-xml-parser": "^4.5.1",
+    "free-tex-packer-core": "^0.3.2",
+    "js-yaml": "^4.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

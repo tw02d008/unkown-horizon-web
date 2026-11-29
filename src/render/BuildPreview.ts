@@ -1,0 +1,320 @@
+import { Container, Graphics, Sprite } from 'pixi.js';
+import { BUILDINGS, FACTIONS, TIER, type CameraRotation } from '../shared/constants';
+import type { ActiveFireInfo, BuildingInstanceData, FlotsamView, GameData, GroundUnitSummary, ProjectileView, ShipSummary } from '../shared/types';
+import type { AssetLoader } from './AssetLoader';
+import type { InterpolatedUnitSlot } from './ViewSync';
+import { footprintScreenCenter, getViewSpriteRotation, gridToScreen, type IsoPoint } from './iso/IsoMath';
+
+export interface PreviewTileSpan {
+  x: number;
+  y: number;
+  sizeX: number;
+  sizeY: number;
+  valid: boolean;
+  rotation: number;
+  radius: number;
+}
+
+export class BuildPreview {
+  private readonly container: Container;
+  private readonly footprintGfx = new Graphics();
+  private readonly pathGfx = new Graphics();
+  private readonly selectionGfx = new Graphics();
+  private readonly fireGfx = new Graphics();
+  private readonly combatGfx = new Graphics();
+  private readonly ghostSprite = new Sprite();
+  private readonly assets: AssetLoader;
+  private readonly gameData: GameData;
+  private readonly tempPt: IsoPoint = { x: 0, y: 0 };
+  private readonly p0: IsoPoint = { x: 0, y: 0 };
+  private readonly p1: IsoPoint = { x: 0, y: 0 };
+  private readonly p2: IsoPoint = { x: 0, y: 0 };
+  private readonly p3: IsoPoint = { x: 0, y: 0 };
+
+  constructor(overlayLayer: Container, assets: AssetLoader, gameData: GameData) {
+    this.container = overlayLayer;
+    this.assets = assets;
+    this.gameData = gameData;
+    this.ghostSprite.alpha = 0.65;
+    this.ghostSprite.visible = false;
+    this.container.addChild(
+      this.footprintGfx,
+      this.pathGfx,
+      this.selectionGfx,
+      this.fireGfx,
+      this.combatGfx,
+      this.ghostSprite,
+    );
+  }
+
+  updateCombatVisuals(
+    projectiles: readonly ProjectileView[],
+    flotsam: readonly FlotsamView[],
+    ships: readonly ShipSummary[],
+    unitSlots: readonly InterpolatedUnitSlot[],
+    buildings: ReadonlyMap<number, BuildingInstanceData> | null,
+    camRotation: CameraRotation,
+    elapsedMs: number,
+    groundUnits: readonly GroundUnitSummary[] = [],
+  ): void {
+    this.combatGfx.clear();
+
+    for (let i = 0; i < flotsam.length; i++) {
+      const f = flotsam[i];
+      if (!f) continue;
+      gridToScreen(f.x, f.y, camRotation, this.tempPt);
+      const bob = Math.sin(elapsedMs * 0.005 + f.id) * 2.5;
+      this.combatGfx
+        .rect(this.tempPt.x - 6, this.tempPt.y - 4 + bob, 12, 8)
+        .fill({ color: 0xa16207, alpha: 0.95 })
+        .stroke({ width: 1.5, color: 0xfde047, alpha: 0.9 });
+    }
+
+    for (let i = 0; i < projectiles.length; i++) {
+      const p = projectiles[i];
+      if (!p) continue;
+      gridToScreen(p.x, p.y, camRotation, this.tempPt);
+      this.combatGfx
+        .ellipse(this.tempPt.x, this.tempPt.y + 2, 4, 2)
+        .fill({ color: 0x0f172a, alpha: 0.45 })
+        .circle(this.tempPt.x, this.tempPt.y - p.arcHeight, 3.5)
+        .fill({ color: 0x1e293b, alpha: 1 })
+        .circle(this.tempPt.x - 1, this.tempPt.y - p.arcHeight - 1, 1.5)
+        .fill({ color: 0xfbbf24, alpha: 0.9 });
+    }
+
+    for (let i = 0; i < ships.length; i++) {
+      const s = ships[i];
+      if (!s || (s.hp >= s.maxHp && s.ownerId === FACTIONS.PLAYER)) continue;
+      if (s.ownerId === FACTIONS.FREE_TRADER && s.hp >= s.maxHp) continue;
+      let sx = s.x;
+      let sy = s.y;
+      for (let j = 0; j < unitSlots.length; j++) {
+        const slot = unitSlots[j];
+        if (slot && slot.id === s.id) {
+          sx = slot.interpX;
+          sy = slot.interpY;
+          break;
+        }
+      }
+      gridToScreen(sx, sy, camRotation, this.tempPt);
+      const ratio = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
+      const fillCol = s.ownerId === FACTIONS.PIRATES ? 0xef4444 : s.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : 0x22c55e;
+      this.drawHpBar(this.tempPt.x, this.tempPt.y - 44, 32, ratio, fillCol);
+    }
+
+    if (buildings) {
+      for (const b of buildings.values()) {
+        if (!b.maxHp || b.maxHp <= 0 || b.hp === undefined || b.hp >= b.maxHp) continue;
+        footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
+        const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));
+        const fillCol = b.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : b.ownerId === FACTIONS.PLAYER ? 0x22c55e : 0xf59e0b;
+        this.drawHpBar(this.tempPt.x, this.tempPt.y - 38, 36, ratio, fillCol);
+      }
+    }
+
+    for (let i = 0; i < groundUnits.length; i++) {
+      const gu = groundUnits[i];
+      if (!gu) continue;
+      let gx = gu.x;
+      let gy = gu.y;
+      for (let j = 0; j < unitSlots.length; j++) {
+        const slot = unitSlots[j];
+        if (slot && slot.id === gu.id) {
+          gx = slot.interpX;
+          gy = slot.interpY;
+          break;
+        }
+      }
+      gridToScreen(gx, gy, camRotation, this.tempPt);
+      const ratio = gu.maxHp > 0 ? Math.max(0, Math.min(1, gu.hp / gu.maxHp)) : 0;
+      const fillCol = gu.ownerId === FACTIONS.PLAYER ? 0x38bdf8 : 0xef4444;
+      this.drawHpBar(this.tempPt.x, this.tempPt.y - 34, 24, ratio, fillCol);
+    }
+  }
+
+  private drawHpBar(cx: number, topY: number, width: number, ratio: number, fillCol: number): void {
+    const barX = cx - width * 0.5;
+    this.combatGfx
+      .rect(barX - 1, topY - 1, width + 2, 6)
+      .fill({ color: 0x0f172a, alpha: 0.85 })
+      .rect(barX, topY, width * ratio, 4)
+      .fill({ color: fillCol, alpha: 0.95 });
+  }
+
+  updateDisasterOverlays(
+    fires: readonly ActiveFireInfo[],
+    plagues: readonly ActiveFireInfo[],
+    camRotation: CameraRotation,
+    elapsedMs: number,
+  ): void {
+    this.fireGfx.clear();
+    if (fires.length === 0 && plagues.length === 0) return;
+
+    const pulse = 0.4 + 0.25 * Math.sin(elapsedMs * 0.01);
+    for (let i = 0; i < fires.length; i++) {
+      const f = fires[i];
+      if (!f) continue;
+      this.drawIsoRect(this.fireGfx, f.x, f.y, f.sizeX, f.sizeY, camRotation, 0xff5500, pulse);
+      footprintScreenCenter(f.x, f.y, f.sizeX, f.sizeY, camRotation, this.tempPt);
+      this.fireGfx
+        .circle(this.tempPt.x, this.tempPt.y - 26 - Math.sin(elapsedMs * 0.014 + i) * 4, 12)
+        .fill({ color: 0xff9900, alpha: 0.78 })
+        .circle(this.tempPt.x, this.tempPt.y - 24, 6)
+        .fill({ color: 0xffe066, alpha: 0.9 });
+    }
+
+    for (let i = 0; i < plagues.length; i++) {
+      const p = plagues[i];
+      if (!p) continue;
+      this.drawIsoRect(this.fireGfx, p.x, p.y, p.sizeX, p.sizeY, camRotation, 0x65a30d, pulse * 0.85);
+      footprintScreenCenter(p.x, p.y, p.sizeX, p.sizeY, camRotation, this.tempPt);
+      const floatY = Math.sin(elapsedMs * 0.008 + i) * 4;
+      this.fireGfx
+        .circle(this.tempPt.x - 5, this.tempPt.y - 24 + floatY, 7)
+        .fill({ color: 0x84cc16, alpha: 0.72 })
+        .circle(this.tempPt.x + 6, this.tempPt.y - 30 - floatY * 0.7, 5)
+        .fill({ color: 0xbef264, alpha: 0.85 });
+    }
+  }
+
+  updateSelectedShipRing(x: number | null, y: number | null, camRotation: CameraRotation): void {
+    this.selectionGfx.clear();
+    if (x === null || y === null) return;
+    gridToScreen(x, y, camRotation, this.tempPt);
+    this.selectionGfx
+      .ellipse(this.tempPt.x, this.tempPt.y, 44, 22)
+      .stroke({ width: 2.5, color: 0xf4d35e, alpha: 0.9 });
+  }
+
+  clearHover(): void {
+    this.footprintGfx.clear();
+    this.ghostSprite.visible = false;
+  }
+
+  clearPath(): void {
+    this.pathGfx.clear();
+  }
+
+  showSingleBuilding(
+    buildingId: number,
+    span: PreviewTileSpan,
+    camRotation: CameraRotation,
+  ): void {
+    this.footprintGfx.clear();
+    const color = span.valid ? 0x44dd66 : 0xee4444;
+    this.drawIsoRect(this.footprintGfx, span.x, span.y, span.sizeX, span.sizeY, camRotation, color, 0.25);
+
+    if (span.radius > 0) {
+      footprintScreenCenter(span.x, span.y, span.sizeX, span.sizeY, camRotation, this.tempPt);
+      this.footprintGfx
+        .ellipse(this.tempPt.x, this.tempPt.y, span.radius * 32, span.radius * 16)
+        .stroke({ width: 1.5, color: 0xf4d35e, alpha: 0.55 });
+    }
+
+    const def = this.gameData.buildings[buildingId];
+    const setId =
+      (def ? def.actionsets[def.tier]?.[0]?.setId : undefined) ??
+      def?.actionsets[TIER.SAILORS]?.[0]?.setId ??
+      (def ? Object.values(def.actionsets)[0]?.[0]?.setId : undefined);
+    if (setId) {
+      const viewRot = getViewSpriteRotation(span.rotation, camRotation);
+      const tex = this.assets.resolveActionTexture(
+        this.gameData.actionSetIndex,
+        setId,
+        ['idle', 'single'],
+        viewRot,
+      );
+      if (tex) {
+        footprintScreenCenter(span.x, span.y, span.sizeX, span.sizeY, camRotation, this.tempPt);
+        this.ghostSprite.texture = tex;
+        this.ghostSprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
+        this.ghostSprite.position.set(this.tempPt.x, this.tempPt.y);
+        this.ghostSprite.tint = span.valid ? 0xb8ffcc : 0xff8888;
+        this.ghostSprite.visible = true;
+        return;
+      }
+    }
+    this.ghostSprite.visible = false;
+  }
+
+  showRoadLine(
+    tiles: readonly [number, number][],
+    valid: boolean,
+    camRotation: CameraRotation,
+  ): void {
+    this.footprintGfx.clear();
+    this.ghostSprite.visible = false;
+    const color = valid ? 0x44dd66 : 0xee4444;
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i];
+      if (tile) {
+        this.drawIsoRect(this.footprintGfx, tile[0], tile[1], 1, 1, camRotation, color, 0.32);
+      }
+    }
+  }
+
+  showDemolishCursor(gx: number, gy: number, hasTarget: boolean, camRotation: CameraRotation): void {
+    this.footprintGfx.clear();
+    this.ghostSprite.visible = false;
+    const color = hasTarget ? 0xff9f1c : 0x8d99ae;
+    this.drawIsoRect(this.footprintGfx, gx, gy, 1, 1, camRotation, color, 0.35);
+  }
+
+  showRoadPath(path: readonly [number, number][] | null, camRotation: CameraRotation): void {
+    this.pathGfx.clear();
+    if (!path || path.length === 0) return;
+
+    for (let i = 0; i < path.length; i++) {
+      const pt = path[i];
+      if (!pt) continue;
+      this.drawIsoRect(this.pathGfx, pt[0], pt[1], 1, 1, camRotation, 0x00e5ff, 0.3);
+    }
+
+    const first = path[0];
+    if (!first) return;
+    gridToScreen(first[0], first[1], camRotation, this.tempPt);
+    this.pathGfx.moveTo(this.tempPt.x, this.tempPt.y);
+    for (let i = 1; i < path.length; i++) {
+      const pt = path[i];
+      if (!pt) continue;
+      gridToScreen(pt[0], pt[1], camRotation, this.tempPt);
+      this.pathGfx.lineTo(this.tempPt.x, this.tempPt.y);
+    }
+    this.pathGfx.stroke({ width: 3, color: 0x00e5ff, alpha: 0.95 });
+  }
+
+  private drawIsoRect(
+    gfx: Graphics,
+    gx: number,
+    gy: number,
+    w: number,
+    h: number,
+    camRotation: CameraRotation,
+    color: number,
+    fillAlpha: number,
+  ): void {
+    gridToScreen(gx - 0.5, gy - 0.5, camRotation, this.p0);
+    gridToScreen(gx + w - 0.5, gy - 0.5, camRotation, this.p1);
+    gridToScreen(gx + w - 0.5, gy + h - 0.5, camRotation, this.p2);
+    gridToScreen(gx - 0.5, gy + h - 0.5, camRotation, this.p3);
+
+    gfx
+      .poly([
+        this.p0.x,
+        this.p0.y,
+        this.p1.x,
+        this.p1.y,
+        this.p2.x,
+        this.p2.y,
+        this.p3.x,
+        this.p3.y,
+      ])
+      .fill({ color, alpha: fillAlpha })
+      .stroke({ width: 2, color, alpha: 0.9 });
+  }
+}
+
+export function getPreviewBuildingAction(buildingId: number): string {
+  return buildingId === BUILDINGS.TRAIL ? 'single' : 'idle';
+}

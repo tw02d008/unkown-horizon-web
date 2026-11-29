@@ -1,0 +1,298 @@
+import { TICK_DURATION_MS } from '../shared/constants';
+import type { MainToSimMessage, SimToMainMessage } from '../shared/types';
+import { SimWorld, type MutationDiff } from './world/SimWorld';
+
+let world: SimWorld | null = null;
+let timerId: ReturnType<typeof setInterval> | null = null;
+let hadUnitsLastTick = false;
+
+function post(msg: SimToMainMessage, transfer?: Transferable[]): void {
+  if (transfer && transfer.length > 0) {
+    self.postMessage(msg, { transfer });
+  } else {
+    self.postMessage(msg);
+  }
+}
+
+function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
+  post({
+    type: 'STATE_DIFF',
+    tick: currentWorld.loop.getTick(),
+    resources: currentWorld.getSnapshotResources(),
+    activeIslandId: currentWorld.getActiveIslandId(),
+    inhabitants: currentWorld.getInhabitants(),
+    pioneers: currentWorld.getPioneerCount(),
+    tierCounts: currentWorld.getTierCounts(),
+    activeFires: currentWorld.getActiveFires(),
+    activePlagues: currentWorld.getActivePlagues(),
+    settlementCount: currentWorld.settledIslands.size,
+    warehouses: currentWorld.getWarehouseSummaries(),
+    ships: currentWorld.getShipSummaries(),
+    groundUnits: currentWorld.getGroundUnitSummaries(),
+    diplomacy: currentWorld.getDiplomacyEntries(),
+    diplomaticEvents: currentWorld.getDiplomaticEvents(),
+    projectiles: currentWorld.getProjectileViews(),
+    flotsam: currentWorld.getFlotsamViews(),
+    economyStats: currentWorld.getEconomyStats(),
+    scenarioProgress: currentWorld.getScenarioProgress(),
+    soundCues: currentWorld.drainSoundCues(),
+    addedBuildings: diff.addedBuildings,
+    updatedBuildings: diff.updatedBuildings,
+    removedBuildingIds: diff.removedBuildingIds,
+    claimedTiles: diff.claimedTiles,
+  });
+}
+
+function emitReady(currentWorld: SimWorld): void {
+  post({
+    type: 'READY',
+    tick: currentWorld.loop.getTick(),
+    resources: currentWorld.getSnapshotResources(),
+    activeIslandId: currentWorld.getActiveIslandId(),
+    inhabitants: currentWorld.getInhabitants(),
+    pioneers: currentWorld.getPioneerCount(),
+    tierCounts: currentWorld.getTierCounts(),
+    activeFires: currentWorld.getActiveFires(),
+    activePlagues: currentWorld.getActivePlagues(),
+    buildings: currentWorld.getAllBuildings(),
+    warehouses: currentWorld.getWarehouseSummaries(),
+    ships: currentWorld.getShipSummaries(),
+    groundUnits: currentWorld.getGroundUnitSummaries(),
+    settlementCount: currentWorld.settledIslands.size,
+    diplomacy: currentWorld.getDiplomacyEntries(),
+    diplomaticEvents: currentWorld.getDiplomaticEvents(),
+    projectiles: currentWorld.getProjectileViews(),
+    flotsam: currentWorld.getFlotsamViews(),
+    economyStats: currentWorld.getEconomyStats(),
+    scenarioProgress: currentWorld.getScenarioProgress(),
+  });
+}
+
+function restartTimer(speedMultiplier: number): void {
+  if (timerId !== null) clearInterval(timerId);
+  const speed = Math.max(0.25, speedMultiplier);
+  timerId = setInterval(() => {
+    if (!world) return;
+    const step = world.stepTick();
+    if (step.unitSnapshot.length > 0 || hadUnitsLastTick) {
+      hadUnitsLastTick = step.unitSnapshot.length > 0;
+      post(
+        { type: 'UNIT_SNAPSHOT', tick: step.tick, units: step.unitSnapshot },
+        [step.unitSnapshot.buffer],
+      );
+    }
+    const fires = world.getActiveFires();
+    const plagues = world.getActivePlagues();
+    if (step.stateChanged || ((fires.length > 0 || plagues.length > 0) && step.tick % 4 === 0)) {
+      emitDiff(world, {
+        addedBuildings: step.addedBuildings,
+        updatedBuildings: step.updatedBuildings,
+        removedBuildingIds: step.removedBuildingIds,
+        claimedTiles: step.claimedTiles,
+      });
+    }
+    post({ type: 'TICK_ACK', tick: step.tick });
+  }, TICK_DURATION_MS / speed);
+}
+
+self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
+  const msg = event.data;
+  switch (msg.type) {
+    case 'INIT': {
+      world = new SimWorld(msg.seed, msg.mapData, msg.gameData, false, msg.scenario ?? null);
+      hadUnitsLastTick = false;
+      emitReady(world);
+      restartTimer(1);
+      break;
+    }
+    case 'SET_SCENARIO': {
+      if (!world) return;
+      world.setScenario(msg.scenario);
+      emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      break;
+    }
+    case 'INSPECT_BUILDING': {
+      if (!world) return;
+      post({ type: 'BUILDING_INSPECTED', building: world.inspectBuilding(msg.buildingInstanceId) });
+      break;
+    }
+    case 'PLACE_BUILDING': {
+      if (!world) return;
+      const res = world.placeBuilding(msg.buildingId, msg.x, msg.y, msg.rotation);
+      if (res.ok) emitDiff(world, res.diff);
+      else post({ type: 'BUILD_REJECTED', buildingId: msg.buildingId, reason: res.reason });
+      break;
+    }
+    case 'PLACE_ROAD_LINE': {
+      if (!world) return;
+      const res = world.placeRoadLine(msg.startX, msg.startY, msg.endX, msg.endY, msg.clockwise);
+      if (res.ok) emitDiff(world, res.diff);
+      else post({ type: 'BUILD_REJECTED', buildingId: 15, reason: res.reason });
+      break;
+    }
+    case 'DEMOLISH': {
+      if (!world) return;
+      const res = world.demolishAt(msg.x, msg.y);
+      if (res.ok) emitDiff(world, res.diff);
+      else post({ type: 'BUILD_REJECTED', buildingId: 0, reason: res.reason });
+      break;
+    }
+    case 'FIND_ROAD_PATH': {
+      if (!world) return;
+      const path = world.pathfinder.findRoadPath(world.grid, msg.startX, msg.startY, msg.endX, msg.endY);
+      post({ type: 'PATH_RESULT', path });
+      break;
+    }
+    case 'MOVE_SHIP': {
+      if (!world) return;
+      if (world.moveShip(msg.shipId, msg.targetX, msg.targetY)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'BUILD_SHIP': {
+      if (!world) return;
+      const res = world.buildShip(msg.boatBuilderId, msg.unitTypeId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      } else {
+        post({ type: 'BUILD_REJECTED', buildingId: 12, reason: res.reason });
+      }
+      break;
+    }
+    case 'REPAIR_SHIP': {
+      if (!world) return;
+      if (world.repairShip(msg.shipId)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'ATTACK_SHIP': {
+      if (!world) return;
+      if (world.attackShip(msg.attackerShipId, msg.targetShipId)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'ATTACK_BUILDING': {
+      if (!world) return;
+      if (world.attackBuilding(msg.attackerShipId, msg.targetBuildingId)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'REPAIR_BUILDING': {
+      if (!world) return;
+      const diff = world.repairBuilding(msg.buildingInstanceId);
+      if (diff) emitDiff(world, diff);
+      break;
+    }
+    case 'RECRUIT_SOLDIER': {
+      if (!world) return;
+      const res = world.recruitSoldier(msg.barracksId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      } else {
+        post({ type: 'BUILD_REJECTED', buildingId: 53, reason: res.reason });
+      }
+      break;
+    }
+    case 'MOVE_GROUND_UNIT': {
+      if (!world) return;
+      if (world.moveGroundUnit(msg.unitId, msg.targetX, msg.targetY)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'ATTACK_GROUND_TARGET': {
+      if (!world) return;
+      if (world.attackWithGroundUnit(msg.attackerUnitId, msg.targetUnitId, msg.targetBuildingId)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'SET_TRADE_ROUTE': {
+      if (!world) return;
+      if (world.setShipTradeRoute(msg.shipId, msg.route)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'SET_WAREHOUSE_TRADE': {
+      if (!world) return;
+      if (world.setWarehouseTrade(msg.warehouseId, msg.resourceId, msg.mode, msg.limit)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'SELECT_SETTLEMENT': {
+      if (!world) return;
+      world.setActiveIslandId(msg.islandId);
+      emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      break;
+    }
+    case 'PAUSE': {
+      world?.loop.setPaused(msg.paused);
+      break;
+    }
+    case 'SET_SPEED': {
+      restartTimer(msg.multiplier);
+      break;
+    }
+    case 'EXPORT_SAVE': {
+      if (!world) return;
+      const snapshot = world.exportSnapshot(msg.mapId);
+      post({ type: 'SAVE_EXPORTED', requestId: msg.requestId, snapshot });
+      break;
+    }
+    case 'IMPORT_SAVE': {
+      try {
+        world = SimWorld.fromSnapshot(msg.snapshot, msg.mapData, msg.gameData);
+        hadUnitsLastTick = false;
+        emitReady(world);
+        restartTimer(1);
+      } catch (err) {
+        post({ type: 'LOAD_FAILED', reason: err instanceof Error ? err.message : String(err) });
+      }
+      break;
+    }
+    case 'TRIGGER_FIRE': {
+      if (!world) return;
+      const res = world.triggerFire(msg.buildingInstanceId);
+      if (res.updatedBuildings.length > 0) {
+        emitDiff(world, {
+          addedBuildings: [],
+          updatedBuildings: res.updatedBuildings,
+          removedBuildingIds: [],
+          claimedTiles: [],
+        });
+      }
+      break;
+    }
+    case 'TRIGGER_PLAGUE': {
+      if (!world) return;
+      const res = world.triggerPlague(msg.buildingInstanceId);
+      if (res.updatedBuildings.length > 0) {
+        emitDiff(world, {
+          addedBuildings: [],
+          updatedBuildings: res.updatedBuildings,
+          removedBuildingIds: [],
+          claimedTiles: [],
+        });
+      }
+      break;
+    }
+    case 'SET_DIPLOMACY': {
+      if (!world) return;
+      if (world.setDiplomacyAction(msg.factionId, msg.action)) {
+        emitDiff(world, {
+          addedBuildings: [],
+          updatedBuildings: [],
+          removedBuildingIds: [],
+          claimedTiles: [],
+        });
+      }
+      break;
+    }
+  }
+};

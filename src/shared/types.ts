@@ -1,0 +1,685 @@
+export interface ResourceDef {
+  id: number;
+  name: string;
+  value: number | null;
+  tradeable: boolean;
+  shownInInventory: boolean;
+}
+
+export interface TierDef {
+  level: number;
+  name: string;
+  taxIncome: number;
+  inhabitantsMax: number;
+}
+
+export interface ProductionLineDef {
+  id: string;
+  time: number;
+  produces: Array<[number, number]>;
+  consumes: Array<[number, number]>;
+  level?: number[];
+  enabledByDefault?: boolean;
+  changesAnimation?: boolean;
+}
+
+export interface StorageDef {
+  type: 'SettlementStorage' | 'SlotsStorage' | 'PositiveSizedSlotStorage' | 'PositiveTotalNumSlotsStorage';
+  slotSizes?: Record<number, number>;
+  limit?: number;
+  slotNum?: number;
+}
+
+export interface ActionSetChoice {
+  setId: string;
+  weight: number;
+}
+
+export interface BuildingDef {
+  id: number;
+  key: string;
+  name: string | Record<number, string>;
+  baseclass: string;
+  radius: number;
+  cost: number;
+  costInactive: number;
+  sizeX: number;
+  sizeY: number;
+  inhabitants: number;
+  tooltipText: string | null;
+  tier: number;
+  buildingCosts: Record<number, number>;
+  showStatusIcons: boolean;
+  translucent: boolean;
+  health: number;
+  storage: StorageDef | null;
+  productionLines: ProductionLineDef[];
+  collectors: Record<number, number>;
+  fieldBuilder: number | null;
+  depositResources: Record<number, { minAmount: number; maxAmount: number }>;
+  actionsets: Record<number, ActionSetChoice[]>;
+}
+
+export interface UnitDef {
+  id: number;
+  key: string;
+  name: string;
+  baseclass: string;
+  radius: number;
+  velocity: number;
+  health: number;
+  storage: StorageDef | null;
+  actionsets: Record<number, ActionSetChoice[]>;
+}
+
+export interface AnimSequence {
+  durationMs: number;
+  frames: string[];
+}
+
+export type ActionSetMap = Record<string, Record<string, Record<number, AnimSequence>>>;
+export type TileSetMap = Record<string, Record<string, Record<number, AnimSequence>>>;
+
+export interface BuildMenuGroup {
+  title: string;
+  buildings: number[];
+}
+
+export interface BuildMenuTab {
+  id: string;
+  icon: string;
+  headline?: string;
+  helptext?: string;
+  groups: BuildMenuGroup[];
+}
+
+export interface BalanceData {
+  values: Record<string, number>;
+  startResources: Record<number, number>;
+  playerStartRes: Record<number, number>;
+  storageBuildingCapacity: Record<number, number>;
+}
+
+export interface GameData {
+  version: string;
+  resources: Record<number, ResourceDef>;
+  tiers: TierDef[];
+  tileSets: Record<number, string[]>;
+  groundClasses: Record<number, string[]>;
+  relatedBuildings: Array<{ building: number; relatedBuilding: number; showInMenu: boolean }>;
+  balance: BalanceData;
+  buildings: Record<number, BuildingDef>;
+  units: Record<number, UnitDef>;
+  buildMenuPerTier: BuildMenuTab[];
+  buildMenuPerType: BuildMenuTab[];
+  actionSetIndex: ActionSetMap;
+  tileSetIndex: TileSetMap;
+}
+
+/** Compact tuple: [x, y, groundId, actionId, rotation, islandId] */
+export type MapTileTuple = [number, number, number, string, number, number];
+
+export interface IslandInfo {
+  id: number;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  tileCount: number;
+}
+
+export interface MapData {
+  id: string;
+  name: string;
+  properties: Record<string, string>;
+  bounds: {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    width: number;
+    height: number;
+  };
+  islands: IslandInfo[];
+  tiles: MapTileTuple[];
+}
+
+export interface MapIndexEntry {
+  id: string;
+  name: string;
+  file: string;
+  width: number;
+  height: number;
+  tileCount: number;
+  islandCount: number;
+  properties: Record<string, string>;
+}
+
+export interface AtlasManifest {
+  version: string;
+  categories: Record<string, string[]>;
+}
+
+export interface BuildingInstanceData {
+  readonly id: number;
+  readonly buildingId: number;
+  readonly x: number;
+  readonly y: number;
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly rotation: number;
+  actionSetId: string;
+  action: string;
+  level: number;
+  readonly ownerId: number;
+  hp?: number;
+  maxHp?: number;
+}
+
+export interface WarehouseTradeOffer {
+  mode: 'none' | 'buy' | 'sell';
+  limit: number;
+}
+
+export interface WarehouseInfo {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly islandId: number;
+  readonly name: string;
+  readonly x: number;
+  readonly y: number;
+  tradeOffers?: Record<number, WarehouseTradeOffer>;
+}
+
+export type DiplomaticStance = 'war' | 'neutral' | 'trade' | 'alliance';
+export type FactionKind = 'human' | 'ai' | 'trader' | 'pirate';
+
+export interface DiplomaticRelationRecord {
+  factionA: number;
+  factionB: number;
+  stance: DiplomaticStance;
+  reputation: number;
+}
+
+export interface DiplomacyEntry {
+  readonly factionId: number;
+  readonly name: string;
+  readonly kind: FactionKind;
+  readonly stanceWithPlayer: DiplomaticStance;
+  readonly reputation: number;
+  readonly gold: number;
+  readonly inhabitants: number;
+  readonly islands: number;
+}
+
+export interface DiplomaticEvent {
+  readonly tick: number;
+  readonly text: string;
+}
+
+export interface SavedAiState {
+  gold: number;
+  decisionCooldown: number;
+  targetIslandId: number;
+  lastBuildTick: number;
+}
+
+export interface SavedDiplomacyState {
+  relations: DiplomaticRelationRecord[];
+}
+
+export interface TradeRouteStop {
+  warehouseId: number;
+  resourceId: number;
+  mode: 'load' | 'unload';
+  amount: number;
+}
+
+export interface TradeRouteConfig {
+  enabled: boolean;
+  stops: TradeRouteStop[];
+}
+
+export interface ShipSummary {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly unitTypeId: number;
+  readonly name: string;
+  readonly x: number;
+  readonly y: number;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly state: string;
+  readonly cargo: Record<number, number>;
+  readonly tradeRoute: TradeRouteConfig | null;
+}
+
+export interface GroundUnitSummary {
+  readonly id: number;
+  readonly ownerId: number;
+  readonly unitTypeId: number;
+  readonly name: string;
+  readonly x: number;
+  readonly y: number;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly state: string;
+}
+
+export interface SavedGroundUnitState {
+  id: number;
+  ownerId: number;
+  unitTypeId: number;
+  name: string;
+  x: number;
+  y: number;
+  facingDeg: number;
+  state: 'IDLE' | 'MARCHING' | 'FIGHTING';
+  actionCode: number;
+  hp: number;
+  maxHp: number;
+  attackCooldown: number;
+  isAttackingTicks: number;
+  targetUnitId: number;
+  targetBuildingId: number;
+  path: Array<[number, number]>;
+  pathIndex: number;
+  stepFromX: number;
+  stepFromY: number;
+  stepToX: number;
+  stepToY: number;
+  stepProgress: number;
+  stepDuration: number;
+}
+
+export interface ProjectileView {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly arcHeight: number;
+}
+
+export interface FlotsamView {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly gold: number;
+  readonly cargo: Record<number, number>;
+}
+
+export interface SavedProjectileState {
+  id: number;
+  sourceOwnerId: number;
+  targetShipId: number;
+  targetKind?: 'ship' | 'building';
+  targetBuildingId?: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  progress: number;
+  durationTicks: number;
+  damage: number;
+}
+
+export interface AudioManifest {
+  version: string;
+  music: {
+    calm: string[];
+    combat: string[];
+    menu: string[];
+  };
+  sounds: Record<string, string>;
+}
+
+export interface ScenarioConditionDef {
+  type: string;
+  arguments: Array<number | string>;
+}
+
+export interface ScenarioLogbookPage {
+  headline: string;
+  message: string;
+  task: string;
+  paragraphs: string[];
+}
+
+export interface ScenarioActionDef {
+  type: 'logbook' | 'set_var' | 'win' | 'lose';
+  page?: ScenarioLogbookPage;
+  varName?: string;
+  varValue?: number;
+}
+
+export interface ScenarioEventDef {
+  id: string;
+  conditions: ScenarioConditionDef[];
+  actions: ScenarioActionDef[];
+}
+
+export interface ScenarioDef {
+  id: string;
+  name: string;
+  description: string;
+  difficulty: string;
+  mapId: string;
+  events: ScenarioEventDef[];
+}
+
+export interface ScenarioIndexEntry {
+  id: string;
+  name: string;
+  difficulty: string;
+  mapId: string;
+  file: string;
+  description: string;
+}
+
+export interface ScenarioProgressView {
+  scenarioId: string;
+  scenarioName: string;
+  status: 'freeplay' | 'active' | 'won' | 'lost';
+  currentHeadline: string;
+  currentTask: string;
+  logEntries: Array<{ tick: number; headline: string; message: string; task: string }>;
+}
+
+export interface SavedScenarioState {
+  scenarioId: string;
+  scenarioName: string;
+  status: 'freeplay' | 'active' | 'won' | 'lost';
+  vars: Record<string, number>;
+  firedEventIds: string[];
+  entries: Array<{ tick: number; headline: string; message: string; task: string }>;
+  currentHeadline: string;
+  currentTask: string;
+}
+
+export interface BottleneckWarning {
+  readonly buildingId: number;
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+  readonly reason: 'NO_ROAD' | 'MISSING_INPUT' | 'STORAGE_FULL';
+  readonly missingResId?: number;
+}
+
+export interface EconomyStats {
+  readonly incomePerMin: number;
+  readonly upkeepPerMin: number;
+  readonly netBalancePerMin: number;
+  readonly buildingCount: number;
+  readonly activeProducers: number;
+  readonly bottlenecks: BottleneckWarning[];
+}
+
+export interface BuildingInspectorInfo {
+  readonly id: number;
+  readonly buildingId: number;
+  readonly name: string;
+  readonly level: number;
+  readonly x: number;
+  readonly y: number;
+  readonly inhabitants: number;
+  readonly happiness: number;
+  readonly producing: boolean;
+  readonly progressRatio: number;
+  readonly storage: Record<number, number>;
+  readonly ownerId: number;
+  readonly onFire: boolean;
+  readonly plagued: boolean;
+  readonly hp: number;
+  readonly maxHp: number;
+}
+
+export interface SoundEventCue {
+  readonly key: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface SavedFlotsamState {
+  id: number;
+  x: number;
+  y: number;
+  gold: number;
+  cargo: Record<number, number>;
+  ttlTicks: number;
+}
+
+export interface ActiveFireInfo {
+  readonly buildingId: number;
+  readonly x: number;
+  readonly y: number;
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly ticksRemaining: number;
+}
+
+export interface SavedEconBuildingState {
+  id: number;
+  progressTicks: number;
+  totalTicks: number;
+  producing: boolean;
+  activeLineIndex: number;
+  storage: Record<number, number>;
+  happiness: number;
+  inhabitants: number;
+  foodTicksLeft: number;
+  needTicksLeft: Record<number, number>;
+  communitySatisfied: boolean;
+  taxTicks: number;
+  onFire: boolean;
+  fireTicksRemaining: number;
+  diseaseTicksRemaining: number;
+}
+
+export interface SavedCollectorState {
+  id: number;
+  unitTypeId: number;
+  homeBuildingId: number;
+  x: number;
+  y: number;
+  capacity: number;
+  state: 'IDLE' | 'MOVE_TO_TARGET' | 'WORK_AT_TARGET' | 'MOVE_HOME';
+  waitTicksLeft: number;
+  workTicksLeft: number;
+  targetBuildingId: number;
+  carryResource: number;
+  carryAmount: number;
+  requestedResId: number;
+  facingDeg: number;
+  actionCode: number;
+  path: Array<[number, number]>;
+  pathIndex: number;
+  stepFromX: number;
+  stepFromY: number;
+  stepToX: number;
+  stepToY: number;
+  stepProgress: number;
+  stepDuration: number;
+}
+
+export interface SavedShipState {
+  id: number;
+  ownerId?: number;
+  unitTypeId?: number;
+  name: string;
+  x: number;
+  y: number;
+  facingDeg: number;
+  state: 'IDLE' | 'SAILING' | 'TRADING';
+  actionCode: number;
+  cargo: Record<number, number>;
+  tradeRoute: TradeRouteConfig | null;
+  routeStopIndex: number;
+  tradeWaitTicks: number;
+  patrolWaypoints?: Array<[number, number]>;
+  patrolIndex?: number;
+  raidCooldown?: number;
+  hp?: number;
+  maxHp?: number;
+  attackCooldown?: number;
+  isFiringTicks?: number;
+  attackTargetShipId?: number;
+  attackTargetBuildingId?: number;
+  path: Array<[number, number]>;
+  pathIndex: number;
+  stepFromX: number;
+  stepFromY: number;
+  stepToX: number;
+  stepToY: number;
+  stepProgress: number;
+  stepDuration: number;
+}
+
+export interface SaveGameSnapshot {
+  version: 1;
+  savedAtIso?: string;
+  mapId: string;
+  seed: number;
+  prngState: number;
+  tick: number;
+  paused: boolean;
+  activeIslandId: number;
+  nextInstanceId: number;
+  nextShipId: number;
+  nextCollectorId: number;
+  walletGold: number;
+  settledIslands: number[];
+  settlements: Array<{ islandId: number; resources: Record<number, number> }>;
+  warehouses: WarehouseInfo[];
+  claimedTiles: Array<[number, number]>;
+  buildings: BuildingInstanceData[];
+  econStates: SavedEconBuildingState[];
+  collectors: SavedCollectorState[];
+  ships: SavedShipState[];
+  disasterCheckCounter: number;
+  plagueCheckCounter?: number;
+  diplomacy?: SavedDiplomacyState;
+  aiState?: SavedAiState;
+  settlementOwners?: Array<{ islandId: number; ownerId: number }>;
+  projectiles?: SavedProjectileState[];
+  flotsam?: SavedFlotsamState[];
+  towerCooldowns?: Array<{ buildingId: number; cooldown: number }>;
+  nextProjectileId?: number;
+  nextFlotsamId?: number;
+  groundUnits?: SavedGroundUnitState[];
+  nextGroundUnitId?: number;
+  scenarioState?: SavedScenarioState;
+}
+
+export type BuildRejectionReason =
+  | 'NO_ISLAND'
+  | 'UNFIT_TILE'
+  | 'NO_COAST'
+  | 'NO_DEPOSIT'
+  | 'NO_SETTLEMENT'
+  | 'ISLAND_ALREADY_SETTLED'
+  | 'ONLY_NEAR_SHIP'
+  | 'NO_BOAT_BUILDER'
+  | 'BLOCKED'
+  | 'INSUFFICIENT_RESOURCES'
+  | 'UNKNOWN_BUILDING'
+  | 'NOT_TEARABLE';
+
+export type MainToSimMessage =
+  | { type: 'INIT'; seed: number; mapData: MapData; gameData: GameData; scenario?: ScenarioDef | null }
+  | { type: 'SET_SCENARIO'; scenario: ScenarioDef | null }
+  | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
+  | { type: 'PLACE_BUILDING'; buildingId: number; x: number; y: number; rotation: number }
+  | { type: 'PLACE_ROAD_LINE'; startX: number; startY: number; endX: number; endY: number; clockwise: boolean }
+  | { type: 'DEMOLISH'; x: number; y: number }
+  | { type: 'FIND_ROAD_PATH'; startX: number; startY: number; endX: number; endY: number }
+  | { type: 'MOVE_SHIP'; shipId: number; targetX: number; targetY: number }
+  | { type: 'BUILD_SHIP'; boatBuilderId: number; unitTypeId?: number }
+  | { type: 'REPAIR_SHIP'; shipId: number }
+  | { type: 'ATTACK_SHIP'; attackerShipId: number; targetShipId: number }
+  | { type: 'ATTACK_BUILDING'; attackerShipId: number; targetBuildingId: number }
+  | { type: 'REPAIR_BUILDING'; buildingInstanceId: number }
+  | { type: 'RECRUIT_SOLDIER'; barracksId: number }
+  | { type: 'MOVE_GROUND_UNIT'; unitId: number; targetX: number; targetY: number }
+  | { type: 'ATTACK_GROUND_TARGET'; attackerUnitId: number; targetUnitId?: number; targetBuildingId?: number }
+  | { type: 'SET_TRADE_ROUTE'; shipId: number; route: TradeRouteConfig }
+  | {
+      type: 'SET_WAREHOUSE_TRADE';
+      warehouseId: number;
+      resourceId: number;
+      mode: 'none' | 'buy' | 'sell';
+      limit: number;
+    }
+  | { type: 'SELECT_SETTLEMENT'; islandId: number }
+  | { type: 'SET_SPEED'; multiplier: number }
+  | { type: 'PAUSE'; paused: boolean }
+  | { type: 'EXPORT_SAVE'; requestId: number; mapId: string }
+  | { type: 'IMPORT_SAVE'; snapshot: SaveGameSnapshot; mapData: MapData; gameData: GameData }
+  | { type: 'TRIGGER_FIRE'; buildingInstanceId?: number }
+  | { type: 'TRIGGER_PLAGUE'; buildingInstanceId?: number }
+  | {
+      type: 'SET_DIPLOMACY';
+      factionId: number;
+      action: 'war' | 'neutral' | 'trade' | 'alliance' | 'tribute';
+    };
+
+export type SimToMainMessage =
+  | {
+      type: 'READY';
+      tick: number;
+      resources: Record<number, number>;
+      activeIslandId: number;
+      inhabitants: number;
+      pioneers: number;
+      tierCounts: Record<number, number>;
+      activeFires: ActiveFireInfo[];
+      activePlagues?: ActiveFireInfo[];
+      buildings: BuildingInstanceData[];
+      warehouses: WarehouseInfo[];
+      ships: ShipSummary[];
+      groundUnits?: GroundUnitSummary[];
+      settlementCount: number;
+      diplomacy: DiplomacyEntry[];
+      diplomaticEvents: DiplomaticEvent[];
+      projectiles: ProjectileView[];
+      flotsam: FlotsamView[];
+      economyStats: EconomyStats;
+      scenarioProgress: ScenarioProgressView;
+    }
+  | { type: 'TICK_ACK'; tick: number }
+  | {
+      type: 'UNIT_SNAPSHOT';
+      tick: number;
+      units: Float32Array;
+    }
+  | {
+      type: 'STATE_DIFF';
+      tick: number;
+      resources: Record<number, number>;
+      activeIslandId: number;
+      inhabitants: number;
+      pioneers: number;
+      tierCounts: Record<number, number>;
+      activeFires: ActiveFireInfo[];
+      activePlagues?: ActiveFireInfo[];
+      settlementCount: number;
+      warehouses: WarehouseInfo[];
+      ships: ShipSummary[];
+      groundUnits?: GroundUnitSummary[];
+      diplomacy: DiplomacyEntry[];
+      diplomaticEvents: DiplomaticEvent[];
+      projectiles: ProjectileView[];
+      flotsam: FlotsamView[];
+      economyStats: EconomyStats;
+      scenarioProgress: ScenarioProgressView;
+      soundCues?: SoundEventCue[];
+      addedBuildings: BuildingInstanceData[];
+      updatedBuildings: BuildingInstanceData[];
+      removedBuildingIds: number[];
+      claimedTiles: Array<[number, number]>;
+    }
+  | { type: 'BUILD_REJECTED'; buildingId: number; reason: BuildRejectionReason }
+  | { type: 'PATH_RESULT'; path: Array<[number, number]> | null }
+  | { type: 'BUILDING_INSPECTED'; building: BuildingInspectorInfo | null }
+  | { type: 'SAVE_EXPORTED'; requestId: number; snapshot: SaveGameSnapshot }
+  | { type: 'LOAD_FAILED'; reason: string };

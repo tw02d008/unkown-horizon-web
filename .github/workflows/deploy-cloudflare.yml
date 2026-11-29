@@ -1,0 +1,62 @@
+name: Build and Deploy to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    name: Build, Test & Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache generated assets
+        id: cache-assets
+        uses: actions/cache@v4
+        with:
+          path: public/assets
+          key: uh-assets-${{ runner.os }}-${{ hashFiles('scripts/**') }}
+
+      - name: Clone Unknown Horizons assets & run ETL
+        if: steps.cache-assets.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/unknown-horizons/unknown-horizons.git uh-original
+          npm run build:data
+          npm run build:assets
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run unit & ETL tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Verify Cloudflare Pages 25 MiB file limit
+        run: npm run verify:cf-limits
+
+      - name: Deploy to Cloudflare Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=unknown-horizons-web --branch=main

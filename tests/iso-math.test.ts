@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { CAMERA_ROTATIONS } from '../src/shared/constants';
+import {
+  footprintScreenCenter,
+  footprintToViewBounds,
+  getViewSpriteRotation,
+  gridToScreen,
+  screenToGrid,
+  stepCameraRotation,
+} from '../src/render/iso/IsoMath';
+
+describe('IsoMath', () => {
+  it('matches the 2:1 projection formula at 45 degrees', () => {
+    const out = { x: 0, y: 0 };
+    gridToScreen(3, 1, 45, out);
+    expect(out.x).toBe((3 - 1) * 32);
+    expect(out.y).toBe((3 + 1) * 16);
+  });
+
+  it('round-trips gridToScreen and screenToGrid across all 4 rotations', () => {
+    const screen = { x: 0, y: 0 };
+    const back = { x: 0, y: 0 };
+    for (const rot of CAMERA_ROTATIONS) {
+      gridToScreen(12, -5, rot, screen);
+      screenToGrid(screen.x, screen.y, rot, back);
+      expect(back.x).toBeCloseTo(12, 8);
+      expect(back.y).toBeCloseTo(-5, 8);
+    }
+  });
+
+  it('cycles camera rotations and maps sprite rotations accurately', () => {
+    expect(stepCameraRotation(45, 1)).toBe(135);
+    expect(stepCameraRotation(45, -1)).toBe(315);
+    expect(getViewSpriteRotation(315, 45)).toBe(315);
+    expect(getViewSpriteRotation(315, 135)).toBe(225);
+    expect(getViewSpriteRotation(45, 135)).toBe(315);
+  });
+
+  it('keeps footprintScreenCenter aligned with rotated footprint bounds', () => {
+    const bounds = { vx0: 0, vx1: 0, vy0: 0, vy1: 0 };
+    const center = { x: 0, y: 0 };
+    for (const rot of CAMERA_ROTATIONS) {
+      footprintToViewBounds(10, 20, 3, 5, rot, bounds);
+      footprintScreenCenter(10, 20, 3, 5, rot, center);
+      const expectedVx = (bounds.vx0 + bounds.vx1 - 1) * 0.5;
+      const expectedVy = (bounds.vy0 + bounds.vy1 - 1) * 0.5;
+      expect(center.x).toBe((expectedVx - expectedVy) * 32);
+      expect(center.y).toBe((expectedVx + expectedVy) * 16);
+    }
+  });
+});

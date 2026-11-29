@@ -1,0 +1,1627 @@
+import { BUILDINGS, FACTIONS, RES, TIER, UNIT_STRIDE, UNITS } from '../../shared/constants';
+import { getGermanBuildingName } from '../../shared/deNames';
+import type {
+  ActionSetChoice,
+  ActiveFireInfo,
+  BuildRejectionReason,
+  BuildingInspectorInfo,
+  BuildingInstanceData,
+  DiplomacyEntry,
+  DiplomaticEvent,
+  DiplomaticStance,
+  EconomyStats,
+  FlotsamView,
+  GameData,
+  GroundUnitSummary,
+  MapData,
+  ProjectileView,
+  SaveGameSnapshot,
+  ScenarioDef,
+  ScenarioProgressView,
+  ShipSummary,
+  SoundEventCue,
+  TradeRouteConfig,
+  WarehouseInfo,
+} from '../../shared/types';
+import { spawnNeutralActors, stepNeutralActors } from '../actors/NeutralActors';
+import { AiOpponent } from '../ai/AiOpponent';
+import { CombatManager, defaultMaxHpForBuilding } from '../combat/CombatManager';
+import type { SeededPRNG } from '../core/SeededPRNG';
+import { SimLoop } from '../core/SimLoop';
+import { DiplomacyManager, WORLD_FACTIONS } from '../diplomacy/DiplomacyManager';
+import { CollectorManager } from '../economy/CollectorManager';
+import { DisasterManager } from '../economy/DisasterManager';
+import { buildInspectorInfo, computeEconomyStats } from '../economy/EconomyStats';
+import { ScenarioEngine } from '../scenario/ScenarioEngine';
+import {
+  createEconomyBuilding,
+  stepEconomyBuildings,
+  type EconomyBuilding,
+  type ServiceCoverage,
+} from '../economy/Production';
+import { SettlementInventory, type PlayerWallet } from '../economy/Storage';
+import { findWarehouseDock, stepShips } from '../economy/TradeRoute';
+import { GroundUnitEntity } from '../entities/GroundUnitEntity';
+import { ShipEntity } from '../entities/ShipEntity';
+import { findNearestWalkableLandTile, RoadPathfinder } from '../pathfinding/AStar';
+import { WaterPathfinder } from '../pathfinding/WaterPathfinder';
+import { hasResourcesForCosts, validateBuildingPlacement } from './BuildValidator';
+import { WorldGrid } from './Grid';
+import { generateNatureObjects } from './NatureGenerator';
+import { computeRoadAction } from './RoadBitmask';
+import { buildSaveSnapshot, restoreSavedEconBuildings, restoreSavedShips } from './SaveSerializer';
+
+export interface MutationDiff {
+  addedBuildings: BuildingInstanceData[];
+  updatedBuildings: BuildingInstanceData[];
+  removedBuildingIds: number[];
+  claimedTiles: Array<[number, number]>;
+}
+
+const HUMAN_PLAYER_ID = FACTIONS.PLAYER;
+const NATURE_OWNER_ID = FACTIONS.NATURE;
+const SHIP_BUILD_COSTS: Record<number, number> = {
+  [RES.GOLD]: 550,
+  [RES.BOARDS]: 8,
+  [RES.TOOLS]: 1,
+};
+const FRIGATE_BUILD_COSTS: Record<number, number> = {
+  [RES.GOLD]: 750,
+  [RES.BOARDS]: 13,
+  [RES.TOOLS]: 2,
+  [RES.CANNON]: 2,
+};
+
+function pickWeightedActionSet(choices: readonly ActionSetChoice[], prng: SeededPRNG): string {
+  if (choices.length === 0) return '';
+  let total = 0;
+  for (let i = 0; i < choices.length; i++) total += choices[i]?.weight ?? 1;
+  let roll = prng.next() * total;
+  for (let i = 0; i < choices.length; i++) {
+    const choice = choices[i];
+    if (!choice) continue;
+    roll -= choice.weight;
+    if (roll <= 0) return choice.setId;
+  }
+  return choices[0]?.setId ?? '';
+}
+
+/**
+ * Authoritative simulation world running inside the Web Worker (or headless in tests).
+ * Owns the grid, multi-island settlements, economy, collectors, ships, and trade routes.
+ */
+export class SimWorld {
+  readonly seed: number;
+  readonly mapId: string;
+  readonly mapData: MapData;
+  readonly loop: SimLoop;
+  readonly grid: WorldGrid;
+  readonly gameData: GameData;
+  readonly buildings = new Map<number, BuildingInstanceData>();
+  readonly econBuildings = new Map<number, EconomyBuilding>();
+  readonly settlements = new Map<number, SettlementInventory>();
+  readonly settlementOwners = new Map<number, number>();
+  readonly warehouses = new Map<number, WarehouseInfo>();
+  readonly ships = new Map<number, ShipEntity>();
+  readonly groundUnits = new Map<number, GroundUnitEntity>();
+  readonly settledIslands = new Set<number>();
+  readonly collectors = new CollectorManager();
+  readonly disasters = new DisasterManager();
+  readonly diplomacy = new DiplomacyManager();
+  readonly aiOpponent = new AiOpponent();
+  readonly combat = new CombatManager();
+  readonly scenario = new ScenarioEngine();
+  readonly pathfinder = new RoadPathfinder();
+  readonly waterPathfinder: WaterPathfinder;
+  readonly wallet: PlayerWallet = { gold: 0 };
+  readonly aiWallet: PlayerWallet = { gold: 0 };
+  readonly resources: Record<number, number> = {};
+
+  private readonly startGoods: Record<number, number> = {};
+  private activeIslandId: number;
+  private nextInstanceId = 1;
+  private nextShipId = 100_000;
+  private nextGroundUnitId = 200_000;
+  private readonly tickAddedBuffer: BuildingInstanceData[] = [];
+  private readonly tickUpdatedBuffer: BuildingInstanceData[] = [];
+  private readonly tickRuinedBuffer: number[] = [];
+  private readonly tickRemovedBuffer: number[] = [];
+  private readonly tickClaimedBuffer: Array<[number, number]> = [];
+  private readonly pendingSoundCues: SoundEventCue[] = [];
+  private cachedEconomyStats: EconomyStats = {
+    incomePerMin: 0,
+    upkeepPerMin: 0,
+    netBalancePerMin: 0,
+    buildingCount: 0,
+    activeProducers: 0,
+    bottlenecks: [],
+  };
+  private readonly coverageScratch: ServiceCoverage = {
+    community: false,
+    faith: false,
+    education: false,
+    getTogether: false,
+    hygiene: false,
+    doctor: false,
+  };
+
+  constructor(
+    seed: number,
+    mapData: MapData,
+    gameData: GameData,
+    skipInitialSpawn = false,
+    scenario: ScenarioDef | null = null,
+  ) {
+    this.seed = seed;
+    this.mapId = mapData.id;
+    this.mapData = mapData;
+    this.loop = new SimLoop(seed);
+    this.grid = new WorldGrid(mapData, gameData);
+    this.waterPathfinder = new WaterPathfinder(this.grid);
+    this.gameData = gameData;
+    this.activeIslandId = mapData.islands[0]?.id ?? 0;
+
+    for (const [resKey, amt] of Object.entries(gameData.balance.playerStartRes)) {
+      const id = Number.parseInt(resKey, 10);
+      if (id === RES.GOLD && !skipInitialSpawn) {
+        this.wallet.gold += amt;
+        this.aiWallet.gold += amt;
+      }
+    }
+    for (const [resKey, amt] of Object.entries(gameData.balance.startResources)) {
+      const id = Number.parseInt(resKey, 10);
+      if (Number.isFinite(id)) this.startGoods[id] = amt;
+    }
+
+    if (!skipInitialSpawn) {
+      const nature = generateNatureObjects(mapData, gameData, seed);
+      for (let i = 0; i < nature.length; i++) {
+        const obj = nature[i];
+        if (!obj) continue;
+        const id = this.nextInstanceId++;
+        const inst: BuildingInstanceData = {
+          id,
+          buildingId: obj.buildingId,
+          x: obj.x,
+          y: obj.y,
+          sizeX: obj.sizeX,
+          sizeY: obj.sizeY,
+          rotation: obj.rotation,
+          actionSetId: obj.actionSetId,
+          action: obj.action,
+          level: TIER.NATURE,
+          ownerId: NATURE_OWNER_ID,
+        };
+        this.buildings.set(id, inst);
+        this.grid.setBuildingFootprint(inst.x, inst.y, inst.sizeX, inst.sizeY, id, false);
+        const def = gameData.buildings[inst.buildingId];
+        if (def) this.econBuildings.set(id, createEconomyBuilding(inst, def, gameData));
+      }
+
+      this.spawnStarterShip(mapData);
+      spawnNeutralActors(
+        mapData,
+        this.grid,
+        this.waterPathfinder,
+        () => this.nextShipId++,
+        this.ships,
+      );
+    }
+    this.syncActiveResources();
+    this.refreshEconomyStats();
+    this.scenario.setScenario(scenario, {
+      tick: 0,
+      grid: this.grid,
+      pathfinder: this.pathfinder,
+      buildings: this.buildings,
+      econBuildings: this.econBuildings,
+      settlements: this.settlements,
+      settlementOwners: this.settlementOwners,
+      stats: this.cachedEconomyStats,
+    });
+  }
+
+  getActiveIslandId(): number {
+    return this.activeIslandId;
+  }
+
+  setActiveIslandId(islandId: number): void {
+    this.activeIslandId = islandId;
+    this.syncActiveResources();
+  }
+
+  getSettlement(islandId: number): SettlementInventory | undefined {
+    return this.settlements.get(islandId);
+  }
+
+  getInhabitants(ownerId: number = HUMAN_PLAYER_ID): number {
+    let sum = 0;
+    for (const eb of this.econBuildings.values()) {
+      if (eb.instance.ownerId === ownerId) sum += eb.inhabitants;
+    }
+    return sum;
+  }
+
+  getPioneerCount(): number {
+    let sum = 0;
+    for (const eb of this.econBuildings.values()) {
+      if (
+        eb.instance.ownerId === HUMAN_PLAYER_ID &&
+        eb.instance.buildingId === BUILDINGS.RESIDENTIAL &&
+        eb.instance.level >= TIER.PIONEERS
+      ) {
+        sum += eb.inhabitants;
+      }
+    }
+    return sum;
+  }
+
+  getWallet(ownerId: number): PlayerWallet | undefined {
+    if (ownerId === HUMAN_PLAYER_ID) return this.wallet;
+    if (ownerId === FACTIONS.AI_OPPONENT) return this.aiWallet;
+    return undefined;
+  }
+
+  private countOwnerIslands(ownerId: number): number {
+    let n = 0;
+    for (const o of this.settlementOwners.values()) {
+      if (o === ownerId) n++;
+    }
+    return n;
+  }
+
+  getDiplomacyEntries(): DiplomacyEntry[] {
+    const out: DiplomacyEntry[] = [];
+    for (const faction of WORLD_FACTIONS) {
+      if (faction.id === HUMAN_PLAYER_ID) continue;
+      const rel = this.diplomacy.getRelation(HUMAN_PLAYER_ID, faction.id);
+      const gold =
+        faction.id === FACTIONS.AI_OPPONENT
+          ? this.aiWallet.gold
+          : faction.kind === 'trader'
+            ? 99999
+            : 0;
+      out.push({
+        factionId: faction.id,
+        name: faction.name,
+        kind: faction.kind,
+        stanceWithPlayer: rel.stance,
+        reputation: rel.reputation,
+        gold,
+        inhabitants: faction.id === FACTIONS.AI_OPPONENT ? this.getInhabitants(FACTIONS.AI_OPPONENT) : 0,
+        islands: this.countOwnerIslands(faction.id),
+      });
+    }
+    return out;
+  }
+
+  getDiplomaticEvents(): DiplomaticEvent[] {
+    return this.diplomacy.getEvents();
+  }
+
+  setDiplomacyAction(
+    factionId: number,
+    action: 'war' | 'neutral' | 'trade' | 'alliance' | 'tribute',
+  ): boolean {
+    const tick = this.loop.getTick();
+    if (factionId === HUMAN_PLAYER_ID || factionId === FACTIONS.NATURE) return false;
+
+    if (action === 'tribute') {
+      if (this.wallet.gold < 250) return false;
+      this.wallet.gold -= 250;
+      if (factionId === FACTIONS.AI_OPPONENT) this.aiWallet.gold += 250;
+      this.diplomacy.adjustReputation(HUMAN_PLAYER_ID, factionId, 20);
+      this.diplomacy.pushEvent(
+        tick,
+        `Tribut (250 Gold) an ${WORLD_FACTIONS.find((f) => f.id === factionId)?.name ?? `Partei ${factionId}`}`,
+      );
+      if (
+        factionId === FACTIONS.PIRATES &&
+        this.diplomacy.getStance(HUMAN_PLAYER_ID, factionId) === 'war' &&
+        this.diplomacy.getReputation(HUMAN_PLAYER_ID, factionId) >= 35
+      ) {
+        this.diplomacy.setStance(HUMAN_PLAYER_ID, factionId, 'neutral', tick, 'Waffenstillstand');
+      }
+      this.syncActiveResources();
+      return true;
+    }
+
+    if (action === 'war') {
+      return this.diplomacy.setStance(HUMAN_PLAYER_ID, factionId, 'war', tick, 'Kriegserklärung');
+    }
+
+    if (action === 'neutral') {
+      if (factionId === FACTIONS.PIRATES) {
+        if (this.wallet.gold < 500) return false;
+        this.wallet.gold -= 500;
+        this.syncActiveResources();
+      }
+      return this.diplomacy.setStance(HUMAN_PLAYER_ID, factionId, 'neutral', tick, 'Frieden');
+    }
+
+    if (action === 'trade') {
+      if (factionId === FACTIONS.PIRATES) return false;
+      if (factionId === FACTIONS.AI_OPPONENT && this.diplomacy.getReputation(HUMAN_PLAYER_ID, factionId) < 45) {
+        if (this.wallet.gold < 300) return false;
+        this.wallet.gold -= 300;
+        this.aiWallet.gold += 300;
+        this.syncActiveResources();
+      }
+      return this.diplomacy.setStance(HUMAN_PLAYER_ID, factionId, 'trade', tick, 'Handelsabkommen');
+    }
+
+    if (action === 'alliance') {
+      if (factionId === FACTIONS.PIRATES) return false;
+      const curStance: DiplomaticStance = this.diplomacy.getStance(HUMAN_PLAYER_ID, factionId);
+      if (curStance === 'war') return false;
+      if (this.diplomacy.getReputation(HUMAN_PLAYER_ID, factionId) < 70) {
+        if (this.wallet.gold < 600) return false;
+        this.wallet.gold -= 600;
+        if (factionId === FACTIONS.AI_OPPONENT) this.aiWallet.gold += 600;
+        this.syncActiveResources();
+      }
+      return this.diplomacy.setStance(HUMAN_PLAYER_ID, factionId, 'alliance', tick, 'Bündnis');
+    }
+
+    return false;
+  }
+
+  getSnapshotResources(): Record<number, number> {
+    this.syncActiveResources();
+    return { ...this.resources };
+  }
+
+  getAllBuildings(): BuildingInstanceData[] {
+    return [...this.buildings.values()];
+  }
+
+  getWarehouseSummaries(): WarehouseInfo[] {
+    return [...this.warehouses.values()].map((w) => ({
+      ...w,
+      ...(w.tradeOffers
+        ? { tradeOffers: Object.fromEntries(Object.entries(w.tradeOffers).map(([k, v]) => [k, { ...v }])) }
+        : {}),
+    }));
+  }
+
+  setWarehouseTrade(
+    warehouseId: number,
+    resourceId: number,
+    mode: 'none' | 'buy' | 'sell',
+    limit: number,
+  ): boolean {
+    const wh = this.warehouses.get(warehouseId);
+    if (!wh || wh.ownerId !== HUMAN_PLAYER_ID || !Number.isFinite(resourceId)) return false;
+    wh.tradeOffers ??= {};
+    if (mode === 'none') {
+      delete wh.tradeOffers[resourceId];
+    } else {
+      wh.tradeOffers[resourceId] = { mode, limit: Math.max(0, Math.min(200, Math.floor(limit))) };
+    }
+    return true;
+  }
+
+  getShipSummaries(): ShipSummary[] {
+    return [...this.ships.values()].map((s) => s.toSummary());
+  }
+
+  getGroundUnitSummaries(): GroundUnitSummary[] {
+    return [...this.groundUnits.values()].map((u) => u.toSummary());
+  }
+
+  private findShipNearFootprint(
+    gx: number,
+    gy: number,
+    sizeX: number,
+    sizeY: number,
+    maxDist = 8,
+    ownerId: number = HUMAN_PLAYER_ID,
+  ): ShipEntity | undefined {
+    const cx = gx + sizeX * 0.5 - 0.5;
+    const cy = gy + sizeY * 0.5 - 0.5;
+    for (const ship of this.ships.values()) {
+      if (ship.ownerId !== ownerId) continue;
+      if (Math.hypot(ship.x - cx, ship.y - cy) <= maxDist) return ship;
+    }
+    return undefined;
+  }
+
+  hasShipNearFootprint(
+    gx: number,
+    gy: number,
+    sizeX: number,
+    sizeY: number,
+    maxDist = 8,
+    ownerId: number = HUMAN_PLAYER_ID,
+  ): boolean {
+    return this.findShipNearFootprint(gx, gy, sizeX, sizeY, maxDist, ownerId) !== undefined;
+  }
+
+  getTierCounts(): Record<number, number> {
+    const counts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    for (const eb of this.econBuildings.values()) {
+      if (eb.instance.buildingId === BUILDINGS.RESIDENTIAL && eb.instance.ownerId === HUMAN_PLAYER_ID) {
+        const lvl = eb.instance.level;
+        counts[lvl] = (counts[lvl] ?? 0) + eb.inhabitants;
+      }
+    }
+    return counts;
+  }
+
+  getActiveFires(): ActiveFireInfo[] {
+    return this.disasters.getActiveFires(this.econBuildings);
+  }
+
+  getActivePlagues(): ActiveFireInfo[] {
+    return this.disasters.getActivePlagues(this.econBuildings);
+  }
+
+  triggerFire(buildingInstanceId?: number): { updatedBuildings: BuildingInstanceData[] } {
+    const updated: BuildingInstanceData[] = [];
+    this.disasters.igniteBuilding(this.econBuildings, buildingInstanceId, updated);
+    return { updatedBuildings: updated };
+  }
+
+  triggerPlague(buildingInstanceId?: number): { updatedBuildings: BuildingInstanceData[] } {
+    const updated: BuildingInstanceData[] = [];
+    const infectedId = this.disasters.infectBuilding(this.econBuildings, buildingInstanceId, updated);
+    if (infectedId !== null) {
+      this.diplomacy.pushEvent(this.loop.getTick(), '☣ Pestausbruch in einem Wohnhaus!');
+    }
+    return { updatedBuildings: updated };
+  }
+
+  exportSnapshot(mapId = this.mapId): SaveGameSnapshot {
+    return buildSaveSnapshot({
+      mapId,
+      seed: this.seed,
+      prngState: this.loop.prng.getState(),
+      tick: this.loop.getTick(),
+      paused: this.loop.isPaused(),
+      activeIslandId: this.activeIslandId,
+      nextInstanceId: this.nextInstanceId,
+      nextShipId: this.nextShipId,
+      wallet: this.wallet,
+      aiWallet: this.aiWallet,
+      grid: this.grid,
+      settledIslands: this.settledIslands,
+      settlementOwners: this.settlementOwners,
+      settlements: this.settlements,
+      warehouses: this.warehouses,
+      buildings: this.buildings,
+      econBuildings: this.econBuildings,
+      collectors: this.collectors,
+      ships: this.ships,
+      groundUnits: this.groundUnits,
+      nextGroundUnitId: this.nextGroundUnitId,
+      disasters: this.disasters,
+      diplomacy: this.diplomacy,
+      aiOpponent: this.aiOpponent,
+      combat: this.combat,
+      scenario: this.scenario,
+    });
+  }
+
+  getEconomyStats(): EconomyStats {
+    return this.cachedEconomyStats;
+  }
+
+  getScenarioProgress(): ScenarioProgressView {
+    return this.scenario.getView();
+  }
+
+  setScenario(scenario: ScenarioDef | null): void {
+    this.refreshEconomyStats();
+    this.scenario.setScenario(scenario, {
+      tick: this.loop.getTick(),
+      grid: this.grid,
+      pathfinder: this.pathfinder,
+      buildings: this.buildings,
+      econBuildings: this.econBuildings,
+      settlements: this.settlements,
+      settlementOwners: this.settlementOwners,
+      stats: this.cachedEconomyStats,
+    });
+  }
+
+  inspectBuilding(instanceId: number | null): BuildingInspectorInfo | null {
+    return buildInspectorInfo(instanceId, this.buildings, this.econBuildings, this.gameData);
+  }
+
+  drainSoundCues(): SoundEventCue[] {
+    if (this.pendingSoundCues.length === 0) return [];
+    return this.pendingSoundCues.splice(0, this.pendingSoundCues.length);
+  }
+
+  private refreshEconomyStats(): void {
+    this.cachedEconomyStats = computeEconomyStats(
+      this.buildings,
+      this.econBuildings,
+      this.gameData,
+      this.grid,
+      HUMAN_PLAYER_ID,
+    );
+  }
+
+  private evaluateScenarioStep(tick: number): boolean {
+    this.refreshEconomyStats();
+    const res = this.scenario.evaluate({
+      tick,
+      grid: this.grid,
+      pathfinder: this.pathfinder,
+      buildings: this.buildings,
+      econBuildings: this.econBuildings,
+      settlements: this.settlements,
+      settlementOwners: this.settlementOwners,
+      stats: this.cachedEconomyStats,
+    });
+    if (res === 'win') this.pendingSoundCues.push({ key: 'events_scenario_win', x: 0, y: 0 });
+    else if (res === 'lose') this.pendingSoundCues.push({ key: 'events_scenario_lose', x: 0, y: 0 });
+    else if (res === 'progress') this.pendingSoundCues.push({ key: 'success', x: 0, y: 0 });
+    return res !== 'none';
+  }
+
+  static fromSnapshot(snapshot: SaveGameSnapshot, mapData: MapData, gameData: GameData): SimWorld {
+    const world = new SimWorld(snapshot.seed, mapData, gameData, true);
+    world.wallet.gold = snapshot.walletGold;
+    world.aiWallet.gold = snapshot.aiState?.gold ?? snapshot.walletGold;
+    world.activeIslandId = snapshot.activeIslandId;
+    world.nextInstanceId = snapshot.nextInstanceId;
+    world.nextShipId = snapshot.nextShipId;
+
+    if (snapshot.settlementOwners) {
+      for (const entry of snapshot.settlementOwners) {
+        world.settlementOwners.set(entry.islandId, entry.ownerId);
+      }
+    }
+    for (const iid of snapshot.settledIslands) {
+      world.settledIslands.add(iid);
+      if (!world.settlementOwners.has(iid)) world.settlementOwners.set(iid, HUMAN_PLAYER_ID);
+    }
+    for (const s of snapshot.settlements) {
+      const ownerId = world.settlementOwners.get(s.islandId) ?? HUMAN_PLAYER_ID;
+      const wallet = ownerId === FACTIONS.AI_OPPONENT ? world.aiWallet : world.wallet;
+      const inv = new SettlementInventory(wallet, s.resources);
+      world.settlements.set(s.islandId, inv);
+    }
+    for (const w of snapshot.warehouses) {
+      world.warehouses.set(w.id, {
+        ...w,
+        ownerId: w.ownerId ?? world.settlementOwners.get(w.islandId) ?? HUMAN_PLAYER_ID,
+        ...(w.tradeOffers
+          ? { tradeOffers: Object.fromEntries(Object.entries(w.tradeOffers).map(([k, v]) => [k, { ...v }])) }
+          : {}),
+      });
+    }
+    for (const [tx, ty] of snapshot.claimedTiles) {
+      const idx = world.grid.indexOf(tx, ty);
+      if (idx >= 0) {
+        const iid = world.grid.getIslandId(tx, ty);
+        world.grid.settlementOwner[idx] = world.settlementOwners.get(iid) ?? HUMAN_PLAYER_ID;
+      }
+    }
+    for (const b of snapshot.buildings) {
+      const copy: BuildingInstanceData = { ...b };
+      const maxHp = copy.maxHp ?? defaultMaxHpForBuilding(copy.buildingId);
+      if (maxHp > 0) {
+        copy.maxHp = maxHp;
+        copy.hp = copy.hp ?? maxHp;
+      }
+      world.buildings.set(copy.id, copy);
+      world.grid.setBuildingFootprint(
+        copy.x,
+        copy.y,
+        copy.sizeX,
+        copy.sizeY,
+        copy.id,
+        copy.buildingId === BUILDINGS.TRAIL,
+      );
+    }
+
+    restoreSavedEconBuildings(snapshot, world.buildings, world.econBuildings, gameData);
+    world.collectors.restoreSavedStates(snapshot.collectors, snapshot.nextCollectorId);
+    restoreSavedShips(snapshot, world.ships);
+    world.groundUnits.clear();
+    world.nextGroundUnitId = snapshot.nextGroundUnitId ?? 200_000;
+    if (snapshot.groundUnits) {
+      for (const gs of snapshot.groundUnits) {
+        world.groundUnits.set(gs.id, GroundUnitEntity.fromSavedState(gs));
+      }
+    }
+    world.disasters.checkCounter = snapshot.disasterCheckCounter;
+    world.disasters.plagueCheckCounter = snapshot.plagueCheckCounter ?? 0;
+    world.diplomacy.restoreState(snapshot.diplomacy);
+    world.aiOpponent.restoreState(snapshot.aiState);
+    world.combat.restore(
+      snapshot.projectiles,
+      snapshot.flotsam,
+      snapshot.towerCooldowns,
+      snapshot.nextProjectileId ?? 1,
+      snapshot.nextFlotsamId ?? 1,
+    );
+    world.scenario.restoreState(snapshot.scenarioState);
+    world.loop.setTick(snapshot.tick);
+    world.loop.setPaused(snapshot.paused);
+    world.loop.prng.setState(snapshot.prngState);
+    world.syncActiveResources();
+    world.refreshEconomyStats();
+    return world;
+  }
+
+  stepTick(): {
+    tick: number;
+    stateChanged: boolean;
+    addedBuildings: BuildingInstanceData[];
+    updatedBuildings: BuildingInstanceData[];
+    removedBuildingIds: number[];
+    claimedTiles: Array<[number, number]>;
+    unitSnapshot: Float32Array;
+  } {
+    const tick = this.loop.step();
+    if (this.loop.isPaused()) {
+      return {
+        tick,
+        stateChanged: false,
+        addedBuildings: [],
+        updatedBuildings: [],
+        removedBuildingIds: [],
+        claimedTiles: [],
+        unitSnapshot: this.buildCombinedUnitSnapshot(),
+      };
+    }
+
+    this.tickAddedBuffer.length = 0;
+    this.tickUpdatedBuffer.length = 0;
+    this.tickRuinedBuffer.length = 0;
+    this.tickRemovedBuffer.length = 0;
+    this.tickClaimedBuffer.length = 0;
+    let econChanged = false;
+
+    for (const [islandId, inv] of this.settlements) {
+      const islandBuildings = new Map<number, EconomyBuilding>();
+      for (const [id, eb] of this.econBuildings) {
+        if (eb.instance.buildingId === BUILDINGS.TREE || this.getBuildingIsland(eb.instance) === islandId) {
+          islandBuildings.set(id, eb);
+        }
+      }
+      if (
+        stepEconomyBuildings(
+          tick,
+          islandBuildings,
+          inv,
+          this.gameData,
+          this.loop.prng,
+          (house) => this.getHouseCoverage(house),
+          this.tickUpdatedBuffer,
+        )
+      ) {
+        econChanged = true;
+      }
+      if (this.collectors.step(this.grid, this.pathfinder, islandBuildings, inv)) {
+        econChanged = true;
+      }
+    }
+
+    const prevPlaguesCount = this.disasters.getActivePlagues(this.econBuildings).length;
+    if (
+      this.disasters.step(
+        this.econBuildings,
+        this.loop.prng,
+        this.gameData,
+        this.tickUpdatedBuffer,
+        this.tickRuinedBuffer,
+      )
+    ) {
+      econChanged = true;
+    }
+    const nextPlaguesCount = this.disasters.getActivePlagues(this.econBuildings).length;
+    if (nextPlaguesCount > prevPlaguesCount) {
+      this.diplomacy.pushEvent(tick, '☣ Pestausbruch in der Siedlung! Arzt & Heilkräuter benötigt.');
+      this.pendingSoundCues.push({ key: 'invalid', x: 0, y: 0 });
+    }
+
+    if (this.tickRuinedBuffer.length > 0) {
+      const dummyDiff: MutationDiff = {
+        addedBuildings: [],
+        updatedBuildings: [],
+        removedBuildingIds: this.tickRemovedBuffer,
+        claimedTiles: [],
+      };
+      for (let i = 0; i < this.tickRuinedBuffer.length; i++) {
+        const rid = this.tickRuinedBuffer[i];
+        if (rid !== undefined) this.removeBuildingInternal(rid, dummyDiff);
+      }
+    }
+
+    const aiChanged = this.aiOpponent.step({
+      tick,
+      mapData: this.mapData,
+      gameData: this.gameData,
+      grid: this.grid,
+      prng: this.loop.prng,
+      waterPathfinder: this.waterPathfinder,
+      pathfinder: this.pathfinder,
+      buildings: this.buildings,
+      ships: this.ships,
+      settledIslands: this.settledIslands,
+      settlementOwners: this.settlementOwners,
+      settlements: this.settlements,
+      diplomacy: this.diplomacy,
+      gold: this.aiWallet.gold,
+      placeBuildingForOwner: (ownerId, bid, gx, gy, rot) => {
+        const res = this.placeBuildingForOwner(ownerId, bid, gx, gy, rot);
+        if (!res.ok) return false;
+        for (const a of res.diff.addedBuildings) this.tickAddedBuffer.push(a);
+        for (const u of res.diff.updatedBuildings) this.tickUpdatedBuffer.push(u);
+        for (const r of res.diff.removedBuildingIds) this.tickRemovedBuffer.push(r);
+        for (const c of res.diff.claimedTiles) this.tickClaimedBuffer.push(c);
+        return true;
+      },
+      placeRoadLineForOwner: (ownerId, sx, sy, ex, ey, cw) => {
+        const res = this.placeRoadLineForOwner(ownerId, sx, sy, ex, ey, cw);
+        if (!res.ok) return false;
+        for (const a of res.diff.addedBuildings) this.tickAddedBuffer.push(a);
+        for (const u of res.diff.updatedBuildings) this.tickUpdatedBuffer.push(u);
+        for (const r of res.diff.removedBuildingIds) this.tickRemovedBuffer.push(r);
+        return true;
+      },
+      moveShip: (shipId, tx, ty) => this.moveShip(shipId, tx, ty),
+    });
+
+    const neutralChanged = stepNeutralActors({
+      tick,
+      grid: this.grid,
+      gameData: this.gameData,
+      waterPathfinder: this.waterPathfinder,
+      ships: this.ships,
+      warehouses: this.warehouses,
+      buildings: this.buildings,
+      settlements: this.settlements,
+      diplomacy: this.diplomacy,
+      prng: this.loop.prng,
+      getWallet: (ownerId) => this.getWallet(ownerId),
+    });
+
+    const shipChanged = stepShips(this.ships, this.grid, this.waterPathfinder, {
+      getWarehouseBuilding: (id) => this.buildings.get(id),
+      getWarehouseInventory: (id) => {
+        const info = this.warehouses.get(id);
+        return info ? this.settlements.get(info.islandId) : undefined;
+      },
+    });
+
+    const prevProjectileCount = this.combat.projectiles.length;
+    const combatChanged = this.combat.step({
+      tick,
+      ships: this.ships,
+      groundUnits: this.groundUnits,
+      buildings: this.buildings,
+      diplomacy: this.diplomacy,
+      prng: this.loop.prng,
+      getWallet: (ownerId) => this.getWallet(ownerId),
+      onBuildingDamaged: (b) => {
+        this.tickUpdatedBuffer.push({ ...b });
+      },
+      onBuildingDestroyed: (b) => {
+        this.handleBuildingDestroyed(b);
+      },
+    });
+
+    if (this.combat.projectiles.length > prevProjectileCount) {
+      const latest = this.combat.projectiles[this.combat.projectiles.length - 1];
+      if (latest) this.pendingSoundCues.push({ key: 'smith', x: latest.startX, y: latest.startY });
+    }
+
+    for (let i = 0; i < this.tickUpdatedBuffer.length; i++) {
+      const u = this.tickUpdatedBuffer[i];
+      if (u && u.ownerId === HUMAN_PLAYER_ID && u.buildingId === BUILDINGS.RESIDENTIAL && u.level >= TIER.PIONEERS) {
+        if (econChanged) this.pendingSoundCues.push({ key: 'events_new_era', x: u.x, y: u.y });
+        break;
+      }
+    }
+
+    let scenarioChanged = false;
+    if (tick % 16 === 0) {
+      scenarioChanged = this.evaluateScenarioStep(tick);
+    }
+
+    if (econChanged || shipChanged || neutralChanged || aiChanged || combatChanged || scenarioChanged) {
+      this.syncActiveResources();
+    }
+
+    return {
+      tick,
+      stateChanged:
+        econChanged ||
+        shipChanged ||
+        neutralChanged ||
+        aiChanged ||
+        combatChanged ||
+        scenarioChanged ||
+        this.combat.projectiles.length > 0 ||
+        this.tickAddedBuffer.length > 0 ||
+        this.tickUpdatedBuffer.length > 0 ||
+        this.tickRemovedBuffer.length > 0,
+      addedBuildings: this.tickAddedBuffer.length > 0 ? [...this.tickAddedBuffer] : [],
+      updatedBuildings: this.tickUpdatedBuffer.length > 0 ? [...this.tickUpdatedBuffer] : [],
+      removedBuildingIds: this.tickRemovedBuffer.length > 0 ? [...this.tickRemovedBuffer] : [],
+      claimedTiles: this.tickClaimedBuffer.length > 0 ? [...this.tickClaimedBuffer] : [],
+      unitSnapshot: this.buildCombinedUnitSnapshot(),
+    };
+  }
+
+  getProjectileViews(): ProjectileView[] {
+    return this.combat.getProjectileViews();
+  }
+
+  getFlotsamViews(): FlotsamView[] {
+    return this.combat.getFlotsamViews();
+  }
+
+  moveShip(shipId: number, targetX: number, targetY: number): boolean {
+    const ship = this.ships.get(shipId);
+    if (!ship) return false;
+    const dock = this.waterPathfinder.findNearestDockTile(this.grid, targetX, targetY, 8);
+    if (!dock) return false;
+    const path = this.waterPathfinder.findPath(this.grid, ship.x, ship.y, dock[0], dock[1]);
+    if (!path) return false;
+    ship.attackTargetShipId = 0;
+    ship.attackTargetBuildingId = 0;
+    if (ship.tradeRoute) ship.tradeRoute.enabled = false;
+    ship.setPath(path);
+    return true;
+  }
+
+  attackShip(attackerShipId: number, targetShipId: number): boolean {
+    const attacker = this.ships.get(attackerShipId);
+    const target = this.ships.get(targetShipId);
+    if (!attacker || !target || attacker.id === target.id) return false;
+    if (!this.diplomacy.areEnemies(attacker.ownerId, target.ownerId)) return false;
+    attacker.attackTargetShipId = target.id;
+    attacker.attackTargetBuildingId = 0;
+    if (Math.hypot(target.x - attacker.x, target.y - attacker.y) > 5.5) {
+      const dock = this.waterPathfinder.findNearestDockTile(this.grid, Math.round(target.x), Math.round(target.y), 6);
+      if (dock) {
+        const path = this.waterPathfinder.findPath(this.grid, Math.round(attacker.x), Math.round(attacker.y), dock[0], dock[1]);
+        if (path && path.length > 1) attacker.setPath(path);
+      }
+    }
+    return true;
+  }
+
+  attackBuilding(attackerShipId: number, targetBuildingId: number): boolean {
+    const attacker = this.ships.get(attackerShipId);
+    const target = this.buildings.get(targetBuildingId);
+    if (!attacker || !target || target.ownerId <= 0 || (target.maxHp ?? 0) <= 0) return false;
+    if (!this.diplomacy.areEnemies(attacker.ownerId, target.ownerId)) return false;
+    attacker.attackTargetBuildingId = target.id;
+    attacker.attackTargetShipId = 0;
+    const tx = Math.round(target.x + target.sizeX * 0.5 - 0.5);
+    const ty = Math.round(target.y + target.sizeY * 0.5 - 0.5);
+    if (Math.hypot(tx - attacker.x, ty - attacker.y) > 6.5) {
+      const dock = this.waterPathfinder.findNearestDockTile(this.grid, tx, ty, 8);
+      if (dock) {
+        const path = this.waterPathfinder.findPath(this.grid, Math.round(attacker.x), Math.round(attacker.y), dock[0], dock[1]);
+        if (path && path.length > 1) attacker.setPath(path);
+      }
+    }
+    return true;
+  }
+
+  repairBuilding(buildingInstanceId: number): MutationDiff | null {
+    const b = this.buildings.get(buildingInstanceId);
+    if (!b || !b.maxHp || b.maxHp <= 0) return null;
+    const curHp = b.hp ?? b.maxHp;
+    if (curHp >= b.maxHp) return null;
+    const eb = this.econBuildings.get(buildingInstanceId);
+    if (eb?.onFire) return null;
+
+    const wallet = this.getWallet(b.ownerId);
+    const missing = b.maxHp - curHp;
+    const cost = Math.max(10, Math.ceil(missing * 0.25));
+    if (!wallet || wallet.gold < cost) return null;
+
+    wallet.gold -= cost;
+    b.hp = b.maxHp;
+    this.syncActiveResources();
+    const label = getGermanBuildingName(b.buildingId, this.gameData, b.level);
+    this.diplomacy.pushEvent(this.loop.getTick(), `${label} repariert (-${cost} G)`);
+    return { addedBuildings: [], updatedBuildings: [{ ...b }], removedBuildingIds: [], claimedTiles: [] };
+  }
+
+  recruitSoldier(
+    barracksId: number,
+  ): { ok: true; unit: GroundUnitEntity } | { ok: false; reason: BuildRejectionReason } {
+    const barracks = this.buildings.get(barracksId);
+    if (!barracks || barracks.buildingId !== BUILDINGS.BARRACKS) {
+      return { ok: false, reason: 'BLOCKED' };
+    }
+    const islandId = this.getBuildingIsland(barracks);
+    const inv = this.settlements.get(islandId);
+    const wallet = this.getWallet(barracks.ownerId);
+    const eb = this.econBuildings.get(barracksId);
+    if (!inv || !wallet || wallet.gold < 300) {
+      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+    }
+    const hasSword = (eb?.storage.get(RES.SWORD) ?? 0) >= 1 || inv.get(RES.SWORD) >= 1;
+    if (!hasSword) {
+      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+    }
+
+    const spawn = findNearestWalkableLandTile(
+      this.grid,
+      barracks.x + Math.floor(barracks.sizeX * 0.5),
+      barracks.y + barracks.sizeY,
+      4,
+      this.buildings,
+    );
+    if (!spawn) return { ok: false, reason: 'BLOCKED' };
+
+    wallet.gold -= 300;
+    if (!eb || eb.storage.remove(RES.SWORD, 1) <= 0) inv.consume(RES.SWORD, 1);
+
+    const id = this.nextGroundUnitId++;
+    const num = id - 200_000 + 1;
+    const unit = new GroundUnitEntity(id, `Schwertkämpfer #${num}`, spawn[0], spawn[1], barracks.ownerId);
+    this.groundUnits.set(id, unit);
+    this.syncActiveResources();
+    if (barracks.ownerId === HUMAN_PLAYER_ID) {
+      this.diplomacy.pushEvent(this.loop.getTick(), `${unit.name} in der Kaserne rekrutiert (-300 G, -1 Schwert)`);
+    }
+    return { ok: true, unit };
+  }
+
+  moveGroundUnit(unitId: number, targetX: number, targetY: number): boolean {
+    const unit = this.groundUnits.get(unitId);
+    if (!unit) return false;
+    const dest = findNearestWalkableLandTile(this.grid, targetX, targetY, 4, this.buildings);
+    if (!dest) return false;
+    const path = this.pathfinder.findLandPath(this.grid, unit.x, unit.y, dest[0], dest[1], this.buildings);
+    if (!path) return false;
+    unit.targetUnitId = 0;
+    unit.targetBuildingId = 0;
+    unit.setPath(path);
+    return true;
+  }
+
+  attackWithGroundUnit(attackerUnitId: number, targetUnitId?: number, targetBuildingId?: number): boolean {
+    const attacker = this.groundUnits.get(attackerUnitId);
+    if (!attacker) return false;
+
+    if (targetUnitId && targetUnitId > 0) {
+      const target = this.groundUnits.get(targetUnitId);
+      if (!target || !this.diplomacy.areEnemies(attacker.ownerId, target.ownerId)) return false;
+      attacker.targetUnitId = target.id;
+      attacker.targetBuildingId = 0;
+      const dest = findNearestWalkableLandTile(this.grid, Math.round(target.x), Math.round(target.y), 3, this.buildings);
+      if (dest) {
+        const path = this.pathfinder.findLandPath(this.grid, attacker.x, attacker.y, dest[0], dest[1], this.buildings);
+        if (path && path.length > 1) attacker.setPath(path);
+      }
+      return true;
+    }
+
+    if (targetBuildingId && targetBuildingId > 0) {
+      const targetB = this.buildings.get(targetBuildingId);
+      if (!targetB || targetB.ownerId <= 0 || (targetB.maxHp ?? 0) <= 0) return false;
+      if (!this.diplomacy.areEnemies(attacker.ownerId, targetB.ownerId)) return false;
+      attacker.targetBuildingId = targetB.id;
+      attacker.targetUnitId = 0;
+      const dest = findNearestWalkableLandTile(
+        this.grid,
+        targetB.x + Math.floor(targetB.sizeX * 0.5),
+        targetB.y + Math.floor(targetB.sizeY * 0.5),
+        4,
+        this.buildings,
+      );
+      if (dest) {
+        const path = this.pathfinder.findLandPath(this.grid, attacker.x, attacker.y, dest[0], dest[1], this.buildings);
+        if (path && path.length > 1) attacker.setPath(path);
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  repairShip(shipId: number): boolean {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.hp >= ship.maxHp) return false;
+    const wallet = this.getWallet(ship.ownerId);
+    if (!wallet || wallet.gold < 25) return false;
+
+    let nearDockyard = false;
+    for (const b of this.buildings.values()) {
+      if (b.ownerId !== ship.ownerId) continue;
+      if (b.buildingId !== BUILDINGS.BOAT_BUILDER && b.buildingId !== BUILDINGS.WAREHOUSE) continue;
+      const bx = b.x + b.sizeX * 0.5 - 0.5;
+      const by = b.y + b.sizeY * 0.5 - 0.5;
+      if (Math.hypot(ship.x - bx, ship.y - by) <= 8) {
+        nearDockyard = true;
+        break;
+      }
+    }
+    if (!nearDockyard) return false;
+
+    const missing = ship.maxHp - ship.hp;
+    const cost = Math.min(wallet.gold, Math.max(25, Math.ceil(missing * 0.5)));
+    wallet.gold -= cost;
+    ship.hp = ship.maxHp;
+    this.diplomacy.pushEvent(this.loop.getTick(), `${ship.name} in der Werft vollständig repariert (-${cost} G)`);
+    this.syncActiveResources();
+    return true;
+  }
+
+  setShipTradeRoute(shipId: number, route: TradeRouteConfig): boolean {
+    const ship = this.ships.get(shipId);
+    if (!ship) return false;
+    ship.tradeRoute = {
+      enabled: route.enabled,
+      stops: route.stops.map((s) => ({ ...s })),
+    };
+    ship.routeStopIndex = 0;
+    if (!route.enabled && ship.state === 'TRADING') ship.state = 'IDLE';
+    return true;
+  }
+
+  buildShip(
+    boatBuilderId: number,
+    unitTypeId: number = UNITS.HUKER_SHIP,
+  ): { ok: true; ship: ShipEntity } | { ok: false; reason: BuildRejectionReason } {
+    const builder = this.buildings.get(boatBuilderId);
+    if (!builder || builder.buildingId !== BUILDINGS.BOAT_BUILDER) {
+      return { ok: false, reason: 'NO_BOAT_BUILDER' };
+    }
+    const isFrigate = unitTypeId === UNITS.FRIGATE;
+    const costs = isFrigate ? FRIGATE_BUILD_COSTS : SHIP_BUILD_COSTS;
+    const islandId = this.getBuildingIsland(builder);
+    const inv = this.settlements.get(islandId);
+    if (!inv || !hasResourcesForCosts(inv.toSnapshot(), costs)) {
+      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+    }
+    const dock = findWarehouseDock(this.grid, this.waterPathfinder, builder);
+    if (!dock) return { ok: false, reason: 'NO_COAST' };
+
+    for (const [k, amt] of Object.entries(costs)) {
+      inv.consume(Number.parseInt(k, 10), amt);
+    }
+    const shipId = this.nextShipId++;
+    const num = shipId - 100_000 + 1;
+    const label = isFrigate ? `Fregatte #${num}` : `Huker #${num}`;
+    const ship = new ShipEntity(
+      shipId,
+      label,
+      dock[0],
+      dock[1],
+      builder.ownerId,
+      isFrigate ? UNITS.FRIGATE : UNITS.HUKER_SHIP,
+    );
+    this.ships.set(shipId, ship);
+    this.syncActiveResources();
+    return { ok: true, ship };
+  }
+
+  placeBuilding(
+    buildingId: number,
+    gx: number,
+    gy: number,
+    requestedRotation: number,
+  ): { ok: true; diff: MutationDiff } | { ok: false; reason: BuildRejectionReason } {
+    return this.placeBuildingForOwner(HUMAN_PLAYER_ID, buildingId, gx, gy, requestedRotation);
+  }
+
+  placeBuildingForOwner(
+    ownerId: number,
+    buildingId: number,
+    gx: number,
+    gy: number,
+    requestedRotation: number,
+  ): { ok: true; diff: MutationDiff } | { ok: false; reason: BuildRejectionReason } {
+    const ownerWallet = this.getWallet(ownerId) ?? this.wallet;
+    const ownerHasSettlement = this.countOwnerIslands(ownerId) > 0;
+    const targetIsland = this.findIslandInRect(gx, gy, 3, 3);
+    const isColonization = buildingId === BUILDINGS.WAREHOUSE && ownerHasSettlement;
+    const nearShip = isColonization
+      ? this.findShipNearFootprint(gx, gy, 3, 3, 8, ownerId)
+      : undefined;
+    const settlementInv =
+      buildingId === BUILDINGS.WAREHOUSE
+        ? this.getOrCreatePreviewInv(targetIsland, ownerId)
+        : this.settlements.get(this.grid.getIslandId(gx, gy));
+    const resSnapshot = isColonization
+      ? this.getColonizationSnapshot(nearShip, ownerId)
+      : settlementInv
+        ? settlementInv.toSnapshot()
+        : { [RES.GOLD]: ownerWallet.gold };
+
+    const check = validateBuildingPlacement(
+      this.grid,
+      this.gameData,
+      this.buildings,
+      resSnapshot,
+      this.settledIslands,
+      ownerId,
+      buildingId,
+      gx,
+      gy,
+      requestedRotation,
+      false,
+      isColonization ? (x, y, sx, sy) => this.hasShipNearFootprint(x, y, sx, sy, 8, ownerId) : undefined,
+    );
+    if (!check.valid) return { ok: false, reason: check.reason ?? 'BLOCKED' };
+    if (check.alreadyRoad) {
+      return { ok: true, diff: { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] } };
+    }
+
+    const def = this.gameData.buildings[buildingId];
+    if (!def) return { ok: false, reason: 'UNKNOWN_BUILDING' };
+
+    let activeInv = this.settlements.get(check.islandId);
+    if (buildingId === BUILDINGS.WAREHOUSE && !activeInv) {
+      const isFirstForOwner = !ownerHasSettlement;
+      activeInv = new SettlementInventory(ownerWallet, isFirstForOwner ? this.startGoods : {});
+      this.settlements.set(check.islandId, activeInv);
+      this.settlementOwners.set(check.islandId, ownerId);
+      if (ownerId === HUMAN_PLAYER_ID) this.activeIslandId = check.islandId;
+    }
+    if (!activeInv) return { ok: false, reason: 'NO_SETTLEMENT' };
+
+    if (isColonization) {
+      this.deductColonizationCosts(def.buildingCosts, nearShip, ownerId);
+    } else {
+      for (const [k, amt] of Object.entries(def.buildingCosts)) {
+        activeInv.consume(Number.parseInt(k, 10), amt);
+      }
+    }
+
+    const diff: MutationDiff = { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] };
+    for (const tearId of check.tearIds) this.removeBuildingInternal(tearId, diff);
+
+    const preferredTier = def.actionsets[def.tier] ? def.tier : TIER.SAILORS;
+    const tierKey = def.actionsets[preferredTier]
+      ? preferredTier
+      : Number(Object.keys(def.actionsets)[0] ?? TIER.SAILORS);
+    const choices = def.actionsets[tierKey] ?? [];
+    const actionSetId = pickWeightedActionSet(choices, this.loop.prng);
+    const isRoad = buildingId === BUILDINGS.TRAIL;
+    const id = this.nextInstanceId++;
+
+    const maxHp = defaultMaxHpForBuilding(buildingId);
+    const inst: BuildingInstanceData = {
+      id,
+      buildingId,
+      x: gx,
+      y: gy,
+      sizeX: check.sizeX,
+      sizeY: check.sizeY,
+      rotation: check.rotation,
+      actionSetId,
+      action: isRoad ? 'single' : 'idle',
+      level: tierKey,
+      ownerId,
+      ...(maxHp > 0 ? { hp: maxHp, maxHp } : {}),
+    };
+
+    this.buildings.set(id, inst);
+    this.grid.setBuildingFootprint(inst.x, inst.y, inst.sizeX, inst.sizeY, id, isRoad);
+    if (!isRoad) {
+      this.econBuildings.set(id, createEconomyBuilding(inst, def, this.gameData));
+      this.collectors.onBuildingAdded(inst, def);
+    }
+    if (buildingId === BUILDINGS.WAREHOUSE) {
+      this.settledIslands.add(check.islandId);
+      const whNum = this.warehouses.size + 1;
+      const prefix = ownerId === FACTIONS.AI_OPPONENT ? 'KI-Kontor' : 'Kontor';
+      this.warehouses.set(id, {
+        id,
+        ownerId,
+        islandId: check.islandId,
+        name: `${prefix} ${whNum} (Insel ${check.islandId})`,
+        x: gx,
+        y: gy,
+      });
+    }
+    if ((buildingId === BUILDINGS.WAREHOUSE || buildingId === BUILDINGS.STORAGE) && def.radius > 0) {
+      this.claimSettlementRadius(gx, gy, check.sizeX, check.sizeY, def.radius, check.islandId, ownerId, diff);
+    }
+    if (isRoad) {
+      inst.action = computeRoadAction(gx, gy, (tx, ty) => this.grid.isRoad(tx, ty));
+      this.updateNeighborRoads(gx, gy, id, diff);
+    }
+
+    diff.addedBuildings.push({ ...inst });
+    if (ownerId === HUMAN_PLAYER_ID && !isRoad) {
+      this.pendingSoundCues.push({
+        key: buildingId === BUILDINGS.WAREHOUSE ? 'events_new_settlement' : 'build',
+        x: gx,
+        y: gy,
+      });
+    }
+    this.syncActiveResources();
+    if (ownerId === HUMAN_PLAYER_ID) {
+      this.evaluateScenarioStep(this.loop.getTick());
+    }
+    return { ok: true, diff };
+  }
+
+  placeRoadLine(
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    clockwise: boolean,
+  ): { ok: true; diff: MutationDiff } | { ok: false; reason: BuildRejectionReason } {
+    return this.placeRoadLineForOwner(HUMAN_PLAYER_ID, startX, startY, endX, endY, clockwise);
+  }
+
+  placeRoadLineForOwner(
+    ownerId: number,
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    clockwise: boolean,
+  ): { ok: true; diff: MutationDiff } | { ok: false; reason: BuildRejectionReason } {
+    const trailDef = this.gameData.buildings[BUILDINGS.TRAIL];
+    if (!trailDef) return { ok: false, reason: 'UNKNOWN_BUILDING' };
+    const islandId = this.grid.getIslandId(startX, startY);
+    const inv = this.settlements.get(islandId);
+    if (!inv || (this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID) !== ownerId) {
+      return { ok: false, reason: 'NO_SETTLEMENT' };
+    }
+
+    const path = this.pathfinder.findRoadLine(
+      this.grid,
+      startX,
+      startY,
+      endX,
+      endY,
+      (x, y) =>
+        validateBuildingPlacement(
+          this.grid,
+          this.gameData,
+          this.buildings,
+          inv.toSnapshot(),
+          this.settledIslands,
+          ownerId,
+          BUILDINGS.TRAIL,
+          x,
+          y,
+          45,
+          true,
+        ).valid,
+      clockwise ? 0 : 1,
+    );
+    if (!path || path.length === 0) return { ok: false, reason: 'BLOCKED' };
+
+    let newSegments = 0;
+    for (const [px, py] of path) {
+      if (!this.grid.isRoad(px, py)) newSegments++;
+    }
+    if (newSegments > 0 && !hasResourcesForCosts(inv.toSnapshot(), trailDef.buildingCosts, newSegments)) {
+      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+    }
+
+    const combined: MutationDiff = { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] };
+    const updatedMap = new Map<number, BuildingInstanceData>();
+    for (const [px, py] of path) {
+      if (this.grid.isRoad(px, py)) continue;
+      const res = this.placeBuildingForOwner(ownerId, BUILDINGS.TRAIL, px, py, 45);
+      if (!res.ok) continue;
+      combined.addedBuildings.push(...res.diff.addedBuildings);
+      combined.removedBuildingIds.push(...res.diff.removedBuildingIds);
+      for (const u of res.diff.updatedBuildings) updatedMap.set(u.id, u);
+    }
+    for (const added of combined.addedBuildings) {
+      const live = this.buildings.get(added.id);
+      if (live) added.action = live.action;
+      updatedMap.delete(added.id);
+    }
+    combined.updatedBuildings.push(...updatedMap.values());
+    return { ok: true, diff: combined };
+  }
+
+  demolishAt(gx: number, gy: number): { ok: true; diff: MutationDiff } | { ok: false; reason: BuildRejectionReason } {
+    const id = this.grid.getBuildingIdAt(gx, gy);
+    if (id <= 0) return { ok: false, reason: 'BLOCKED' };
+    const inst = this.buildings.get(id);
+    if (!inst) return { ok: false, reason: 'BLOCKED' };
+    if (
+      inst.buildingId === BUILDINGS.WAREHOUSE ||
+      inst.buildingId === BUILDINGS.MOUNTAIN ||
+      inst.buildingId === BUILDINGS.CLAY_DEPOSIT ||
+      inst.buildingId === BUILDINGS.STONE_DEPOSIT ||
+      (inst.ownerId !== HUMAN_PLAYER_ID && inst.ownerId !== NATURE_OWNER_ID)
+    ) {
+      return { ok: false, reason: 'NOT_TEARABLE' };
+    }
+    const diff: MutationDiff = { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] };
+    const wasRoad = inst.buildingId === BUILDINGS.TRAIL;
+    const rx = inst.x;
+    const ry = inst.y;
+    this.removeBuildingInternal(id, diff);
+    if (wasRoad) this.updateNeighborRoads(rx, ry, 0, diff);
+    return { ok: true, diff };
+  }
+
+  private spawnStarterShip(mapData: MapData): void {
+    const island = mapData.islands[0];
+    if (!island) return;
+    const coastX = island.maxX + 2;
+    const coastY = Math.floor((island.minY + island.maxY) * 0.5);
+    const dock = this.waterPathfinder.findNearestDockTile(this.grid, coastX, coastY, 10);
+    if (dock) {
+      const id = this.nextShipId++;
+      this.ships.set(id, new ShipEntity(id, 'Huker #1', dock[0], dock[1], HUMAN_PLAYER_ID));
+    }
+
+    const aiIsland = mapData.islands[mapData.islands.length - 1];
+    if (aiIsland && aiIsland.id !== island.id) {
+      const aiDock = this.waterPathfinder.findNearestDockTile(
+        this.grid,
+        aiIsland.maxX + 2,
+        Math.floor((aiIsland.minY + aiIsland.maxY) * 0.5),
+        10,
+      );
+      if (aiDock) {
+        const aiShipId = this.nextShipId++;
+        this.ships.set(
+          aiShipId,
+          new ShipEntity(aiShipId, 'Vasco Huker #1', aiDock[0], aiDock[1], FACTIONS.AI_OPPONENT),
+        );
+      }
+    }
+  }
+
+  private buildCombinedUnitSnapshot(): Float32Array {
+    const collectors = this.collectors.buildUnitSnapshot();
+    const extraCount = this.ships.size + this.groundUnits.size;
+    if (extraCount === 0) return collectors;
+    const out = new Float32Array(collectors.length + extraCount * UNIT_STRIDE);
+    out.set(collectors, 0);
+    let offset = collectors.length;
+    for (const ship of this.ships.values()) {
+      ship.writeToBuffer(out, offset);
+      offset += UNIT_STRIDE;
+    }
+    for (const gu of this.groundUnits.values()) {
+      gu.writeToBuffer(out, offset);
+      offset += UNIT_STRIDE;
+    }
+    return out;
+  }
+
+  private getOrCreatePreviewInv(islandId: number, ownerId: number = HUMAN_PLAYER_ID): SettlementInventory {
+    const existing = this.settlements.get(islandId);
+    if (existing) return existing;
+    const wallet = this.getWallet(ownerId) ?? this.wallet;
+    const isFirstForOwner = this.countOwnerIslands(ownerId) === 0;
+    return new SettlementInventory(wallet, isFirstForOwner ? this.startGoods : {});
+  }
+
+  private getColonizationSnapshot(
+    nearShip: ShipEntity | undefined,
+    ownerId: number = HUMAN_PLAYER_ID,
+  ): Record<number, number> {
+    const wallet = this.getWallet(ownerId) ?? this.wallet;
+    const out: Record<number, number> = { [RES.GOLD]: wallet.gold };
+    if (nearShip) {
+      for (const [resId, amt] of nearShip.cargo) {
+        out[resId] = (out[resId] ?? 0) + amt;
+      }
+    }
+    for (const [islandId, inv] of this.settlements) {
+      if ((this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID) !== ownerId) continue;
+      for (const [k, v] of Object.entries(inv.resources)) {
+        const resId = Number.parseInt(k, 10);
+        if (resId !== RES.GOLD) out[resId] = (out[resId] ?? 0) + v;
+      }
+    }
+    return out;
+  }
+
+  private deductColonizationCosts(
+    costs: Record<number, number>,
+    nearShip: ShipEntity | undefined,
+    ownerId: number = HUMAN_PLAYER_ID,
+  ): void {
+    const wallet = this.getWallet(ownerId) ?? this.wallet;
+    for (const [k, amt] of Object.entries(costs)) {
+      const resId = Number.parseInt(k, 10);
+      if (!Number.isFinite(resId) || amt <= 0) continue;
+      if (resId === RES.GOLD) {
+        wallet.gold -= amt;
+        continue;
+      }
+      let remaining = amt;
+      if (nearShip) {
+        remaining -= nearShip.removeCargo(resId, remaining);
+      }
+      for (const [islandId, inv] of this.settlements) {
+        if ((this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID) !== ownerId) continue;
+        if (remaining <= 0) break;
+        const avail = inv.get(resId);
+        const take = Math.min(avail, remaining);
+        if (take > 0 && inv.consume(resId, take)) remaining -= take;
+      }
+    }
+  }
+
+  private findIslandInRect(gx: number, gy: number, w: number, h: number): number {
+    for (let dy = 0; dy < h; dy++) {
+      for (let dx = 0; dx < w; dx++) {
+        const iid = this.grid.getIslandId(gx + dx, gy + dy);
+        if (iid >= 0) return iid;
+      }
+    }
+    return -1;
+  }
+
+  private getBuildingIsland(b: BuildingInstanceData): number {
+    return this.findIslandInRect(b.x, b.y, b.sizeX, b.sizeY);
+  }
+
+  private syncActiveResources(): void {
+    for (const key of Object.keys(this.resources)) delete this.resources[Number(key)];
+    let inv: SettlementInventory | undefined;
+    if ((this.settlementOwners.get(this.activeIslandId) ?? HUMAN_PLAYER_ID) === HUMAN_PLAYER_ID) {
+      inv = this.settlements.get(this.activeIslandId);
+    }
+    if (!inv) {
+      for (const [islandId, candidate] of this.settlements) {
+        if ((this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID) === HUMAN_PLAYER_ID) {
+          inv = candidate;
+          this.activeIslandId = islandId;
+          break;
+        }
+      }
+    }
+    if (!inv) {
+      inv = new SettlementInventory(this.wallet, this.countOwnerIslands(HUMAN_PLAYER_ID) === 0 ? this.startGoods : {});
+    }
+    Object.assign(this.resources, inv.toSnapshot());
+  }
+
+  private getHouseCoverage(house: EconomyBuilding): ServiceCoverage {
+    const cov = this.coverageScratch;
+    cov.community = false;
+    cov.faith = false;
+    cov.education = false;
+    cov.getTogether = false;
+    cov.hygiene = false;
+    cov.doctor = false;
+
+    const hx = house.instance.x + house.instance.sizeX * 0.5 - 0.5;
+    const hy = house.instance.y + house.instance.sizeY * 0.5 - 0.5;
+    const houseRadius = house.def.radius > 0 ? house.def.radius : 12;
+
+    for (const eb of this.econBuildings.values()) {
+      if (eb.onFire) continue;
+      const bid = eb.instance.buildingId;
+      const cx = eb.instance.x + eb.instance.sizeX * 0.5 - 0.5;
+      const cy = eb.instance.y + eb.instance.sizeY * 0.5 - 0.5;
+      const dist = Math.hypot(hx - cx, hy - cy);
+
+      if ((bid === BUILDINGS.MAIN_SQUARE || bid === BUILDINGS.WAREHOUSE) && dist <= (bid === BUILDINGS.MAIN_SQUARE ? houseRadius + 6 : houseRadius + 2)) {
+        cov.community = true;
+      } else if (bid === BUILDINGS.PAVILION && dist <= houseRadius + 3) {
+        cov.faith = true;
+      } else if (bid === BUILDINGS.VILLAGE_SCHOOL && dist <= houseRadius + 4) {
+        cov.education = true;
+      } else if (
+        bid === BUILDINGS.TAVERN &&
+        dist <= houseRadius + 4 &&
+        (eb.producing || eb.storage.get(RES.GET_TOGETHER) > 0 || eb.storage.get(RES.LIQUOR) > 0)
+      ) {
+        cov.getTogether = true;
+      } else if (bid === BUILDINGS.PUBLIC_BATH && dist <= houseRadius + 4) {
+        cov.hygiene = true;
+      } else if (bid === BUILDINGS.DOCTOR && dist <= (eb.def.radius > 0 ? eb.def.radius + 3 : houseRadius + 2)) {
+        cov.doctor = true;
+      }
+    }
+    return cov;
+  }
+
+  private removeBuildingInternal(id: number, diff: MutationDiff): void {
+    const inst = this.buildings.get(id);
+    if (!inst) return;
+    this.grid.setBuildingFootprint(inst.x, inst.y, inst.sizeX, inst.sizeY, 0, false);
+    this.buildings.delete(id);
+    this.econBuildings.delete(id);
+    this.collectors.onBuildingRemoved(id);
+    diff.removedBuildingIds.push(id);
+  }
+
+  private handleBuildingDestroyed(b: BuildingInstanceData): void {
+    const diff: MutationDiff = {
+      addedBuildings: [],
+      updatedBuildings: this.tickUpdatedBuffer,
+      removedBuildingIds: this.tickRemovedBuffer,
+      claimedTiles: [],
+    };
+    this.removeBuildingInternal(b.id, diff);
+    for (const ship of this.ships.values()) {
+      if (ship.attackTargetBuildingId === b.id) ship.attackTargetBuildingId = 0;
+    }
+
+    const label = getGermanBuildingName(b.buildingId, this.gameData, b.level);
+    this.diplomacy.pushEvent(this.loop.getTick(), `⚔ ${label} zerstört!`);
+    this.pendingSoundCues.push({
+      key: b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId === HUMAN_PLAYER_ID ? 'events_scenario_lose' : 'smith',
+      x: b.x,
+      y: b.y,
+    });
+
+    if (b.buildingId === BUILDINGS.WAREHOUSE) {
+      this.warehouses.delete(b.id);
+      const islandId = this.getBuildingIsland(b);
+      let remainingOnIsland = false;
+      for (const w of this.warehouses.values()) {
+        if (w.islandId === islandId && w.ownerId === b.ownerId) {
+          remainingOnIsland = true;
+          break;
+        }
+      }
+      if (!remainingOnIsland && islandId >= 0) {
+        this.settledIslands.delete(islandId);
+        this.settlementOwners.delete(islandId);
+        this.settlements.delete(islandId);
+        const { width, height, settlementOwner, islandIds } = this.grid;
+        for (let i = 0; i < width * height; i++) {
+          if (islandIds[i] === islandId && settlementOwner[i] === b.ownerId) {
+            settlementOwner[i] = -1;
+          }
+        }
+      }
+    }
+  }
+
+  private updateNeighborRoads(cx: number, cy: number, skipId: number, diff: MutationDiff): void {
+    const seen = new Set<number>();
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (!this.grid.isRoad(nx, ny)) continue;
+        const nid = this.grid.getBuildingIdAt(nx, ny);
+        if (nid <= 0 || nid === skipId || seen.has(nid)) continue;
+        seen.add(nid);
+        const neighbor = this.buildings.get(nid);
+        if (!neighbor) continue;
+        const nextAction = computeRoadAction(nx, ny, (tx, ty) => this.grid.isRoad(tx, ty));
+        if (neighbor.action !== nextAction) {
+          neighbor.action = nextAction;
+          diff.updatedBuildings.push({ ...neighbor });
+        }
+      }
+    }
+  }
+
+  private claimSettlementRadius(
+    gx: number,
+    gy: number,
+    sizeX: number,
+    sizeY: number,
+    radius: number,
+    islandId: number,
+    ownerId: number,
+    diff: MutationDiff,
+  ): void {
+    const rSq = radius * radius;
+    for (let ty = gy - radius; ty <= gy + sizeY - 1 + radius; ty++) {
+      for (let tx = gx - radius; tx <= gx + sizeX - 1 + radius; tx++) {
+        if (this.grid.getIslandId(tx, ty) !== islandId) continue;
+        const cx = Math.max(gx, Math.min(tx, gx + sizeX - 1));
+        const cy = Math.max(gy, Math.min(ty, gy + sizeY - 1));
+        if ((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) > rSq) continue;
+        const idx = this.grid.indexOf(tx, ty);
+        if ((this.grid.settlementOwner[idx] ?? -1) === -1) {
+          this.grid.settlementOwner[idx] = ownerId;
+          diff.claimedTiles.push([tx, ty]);
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,184 @@
+import { BUILDINGS, FACTIONS, GROUND_ID } from '../shared/constants';
+import type { ActiveFireInfo, BuildingInstanceData, MapData, ShipSummary } from '../shared/types';
+
+export interface MinimapCallbacks {
+  onNavigateGrid: (gx: number, gy: number) => void;
+}
+
+/**
+ * Interactive 2D tactical minimap rendering cached terrain, settlement territories,
+ * buildings, ships, fires, and current camera viewport center with click/drag navigation.
+ */
+export class Minimap {
+  private readonly canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement | null;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly baseCanvas: HTMLCanvasElement | null;
+  private readonly baseCtx: CanvasRenderingContext2D | null;
+  private map: MapData | null = null;
+  private buildings: ReadonlyMap<number, BuildingInstanceData> | null = null;
+  private ships: readonly ShipSummary[] = [];
+  private activeFires: readonly ActiveFireInfo[] = [];
+  private camCenterX = 0;
+  private camCenterY = 0;
+  private callbacks: MinimapCallbacks | null = null;
+  private dragging = false;
+
+  constructor() {
+    this.ctx = this.canvas?.getContext('2d') ?? null;
+    if (typeof document !== 'undefined') {
+      this.baseCanvas = document.createElement('canvas');
+      this.baseCanvas.width = this.canvas?.width ?? 160;
+      this.baseCanvas.height = this.canvas?.height ?? 160;
+      this.baseCtx = this.baseCanvas.getContext('2d');
+    } else {
+      this.baseCanvas = null;
+      this.baseCtx = null;
+    }
+  }
+
+  bind(callbacks: MinimapCallbacks): void {
+    this.callbacks = callbacks;
+    if (!this.canvas) return;
+
+    const handlePointer = (e: PointerEvent): void => {
+      if (!this.map || !this.canvas) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const gx = this.map.bounds.minX + nx * this.map.bounds.width;
+      const gy = this.map.bounds.minY + ny * this.map.bounds.height;
+      this.callbacks?.onNavigateGrid(gx, gy);
+    };
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      this.dragging = true;
+      handlePointer(e);
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!this.dragging) return;
+      handlePointer(e);
+    });
+    window.addEventListener('pointerup', () => {
+      this.dragging = false;
+    });
+  }
+
+  setMap(map: MapData): void {
+    this.map = map;
+    if (!this.baseCanvas || !this.baseCtx) return;
+
+    const w = this.baseCanvas.width;
+    const h = this.baseCanvas.height;
+    this.baseCtx.fillStyle = '#0d263e';
+    this.baseCtx.fillRect(0, 0, w, h);
+
+    const scaleX = w / Math.max(1, map.bounds.width);
+    const scaleY = h / Math.max(1, map.bounds.height);
+    const cellW = Math.max(1.5, Math.ceil(scaleX));
+    const cellH = Math.max(1.5, Math.ceil(scaleY));
+
+    for (let i = 0; i < map.tiles.length; i++) {
+      const t = map.tiles[i];
+      if (!t) continue;
+      const [gx, gy, groundId] = t;
+      const px = Math.floor((gx - map.bounds.minX) * scaleX);
+      const py = Math.floor((gy - map.bounds.minY) * scaleY);
+      if (groundId === GROUND_ID.SHALLOW_WATER || groundId === GROUND_ID.SHALLOW_DEEP) {
+        this.baseCtx.fillStyle = '#1d4d73';
+      } else if (groundId === GROUND_ID.BEACH || groundId === GROUND_ID.BEACH_SHALLOW) {
+        this.baseCtx.fillStyle = '#bfa878';
+      } else if (groundId === GROUND_ID.GRASS || groundId === GROUND_ID.GRASS_BEACH) {
+        this.baseCtx.fillStyle = '#3b6d37';
+      } else {
+        continue;
+      }
+      this.baseCtx.fillRect(px, py, cellW, cellH);
+    }
+    this.render();
+  }
+
+  updateWorld(
+    buildings: ReadonlyMap<number, BuildingInstanceData>,
+    ships: readonly ShipSummary[],
+    activeFires: readonly ActiveFireInfo[],
+  ): void {
+    this.buildings = buildings;
+    this.ships = ships;
+    this.activeFires = activeFires;
+    this.render();
+  }
+
+  updateCameraCenter(gx: number, gy: number): void {
+    if (Math.abs(gx - this.camCenterX) < 0.8 && Math.abs(gy - this.camCenterY) < 0.8) return;
+    this.camCenterX = gx;
+    this.camCenterY = gy;
+    this.render();
+  }
+
+  private render(): void {
+    if (!this.canvas || !this.ctx || !this.baseCanvas || !this.map) return;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    const scaleX = w / Math.max(1, this.map.bounds.width);
+    const scaleY = h / Math.max(1, this.map.bounds.height);
+
+    this.ctx.drawImage(this.baseCanvas, 0, 0);
+
+    if (this.buildings) {
+      for (const b of this.buildings.values()) {
+        if (b.buildingId === BUILDINGS.AMBIENT || b.buildingId === BUILDINGS.FISH_DEPOSIT) continue;
+        const px = Math.floor((b.x - this.map.bounds.minX) * scaleX);
+        const py = Math.floor((b.y - this.map.bounds.minY) * scaleY);
+        const bw = Math.max(2, Math.ceil(b.sizeX * scaleX));
+        const bh = Math.max(2, Math.ceil(b.sizeY * scaleY));
+
+        if (b.ownerId === FACTIONS.PLAYER) {
+          this.ctx.fillStyle = b.buildingId === BUILDINGS.WAREHOUSE ? '#f4d35e' : '#60a5fa';
+        } else if (b.ownerId === FACTIONS.AI_OPPONENT) {
+          this.ctx.fillStyle = '#c084fc';
+        } else if (b.buildingId === BUILDINGS.MOUNTAIN) {
+          this.ctx.fillStyle = '#64748b';
+        } else if (b.buildingId === BUILDINGS.TREE) {
+          this.ctx.fillStyle = '#244d21';
+        } else {
+          continue;
+        }
+        this.ctx.fillRect(px, py, bw, bh);
+      }
+    }
+
+    for (let i = 0; i < this.activeFires.length; i++) {
+      const f = this.activeFires[i];
+      if (!f) continue;
+      const px = Math.floor((f.x - this.map.bounds.minX) * scaleX);
+      const py = Math.floor((f.y - this.map.bounds.minY) * scaleY);
+      this.ctx.fillStyle = '#ff5500';
+      this.ctx.fillRect(px - 1, py - 1, 5, 5);
+    }
+
+    for (let i = 0; i < this.ships.length; i++) {
+      const s = this.ships[i];
+      if (!s) continue;
+      const px = Math.floor((s.x - this.map.bounds.minX) * scaleX);
+      const py = Math.floor((s.y - this.map.bounds.minY) * scaleY);
+      this.ctx.fillStyle =
+        s.ownerId === FACTIONS.PIRATES
+          ? '#ef4444'
+          : s.ownerId === FACTIONS.FREE_TRADER
+            ? '#fbbf24'
+            : s.ownerId === FACTIONS.AI_OPPONENT
+              ? '#c084fc'
+              : '#ffffff';
+      this.ctx.fillRect(px - 2, py - 2, 4, 4);
+    }
+
+    // Camera reticle
+    const cx = Math.floor((this.camCenterX - this.map.bounds.minX) * scaleX);
+    const cy = Math.floor((this.camCenterY - this.map.bounds.minY) * scaleY);
+    this.ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+    this.ctx.lineWidth = 1.5;
+    this.ctx.strokeRect(cx - 12, cy - 9, 24, 18);
+  }
+}

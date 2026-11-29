@@ -1,0 +1,193 @@
+import type {
+  BuildingInstanceData,
+  GameData,
+  SaveGameSnapshot,
+  SavedEconBuildingState,
+  SavedShipState,
+  WarehouseInfo,
+} from '../../shared/types';
+import type { AiOpponent } from '../ai/AiOpponent';
+import type { CombatManager } from '../combat/CombatManager';
+import type { DiplomacyManager } from '../diplomacy/DiplomacyManager';
+import type { ScenarioEngine } from '../scenario/ScenarioEngine';
+import { createEconomyBuilding, type EconomyBuilding } from '../economy/Production';
+import type { CollectorManager } from '../economy/CollectorManager';
+import type { DisasterManager } from '../economy/DisasterManager';
+import { SettlementInventory, type PlayerWallet } from '../economy/Storage';
+import type { GroundUnitEntity } from '../entities/GroundUnitEntity';
+import { ShipEntity } from '../entities/ShipEntity';
+import type { WorldGrid } from './Grid';
+
+export interface SerializableWorldView {
+  readonly mapId: string;
+  readonly seed: number;
+  readonly prngState: number;
+  readonly tick: number;
+  readonly paused: boolean;
+  readonly activeIslandId: number;
+  readonly nextInstanceId: number;
+  readonly nextShipId: number;
+  readonly wallet: PlayerWallet;
+  readonly aiWallet: PlayerWallet;
+  readonly grid: WorldGrid;
+  readonly settledIslands: ReadonlySet<number>;
+  readonly settlementOwners: ReadonlyMap<number, number>;
+  readonly settlements: ReadonlyMap<number, SettlementInventory>;
+  readonly warehouses: ReadonlyMap<number, WarehouseInfo>;
+  readonly buildings: ReadonlyMap<number, BuildingInstanceData>;
+  readonly econBuildings: ReadonlyMap<number, EconomyBuilding>;
+  readonly collectors: CollectorManager;
+  readonly ships: ReadonlyMap<number, ShipEntity>;
+  readonly groundUnits?: ReadonlyMap<number, GroundUnitEntity>;
+  readonly nextGroundUnitId?: number;
+  readonly disasters: DisasterManager;
+  readonly diplomacy: DiplomacyManager;
+  readonly aiOpponent: AiOpponent;
+  readonly combat: CombatManager;
+  readonly scenario: ScenarioEngine;
+}
+
+export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot {
+  const settlements: Array<{ islandId: number; resources: Record<number, number> }> = [];
+  for (const [islandId, inv] of view.settlements) {
+    settlements.push({ islandId, resources: { ...inv.resources } });
+  }
+
+  const claimedTiles: Array<[number, number]> = [];
+  const { width, height, minX, minY } = view.grid;
+  for (let row = 0; row < height; row++) {
+    for (let col = 0; col < width; col++) {
+      const idx = row * width + col;
+      if ((view.grid.settlementOwner[idx] ?? -1) > 0) {
+        claimedTiles.push([minX + col, minY + row]);
+      }
+    }
+  }
+
+  const buildings: BuildingInstanceData[] = [];
+  for (const b of view.buildings.values()) {
+    buildings.push({ ...b });
+  }
+
+  const econStates: SavedEconBuildingState[] = [];
+  for (const eb of view.econBuildings.values()) {
+    econStates.push({
+      id: eb.instance.id,
+      progressTicks: eb.progressTicks,
+      totalTicks: eb.totalTicks,
+      producing: eb.producing,
+      activeLineIndex: eb.activeLineIndex,
+      storage: eb.storage.toSnapshot(),
+      happiness: eb.happiness,
+      inhabitants: eb.inhabitants,
+      foodTicksLeft: eb.foodTicksLeft,
+      needTicksLeft: { ...eb.needTicksLeft },
+      communitySatisfied: eb.communitySatisfied,
+      taxTicks: eb.taxTicks,
+      onFire: eb.onFire,
+      fireTicksRemaining: eb.fireTicksRemaining,
+      diseaseTicksRemaining: eb.diseaseTicksRemaining,
+    });
+  }
+
+  const ships: SavedShipState[] = [];
+  for (const ship of view.ships.values()) {
+    ships.push(ship.toSavedState());
+  }
+
+  const settlementOwners: Array<{ islandId: number; ownerId: number }> = [];
+  for (const [islandId, ownerId] of view.settlementOwners) {
+    settlementOwners.push({ islandId, ownerId });
+  }
+
+  return {
+    version: 1,
+    mapId: view.mapId,
+    seed: view.seed,
+    prngState: view.prngState,
+    tick: view.tick,
+    paused: view.paused,
+    activeIslandId: view.activeIslandId,
+    nextInstanceId: view.nextInstanceId,
+    nextShipId: view.nextShipId,
+    nextCollectorId: view.collectors.nextUnitId,
+    walletGold: view.wallet.gold,
+    settledIslands: [...view.settledIslands],
+    settlements,
+    settlementOwners,
+    warehouses: [...view.warehouses.values()].map((w) => ({
+      ...w,
+      ...(w.tradeOffers ? { tradeOffers: Object.fromEntries(Object.entries(w.tradeOffers).map(([k, v]) => [k, { ...v }])) } : {}),
+    })),
+    claimedTiles,
+    buildings,
+    econStates,
+    collectors: view.collectors.exportSavedStates(),
+    ships,
+    disasterCheckCounter: view.disasters.checkCounter,
+    plagueCheckCounter: view.disasters.plagueCheckCounter,
+    diplomacy: view.diplomacy.exportState(),
+    aiState: view.aiOpponent.exportState(view.aiWallet.gold),
+    projectiles: view.combat.exportProjectiles(),
+    flotsam: view.combat.exportFlotsam(),
+    towerCooldowns: view.combat.exportTowerCooldowns(),
+    nextProjectileId: view.combat.nextProjectileId,
+    nextFlotsamId: view.combat.nextFlotsamId,
+    ...(view.groundUnits
+      ? {
+          groundUnits: [...view.groundUnits.values()].map((u) => u.toSavedState()),
+          nextGroundUnitId: view.nextGroundUnitId ?? 200_000,
+        }
+      : {}),
+    scenarioState: view.scenario.exportState(),
+  };
+}
+
+export function restoreSavedEconBuildings(
+  snapshot: SaveGameSnapshot,
+  buildings: ReadonlyMap<number, BuildingInstanceData>,
+  econBuildings: Map<number, EconomyBuilding>,
+  gameData: GameData,
+): void {
+  econBuildings.clear();
+  const stateById = new Map<number, SavedEconBuildingState>();
+  for (let i = 0; i < snapshot.econStates.length; i++) {
+    const st = snapshot.econStates[i];
+    if (st) stateById.set(st.id, st);
+  }
+
+  for (const inst of buildings.values()) {
+    const saved = stateById.get(inst.id);
+    if (!saved) continue;
+    const def = gameData.buildings[inst.buildingId];
+    if (!def) continue;
+    const eb = createEconomyBuilding(inst, def, gameData);
+    eb.progressTicks = saved.progressTicks;
+    eb.totalTicks = saved.totalTicks;
+    eb.producing = saved.producing;
+    eb.activeLineIndex = saved.activeLineIndex;
+    eb.storage.restoreSnapshot(saved.storage);
+    eb.happiness = saved.happiness;
+    eb.inhabitants = saved.inhabitants;
+    eb.foodTicksLeft = saved.foodTicksLeft;
+    for (const [k, v] of Object.entries(saved.needTicksLeft)) {
+      const id = Number.parseInt(k, 10);
+      if (Number.isFinite(id) && v > 0) eb.needTicksLeft[id] = v;
+    }
+    eb.communitySatisfied = saved.communitySatisfied;
+    eb.taxTicks = saved.taxTicks;
+    eb.onFire = saved.onFire;
+    eb.fireTicksRemaining = saved.fireTicksRemaining;
+    eb.diseaseTicksRemaining = saved.diseaseTicksRemaining;
+    econBuildings.set(inst.id, eb);
+  }
+}
+
+export function restoreSavedShips(snapshot: SaveGameSnapshot, ships: Map<number, ShipEntity>): void {
+  ships.clear();
+  for (let i = 0; i < snapshot.ships.length; i++) {
+    const s = snapshot.ships[i];
+    if (!s) continue;
+    ships.set(s.id, ShipEntity.fromSavedState(s));
+  }
+}
