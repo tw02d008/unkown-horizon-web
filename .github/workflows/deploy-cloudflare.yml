@@ -53,10 +53,19 @@ jobs:
       - name: Verify Cloudflare Pages 25 MiB file limit
         run: npm run verify:cf-limits
 
+      - name: Ensure Cloudflare Pages project exists
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: cloudflare/wrangler-action@v3
+        continue-on-error: true
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create unknown-horizons-web --production-branch=main
+
       - name: Deploy to Cloudflare Pages
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy dist --project-name=unknown-horizons-web --branch=main
+          command: pages deploy dist --project-name=unknown-horizons-web --branch=main --commit-dirty=true
