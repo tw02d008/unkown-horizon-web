@@ -262,7 +262,7 @@ export class MapRenderer {
       data: b,
       sprite,
     };
-    if (b.buildingId === BUILDINGS.TRAIL) {
+    if (b.buildingId === BUILDINGS.TRAIL || b.buildingId === BUILDINGS.GRAVEL_PATH) {
       this.layers.decal.addChild(sprite);
       this.roadSprites.set(b.id, record);
     } else {
@@ -339,7 +339,7 @@ export class MapRenderer {
       const b = road.data;
       gridToScreen(b.x, b.y, rot, this.tempScreen);
       rotateGridToView(b.x, b.y, rot, this.tempView);
-      const viewRot = getViewSpriteRotation(b.rotation, rot);
+      const viewRot = getViewSpriteRotation(315, rot);
       const tex = this.assets.resolveActionTexture(
         this.gameData.actionSetIndex,
         b.actionSetId,

@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, RES } from '../src/shared/constants';
+import { BUILDINGS, CAMERA_ROTATIONS, RES } from '../src/shared/constants';
+import { getViewSpriteRotation } from '../src/render/iso/IsoMath';
 import { isGameData, isMapData } from '../src/shared/guards';
 import type { GameData, MapData } from '../src/shared/types';
 import { SimWorld } from '../src/sim/world/SimWorld';
@@ -115,5 +116,58 @@ describe('SimWorld build validation, settlement radius, and resource deduction',
     // House can be demolished
     const tearHouse = world.demolishAt(houseX, houseY);
     expect(tearHouse.ok).toBe(true);
+  });
+
+  it('locks road world rotation to 315 and resolves connected trail sprites across all camera rotations', () => {
+    const { gameData, mapData } = loadAssets();
+    const world = new SimWorld(1602, mapData, gameData);
+    const [whX, whY] = findValidWarehouseSpot(world);
+    const okWh = world.placeBuilding(BUILDINGS.WAREHOUSE, whX, whY, 45);
+    expect(okWh.ok).toBe(true);
+
+    const [rx, ry] = findInlandConstructible(world, 4, true);
+
+    // Even if the player pressed R (e.g. requestedRotation=135), trails must use 315 world rotation
+    const first = world.placeBuilding(BUILDINGS.TRAIL, rx, ry, 135);
+    expect(first.ok).toBe(true);
+    const seg1 = world.placeRoadLine(rx, ry, rx + 2, ry, true);
+    expect(seg1.ok).toBe(true);
+    const seg2 = world.placeRoadLine(rx + 2, ry, rx + 2, ry + 2, true);
+    expect(seg2.ok).toBe(true);
+
+    const expectedActions: Array<[number, number, string]> = [
+      [rx, ry, 'b'],
+      [rx + 1, ry, 'bd'],
+      [rx + 2, ry, 'cd'],
+      [rx + 2, ry + 1, 'ac'],
+      [rx + 2, ry + 2, 'a'],
+    ];
+
+    const asTrail = gameData.actionSetIndex['as_trail'];
+    expect(asTrail).toBeDefined();
+    if (!asTrail) return;
+
+    for (const [tx, ty, action] of expectedActions) {
+      const id = world.grid.getBuildingIdAt(tx, ty);
+      const b = world.buildings.get(id);
+      expect(b).toBeDefined();
+      expect(b?.rotation).toBe(315);
+      expect(b?.action).toBe(action);
+
+      for (const camRot of CAMERA_ROTATIONS) {
+        const viewRot = getViewSpriteRotation(b!.rotation, camRot);
+        const seq = asTrail[action]?.[viewRot];
+        expect(seq).toBeDefined();
+        expect(seq?.frames.length).toBeGreaterThan(0);
+      }
+    }
+
+    // Verify true screen orientation at camRot=45 (viewRot=315):
+    // (+x) grid edge ('bd') projects along NW-SE (/ac/225/), (+y) ('ac') projects along NE-SW (/ac/135/)
+    expect(asTrail['bd']?.[getViewSpriteRotation(315, 45)]?.frames[0]).toContain('/ac/225/');
+    expect(asTrail['ac']?.[getViewSpriteRotation(315, 45)]?.frames[0]).toContain('/ac/135/');
+    // Rotating camera by 90 deg (camRot=135, viewRot=225) swaps screen axes seamlessly
+    expect(asTrail['bd']?.[getViewSpriteRotation(315, 135)]?.frames[0]).toContain('/ac/315/');
+    expect(asTrail['ac']?.[getViewSpriteRotation(315, 135)]?.frames[0]).toContain('/ac/45/');
   });
 });

@@ -308,9 +308,12 @@ export function validateBuildingPlacement(
     };
   }
 
+  const isRoad = buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH;
   const finalRotation = isCoastBuilding
     ? chooseCoastRotation(grid, gx, gy, sizeX, sizeY)
-    : requestedRotation;
+    : isRoad
+      ? 315
+      : requestedRotation;
 
   return {
     valid: true,

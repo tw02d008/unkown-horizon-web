@@ -227,6 +227,10 @@
    - `WorldMirror` muss bei `applyDiff` (`claimedTiles`) den jeweiligen Inselbesitzer (`islandOwners`, z. B. KI `ownerId = 2`) statt pauschal Spieler `1` zuweisen, damit die lokale Bauvorschau fremde Siedlungen nicht fälschlich als bebaubar markiert.
    - `#hud-controls-hint` und `#build-menu` liegen gemeinsam in `#bottom-dock` (`flex-direction: column`), damit sich Hinweiszeile und mehrzeilige Baumenü-Tabs bei kleineren Viewports nicht überlagern.
 
+12. **Straßen-Sprite-Weltrotation (`BuildValidator.ts`, `MapRenderer.ts`, `_rotate_roads`):**
+   - Durch die FIFE-Spiegelung in `uh-gfx-scanner.ts` (`_rotate_roads` mit Zyklus `a→b→c→d`) zeigt in `as_trail` bei `viewRot = 315` die Richtung `d` (`x-1`) nach NW (`a/45`), `a` (`y-1`) nach NE (`a/315`), `b` (`x+1`) nach SE (`a/225`) und `c` (`y+1`) nach SW (`a/135`), exakt passend zu `IsoMath.gridToScreen` bei `camRot = 45`.
+   - Straßen (`TRAIL`, `GRAVEL_PATH`) müssen deshalb immer mit fester Weltrotation `315` statt `45` (oder der per `R` geänderten Gebäuderotation) platziert und in `MapRenderer` gerendert werden, sonst dreht sich jedes Straßensegment um `90°` quer zur Fahrtrichtung.
+
 ---
 
 ## 5. Verbindliche Regeln & Guardrails
