@@ -51,6 +51,19 @@ export class Hud {
       const btn = document.getElementById(id);
       if (btn instanceof HTMLButtonElement) this.speedButtons.push(btn);
     }
+
+    const hudEl = document.getElementById('hud');
+    if (hudEl) {
+      const syncHudBottom = (): void => {
+        const bottom = Math.ceil(hudEl.getBoundingClientRect().bottom + 8);
+        document.documentElement.style.setProperty('--hud-bottom', `${bottom}px`);
+      };
+      syncHudBottom();
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(syncHudBottom).observe(hudEl);
+      }
+      window.addEventListener('resize', syncHudBottom);
+    }
   }
 
   bind(maps: readonly MapIndexEntry[], selectedMapId: string, callbacks: HudCallbacks): void {

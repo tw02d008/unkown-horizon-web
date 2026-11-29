@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "license": "GPL-2.0-only",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -23,7 +26,7 @@
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.1.0",
     "better-sqlite3": "^11.7.0",
     "fast-xml-parser": "^4.5.1",
     "free-tex-packer-core": "^0.3.2",

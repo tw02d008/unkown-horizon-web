@@ -8,7 +8,7 @@
 
 - **Aktiver Stand:** Meilenstein 13 abgeschlossen ✅ — bereit für **Meilenstein 14 (Deterministischer WebRTC-Lockstep-Multiplayer)**
 - **Abgeschlossen:** Meilenstein 1–9, QoL-Politur, Meilensteine 10–13 (Gebäude-Beschuss, Pest & Arzt, Kontor-Handelslimits, Tier 5 Aristokraten + Kaserne & Landkampf)
-- **Letzte Verifikation:** `tsc --noEmit` (0 Fehler), Vitest (`34/34` Tests über 16 Testsuiten grün), `vite build` sauber, Browser-E2E-Check auf `http://127.0.0.1:4173/` (`Siedler`-Tab mit `Kaserne`, `Schwerter` in Kontor-Handel, Aristokraten-Zeile `Arist: 0` in Bilanz, Kontor- & Kasernenbau `TP: 320/320` + `#btn-recruit-soldier`, `0` Konsolen-/HTTP-Fehler).
+- **Letzte Verifikation:** `tsc --noEmit` (0 Fehler), Vitest (`35/35` Tests über 16 Testsuiten grün), `vite build` + `verify:cf-limits` sauber, Live-Browser-Checks für zusammenhängende Straßen (`45°`/`135°`) sowie Kamera-Zoom (`45° · 1.73×`) & kompaktes Zoom-HUD (`760×480`, `0` Konsolenfehler).
 - **Nächster Schritt:** Meilenstein 14 — Deterministischer WebRTC-Lockstep-Multiplayer.
 
 ---
@@ -162,7 +162,7 @@
   - `package.json` standardisiert `"build": "vite build"`, `"build:data": "tsx scripts/build-data.ts && tsx scripts/build-scenarios-audio.ts"`, `"build:assets"`, `"verify:cf-limits"` (25-MiB-Einzeldateicheck in `dist/`).
 - **Cloudflare Pages Konfiguration (`public/_headers`, `wrangler.toml`, `.github/workflows/deploy-cloudflare.yml`):**
   - `COOP`/`COEP`-Header in `public/_headers` (wird nach `dist/_headers` kopiert) + `Cache-Control` (`immutable` für `/assets/*`).
-  - GitHub-Actions-Pipeline baut/cached `public/assets` aus `uh-original`, führt `typecheck`, `test`, `build` & `verify:cf-limits` aus und lädt `dist/` per `cloudflare/wrangler-action@v3` auf `unknown-horizons-web` hoch.
+  - GitHub-Actions-Pipeline nutzt **Node.js 24 LTS** (`actions/checkout@v6`, `actions/setup-node@v6`, `actions/cache@v5`, `cloudflare/wrangler-action@v4`, passend zu `engines.node >= 24.0.0` und `@types/node` v24), baut/cached `public/assets` aus `uh-original`, führt `typecheck`, `test`, `build` & `verify:cf-limits` aus und lädt `dist/` auf `unknown-horizons-web` hoch.
 
 ---
 
@@ -230,6 +230,10 @@
 12. **Straßen-Sprite-Weltrotation (`BuildValidator.ts`, `MapRenderer.ts`, `_rotate_roads`):**
    - Durch die FIFE-Spiegelung in `uh-gfx-scanner.ts` (`_rotate_roads` mit Zyklus `a→b→c→d`) zeigt in `as_trail` bei `viewRot = 315` die Richtung `d` (`x-1`) nach NW (`a/45`), `a` (`y-1`) nach NE (`a/315`), `b` (`x+1`) nach SE (`a/225`) und `c` (`y+1`) nach SW (`a/135`), exakt passend zu `IsoMath.gridToScreen` bei `camRot = 45`.
    - Straßen (`TRAIL`, `GRAVEL_PATH`) müssen deshalb immer mit fester Weltrotation `315` statt `45` (oder der per `R` geänderten Gebäuderotation) platziert und in `MapRenderer` gerendert werden, sonst dreht sich jedes Straßensegment um `90°` quer zur Fahrtrichtung.
+
+13. **Chrome-Zoom, Trackpad-Pinch & Responsive Fixed-HUD (`CameraController.ts`, `Hud.ts`, `index.html`):**
+   - `pixi-viewport` nutzt standardmäßig `passiveWheel: true` (`trackpadPinch: false`), wodurch Chrome bei Trackpad-Pinch oder `Ctrl+Mausrad` den Browser-Visual-Viewport zoomt und `position: fixed`-UI-Leisten aus dem Bild schiebt.
+   - **Lösung:** `passiveWheel: false`, `trackpadPinch: true`, globaler nicht-passiver `ctrlKey`-Wheel-Guard, `touch-action: none` auf `#app canvas`, `autoDensity: true` sowie dynamische `--hud-bottom`-Positionierung per `ResizeObserver` und kompakte Breakpoints für stark gezoomte Viewports.
 
 ---
 

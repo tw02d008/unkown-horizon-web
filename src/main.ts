@@ -78,7 +78,10 @@ async function bootstrap(): Promise<void> {
     background: 0x0d1b2a,
     antialias: false,
     roundPixels: true,
+    autoDensity: true,
+    resolution: Math.min(window.devicePixelRatio || 1, 2),
   });
+  app.canvas.style.touchAction = 'none';
   container.appendChild(app.canvas);
 
   const layers = createRenderLayers();

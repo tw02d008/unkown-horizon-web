@@ -16,6 +16,7 @@ export class CameraController {
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onResizeBound: () => void;
+  private readonly onWindowWheelBound: (e: WheelEvent) => void;
   private onRotateCallback?: (rotation: CameraRotation) => void;
 
   constructor(app: Application, worldRoot: Container) {
@@ -27,25 +28,36 @@ export class CameraController {
       events: app.renderer.events,
       ticker: app.ticker,
       disableOnContextMenu: true,
+      passiveWheel: false,
     });
 
     this.viewport.addChild(worldRoot);
     this.viewport
       .drag()
       .pinch()
-      .wheel({ smooth: 5 })
+      .wheel({ smooth: 5, trackpadPinch: true })
       .decelerate({ friction: 0.9 })
       .clampZoom({ minScale: 0.25, maxScale: 2.0 });
 
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
     this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
     this.onResizeBound = () => {
-      this.viewport.resize(window.innerWidth, window.innerHeight);
+      const w = Math.round(window.visualViewport?.width ?? window.innerWidth);
+      const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
+      this.viewport.resize(w, h);
+    };
+    this.onWindowWheelBound = (e: WheelEvent) => {
+      // Prevent Chrome trackpad pinch / Ctrl+Wheel from zooming the browser Visual Viewport over the fixed HUD
+      if (e.ctrlKey) {
+        e.preventDefault();
+      }
     };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('wheel', this.onWindowWheelBound, { passive: false });
+    window.visualViewport?.addEventListener('resize', this.onResizeBound);
   }
 
   setOnRotate(cb: (rotation: CameraRotation) => void): void {
@@ -134,6 +146,8 @@ export class CameraController {
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('wheel', this.onWindowWheelBound);
+    window.visualViewport?.removeEventListener('resize', this.onResizeBound);
     this.viewport.destroy();
   }
 }

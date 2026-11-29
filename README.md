@@ -10,6 +10,8 @@ Eine moderne, deterministische **TypeScript + PixiJS v8 + Web-Worker**-Portierun
 
 ## Lokales Setup
 
+**Voraussetzung:** **Node.js 24 LTS** (`>= 24.0.0`) und npm (oder kompatibler Paketmanager).
+
 1. **Abhängigkeiten installieren:**
    ```bash
    npm install
