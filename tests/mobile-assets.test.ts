@@ -1,0 +1,128 @@
+import { Spritesheet, type SpritesheetData, Texture, TextureSource } from 'pixi.js';
+import { describe, expect, it } from 'vitest';
+import {
+  AssetLoader,
+  CORE_ATLAS_CATEGORIES,
+  DEFERRED_TIER_CATEGORIES,
+  detectAssetMemoryProfile,
+  FULL_RES_CATEGORIES,
+  scaleSpritesheetData,
+} from '../src/render/AssetLoader';
+
+describe('Mobile / iOS Low-Memory Atlas Loader', () => {
+  it('detects iPhone, iPadOS, Android, and low-RAM devices as low-memory while keeping Desktop full-res', () => {
+    const iphone = detectAssetMemoryProfile({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      maxTouchPoints: 5,
+    });
+    expect(iphone).toEqual({ lowMemory: true, spriteTextureScale: 0.5, concurrency: 1 });
+
+    const ipadOs = detectAssetMemoryProfile({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+      maxTouchPoints: 5,
+    });
+    expect(ipadOs).toEqual({ lowMemory: true, spriteTextureScale: 0.5, concurrency: 1 });
+
+    const android = detectAssetMemoryProfile({
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/128.0.0.0 Mobile Safari/537.36',
+      maxTouchPoints: 5,
+    });
+    expect(android.lowMemory).toBe(true);
+
+    const lowRamLaptop = detectAssetMemoryProfile({
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/128.0.0.0',
+      maxTouchPoints: 0,
+      deviceMemory: 4,
+    });
+    expect(lowRamLaptop.lowMemory).toBe(true);
+
+    const desktop = detectAssetMemoryProfile({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36',
+      maxTouchPoints: 0,
+      deviceMemory: 16,
+    });
+    expect(desktop).toEqual({ lowMemory: false, spriteTextureScale: 1, concurrency: 4 });
+  });
+
+  it('preserves exact PixiJS world size, UVs, and anchors when downscaling a 4096x4096 atlas to 2048x2048 (0.5x)', async () => {
+    const rawData: SpritesheetData = {
+      frames: {
+        'buildings/sailors/warehouse/idle/45/0.png': {
+          frame: { x: 256, y: 512, w: 384, h: 256 },
+          rotated: false,
+          trimmed: true,
+          spriteSourceSize: { x: 24, y: 16, w: 384, h: 256 },
+          sourceSize: { w: 432, h: 300 },
+          anchor: { x: 0.5, y: 0.72 },
+        },
+        'units/ships/huker/idle/135/0.png': {
+          frame: { x: 1024, y: 1024, w: 200, h: 200 },
+          rotated: false,
+          trimmed: false,
+          spriteSourceSize: { x: 0, y: 0, w: 200, h: 200 },
+          sourceSize: { w: 200, h: 200 },
+          anchor: { x: 0.5, y: 0.5 },
+        },
+      },
+      meta: {
+        image: 'buildings-sailors-0.png',
+        size: { w: 4096, h: 4096 },
+        scale: '1',
+      },
+    };
+
+    const fullSource = new TextureSource({ width: 4096, height: 4096, resolution: 1 });
+    const fullSheet = new Spritesheet(new Texture({ source: fullSource }), rawData);
+    await fullSheet.parse();
+
+    const scaledData = scaleSpritesheetData(rawData, 2048, 2048, 4096, 4096, 0.5);
+    expect(scaledData.meta.scale).toBe('0.5');
+    expect(scaledData.meta.size).toEqual({ w: 2048, h: 2048 });
+
+    const halfSource = new TextureSource({ width: 4096, height: 4096, resolution: 0.5 });
+    expect(halfSource.pixelWidth).toBe(2048);
+    expect(halfSource.pixelHeight).toBe(2048);
+
+    const halfSheet = new Spritesheet(new Texture({ source: halfSource }), scaledData);
+    await halfSheet.parse();
+
+    for (const key of Object.keys(rawData.frames)) {
+      const fullTex = fullSheet.textures[key]!;
+      const halfTex = halfSheet.textures[key]!;
+      expect(halfTex.source.pixelWidth).toBe(2048);
+      expect(halfTex.source.resolution).toBe(0.5);
+      expect(halfTex.orig.width).toBe(fullTex.orig.width);
+      expect(halfTex.orig.height).toBe(fullTex.orig.height);
+      expect(halfTex.uvs.x0).toBeCloseTo(fullTex.uvs.x0, 5);
+      expect(halfTex.uvs.y0).toBeCloseTo(fullTex.uvs.y0, 5);
+      expect(halfTex.uvs.x2).toBeCloseTo(fullTex.uvs.x2, 5);
+      expect(halfTex.uvs.y2).toBeCloseTo(fullTex.uvs.y2, 5);
+      expect(halfTex.defaultAnchor).toEqual(fullTex.defaultAnchor);
+    }
+  });
+
+  it('keeps terrain/base at full resolution for @pixi/tilemap and maps deferred tier categories correctly', () => {
+    expect(FULL_RES_CATEGORIES.has('terrain')).toBe(true);
+    expect(FULL_RES_CATEGORIES.has('base')).toBe(true);
+    expect(FULL_RES_CATEGORIES.has('units-ships')).toBe(false);
+    expect(CORE_ATLAS_CATEGORIES).not.toContain('buildings-pioneers');
+    expect(DEFERRED_TIER_CATEGORIES).toContain('buildings-pioneers');
+    expect(DEFERRED_TIER_CATEGORIES).toContain('buildings-citizens');
+
+    expect(AssetLoader.getCategoryForFrameKey('buildings/pioneers/farm/idle/45/0.png')).toBe('buildings-pioneers');
+    expect(AssetLoader.getCategoryForFrameKey('buildings/settlers/tavern/idle/45/0.png')).toBe('buildings-settlers');
+    expect(AssetLoader.getCategoryForFrameKey('buildings/citizens/school/idle/45/0.png')).toBe('buildings-citizens');
+    expect(AssetLoader.getCategoryForFrameKey('buildings/merchants/pastry/idle/45/0.png')).toBe('buildings-merchants');
+    expect(AssetLoader.getCategoryForFrameKey('units/ships/frigate/idle/45/0.png')).toBe('units-ships');
+
+    expect(AssetLoader.getCategoriesForTier(0)).toEqual([]);
+    expect(AssetLoader.getCategoriesForTier(1)).toEqual(['buildings-pioneers']);
+    expect(AssetLoader.getCategoriesForTier(2)).toEqual(['buildings-pioneers', 'buildings-settlers']);
+    expect(AssetLoader.getCategoriesForTier(4)).toEqual([
+      'buildings-pioneers',
+      'buildings-settlers',
+      'buildings-citizens',
+      'buildings-merchants',
+    ]);
+  });
+});

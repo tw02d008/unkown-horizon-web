@@ -11,7 +11,7 @@ import {
   isScenarioDef,
   isScenarioIndex,
 } from './shared/guards';
-import { getBuildingRadiusInfo, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
+import { getBuildingRadiusInfo, getRequiredBuildingTier, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import { generateRandomMap } from './shared/RandomMapGenerator';
 import type {
   ActiveFireInfo,
@@ -32,7 +32,13 @@ import type {
   WarehouseInfo,
 } from './shared/types';
 import { stepCameraRotation, type IsoPoint } from './render/iso/IsoMath';
-import { AssetLoader, getCategoryLabelDe } from './render/AssetLoader';
+import {
+  AssetLoader,
+  CORE_ATLAS_CATEGORIES,
+  DEFERRED_TIER_CATEGORIES,
+  detectAssetMemoryProfile,
+  getCategoryLabelDe,
+} from './render/AssetLoader';
 import { BuildPreview, collectSameTypeRangeCircles } from './render/BuildPreview';
 import { CameraController } from './render/CameraController';
 import { MapRenderer } from './render/MapRenderer';
@@ -78,18 +84,6 @@ const AUTO_SAVE_INTERVAL_TICKS = 16 * 180; // every 3 minutes of gameplay
 function isRoadBuildingId(buildingId: number): boolean {
   return buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH;
 }
-const ATLAS_CATEGORIES = [
-  'base',
-  'terrain',
-  'misc',
-  'buildings-sailors',
-  'buildings-pioneers',
-  'buildings-settlers',
-  'buildings-citizens',
-  'buildings-merchants',
-  'units-workers',
-  'units-ships',
-] as const;
 
 async function fetchJson(url: string): Promise<unknown> {
   const res = await fetch(url);
@@ -126,6 +120,10 @@ async function bootstrap(): Promise<void> {
   const container = document.getElementById('app');
   if (!container) throw new Error('#app container not found');
 
+  const memoryProfile = detectAssetMemoryProfile();
+  const isCompactPhone = memoryProfile.lowMemory && Math.min(window.innerWidth, window.innerHeight) <= 500;
+  const maxDpr = isCompactPhone ? 1.5 : 2;
+
   const app = new Application();
   await app.init({
     resizeTo: window,
@@ -133,7 +131,10 @@ async function bootstrap(): Promise<void> {
     antialias: false,
     roundPixels: false,
     autoDensity: true,
-    resolution: Math.min(window.devicePixelRatio || 1, 2),
+    resolution: Math.min(window.devicePixelRatio || 1, maxDpr),
+    textureGCActive: true,
+    textureGCMaxIdle: memoryProfile.lowMemory ? 600 : 3600,
+    textureGCCheckCountMax: memoryProfile.lowMemory ? 120 : 600,
   });
   app.canvas.style.touchAction = 'none';
   container.appendChild(app.canvas);
@@ -178,16 +179,20 @@ async function bootstrap(): Promise<void> {
 
   loadingOverlay.setStage('data', 'done');
   loadingOverlay.setStage('atlases', 'active');
-  loadingOverlay.setProgress(26, 'Lade Textur-Atlanten…', 'Bereite Spritesheets vor');
+  loadingOverlay.setProgress(26, 'Lade Basis-Atlanten…', 'Bereite Spritesheets vor');
+  if (memoryProfile.lowMemory) {
+    loadingOverlay.pushLog('📱 Mobil-Speichermodus aktiv (0,5× Texturen, On-Demand-Stufen)');
+  }
 
-  const assets = new AssetLoader();
-  await assets.loadCategories(rawManifest, ATLAS_CATEGORIES, (p) => {
+  const assets = new AssetLoader(memoryProfile);
+  assets.setManifest(rawManifest);
+  await assets.loadCategories(rawManifest, CORE_ATLAS_CATEGORIES, (p) => {
     const catLabel = getCategoryLabelDe(p.category);
     const ratio = p.total > 0 ? p.loaded / p.total : 1;
     const pct = 26 + ratio * 58;
     loadingOverlay.setProgress(
       pct,
-      `Lade Textur-Atlanten (${p.loaded}/${p.total})…`,
+      `Lade Basis-Atlanten (${p.loaded}/${p.total})…`,
       `${catLabel} — ${p.file}`,
     );
     loadingOverlay.setTransferStats(dataFiles.length + p.loaded, dataFiles.length + p.total, p.bytesLoaded);
@@ -616,10 +621,22 @@ async function bootstrap(): Promise<void> {
     refreshHoverPreview();
   };
 
+  assets.setOnCategoryLoaded(() => {
+    mapRenderer.refreshTextures();
+    refreshHoverPreview();
+  });
+
   const setTool = (tool: ActiveTool): void => {
     buildMenu.setActiveTool(tool);
     roadDragStart = null;
     pathTestStart = null;
+    if (tool.kind === 'build') {
+      const reqTier = getRequiredBuildingTier(tool.buildingId, rawGameData);
+      const neededCats = AssetLoader.getCategoriesForTier(reqTier);
+      if (neededCats.length > 0) {
+        void assets.ensureCategories(neededCats);
+      }
+    }
     if (tool.kind !== 'none') {
       touchShipCommandId = null;
       selectedGroundUnitId = null;
@@ -1787,6 +1804,10 @@ async function bootstrap(): Promise<void> {
       lastEconomyStats = msg.economyStats;
       if (msg.economyStats.difficulty) activeDifficulty = msg.economyStats.difficulty;
       buildMenu.setUnlockedTier(unlockedTier);
+      const unlockedCats = AssetLoader.getCategoriesForTier(unlockedTier);
+      if (unlockedCats.length > 0) {
+        void assets.ensureCategories(unlockedCats);
+      }
       if (msg.islandFertilities) currentIslandFertilities = msg.islandFertilities;
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships, msg.islandFertilities);
@@ -1819,6 +1840,13 @@ async function bootstrap(): Promise<void> {
         loadingOverlay.setProgress(100, 'Bereit zum Auslaufen!', 'Alle Assets erfolgreich geladen');
         loadingOverlay.pushLog('✓ Spielwelt & Simulation bereit');
         loadingOverlay.hide();
+        // On desktop with ample RAM, warm higher-tier building atlases quietly in the background.
+        // On mobile/iOS, keep them strictly on-demand to preserve WebKit memory headroom.
+        if (!memoryProfile.lowMemory) {
+          setTimeout(() => {
+            void assets.ensureCategories(DEFERRED_TIER_CATEGORIES);
+          }, 1500);
+        }
       }
     } else if (msg.type === 'UNIT_SNAPSHOT') {
       lastSimTick = msg.tick;
@@ -1865,6 +1893,10 @@ async function bootstrap(): Promise<void> {
         const improved = nextUnlockedTier > unlockedTier;
         unlockedTier = nextUnlockedTier;
         buildMenu.setUnlockedTier(unlockedTier);
+        const tierCats = AssetLoader.getCategoriesForTier(unlockedTier);
+        if (tierCats.length > 0) {
+          void assets.ensureCategories(tierCats);
+        }
         if (improved) {
           resourceBar.showMessage(
             `🎉 Neue Stufe freigeschaltet: ${getTierNameDe(unlockedTier)}! Neue Gebäude im Baumenü verfügbar.`,

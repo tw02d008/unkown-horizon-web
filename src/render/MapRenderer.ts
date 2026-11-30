@@ -169,6 +169,13 @@ export class MapRenderer {
     }
   }
 
+  /** Re-resolves textures for all rendered buildings and roads (e.g. after lazy-loading a tier atlas). */
+  refreshTextures(): void {
+    if (this.entities.length > 0 || this.roadSprites.size > 0) {
+      this.updateEntitiesAndRoads();
+    }
+  }
+
   /**
    * Zero-allocation per-frame update of interpolated unit positions, animated sprite frames,
    * and multi-tile topological depth ordering against buildings.
