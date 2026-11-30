@@ -45,6 +45,8 @@ export interface SerializableWorldView {
   readonly aiOpponent: AiOpponent;
   readonly combat: CombatManager;
   readonly scenario: ScenarioEngine;
+  readonly unlockedTier?: number;
+  readonly enforceTierUnlocks?: boolean;
 }
 
 export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot {
@@ -87,6 +89,14 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
       onFire: eb.onFire,
       fireTicksRemaining: eb.fireTicksRemaining,
       diseaseTicksRemaining: eb.diseaseTicksRemaining,
+      ...(eb.repairing
+        ? {
+            repairing: true,
+            repairTicksLeft: eb.repairTicksLeft,
+            repairTotalTicks: eb.repairTotalTicks,
+            repairStartHp: eb.repairStartHp,
+          }
+        : {}),
     });
   }
 
@@ -140,6 +150,8 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
         }
       : {}),
     scenarioState: view.scenario.exportState(),
+    ...(view.unlockedTier !== undefined ? { unlockedTier: view.unlockedTier } : {}),
+    ...(view.enforceTierUnlocks !== undefined ? { enforceTierUnlocks: view.enforceTierUnlocks } : {}),
   };
 }
 
@@ -179,6 +191,10 @@ export function restoreSavedEconBuildings(
     eb.onFire = saved.onFire;
     eb.fireTicksRemaining = saved.fireTicksRemaining;
     eb.diseaseTicksRemaining = saved.diseaseTicksRemaining;
+    eb.repairing = saved.repairing ?? false;
+    eb.repairTicksLeft = saved.repairTicksLeft ?? 0;
+    eb.repairTotalTicks = saved.repairTotalTicks ?? 0;
+    eb.repairStartHp = saved.repairStartHp ?? inst.hp ?? inst.maxHp ?? 0;
     econBuildings.set(inst.id, eb);
   }
 }

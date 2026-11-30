@@ -1,6 +1,47 @@
 import { Assets, Spritesheet, Texture } from 'pixi.js';
 import type { ActionSetMap, AnimSequence, AtlasManifest, TileSetMap } from '../shared/types';
 
+export interface AssetLoadProgress {
+  readonly loaded: number;
+  readonly total: number;
+  readonly category: string;
+  readonly file: string;
+  readonly bytesLoaded: number;
+  readonly phase: 'start' | 'done';
+}
+
+const CATEGORY_LABELS_DE: Record<string, string> = {
+  base: 'Basis-Elemente',
+  terrain: 'Landschaft & Kacheln',
+  misc: 'Natur & Effekte',
+  'buildings-sailors': 'Gebäude (Matrosen)',
+  'buildings-pioneers': 'Gebäude (Pioniere)',
+  'buildings-settlers': 'Gebäude (Siedler)',
+  'buildings-citizens': 'Gebäude (Bürger)',
+  'buildings-merchants': 'Gebäude (Kaufleute)',
+  'units-workers': 'Träger & Einheiten',
+  'units-ships': 'Schiffe & Boote',
+};
+
+export function getCategoryLabelDe(category: string): string {
+  return CATEGORY_LABELS_DE[category] ?? category;
+}
+
+function measureResourceBytes(): number {
+  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
+    return 0;
+  }
+  const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
+  let total = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (!e) continue;
+    const size = e.transferSize > 0 ? e.transferSize : e.encodedBodySize > 0 ? e.encodedBodySize : e.decodedBodySize;
+    if (size > 0) total += size;
+  }
+  return total;
+}
+
 /**
  * Selects the closest available angle key (in degrees `[0, 360)`) along the shortest circular arc.
  * Works dynamically for 4-, 8-, 16-, 32-, or 64-angle spritesheets without per-frame allocations.
@@ -21,35 +62,72 @@ export function resolveClosestAngleKey(availableAngles: readonly number[], targe
 }
 
 /**
- * Loads categorized PixiJS v8 Spritesheet atlases and provides fast frame lookup
- * for tile sets (`ts_*`) and action sets (`as_*`).
+ * Loads categorized PixiJS v8 Spritesheet atlases with real-time per-file progress reporting
+ * and provides fast frame lookup for tile sets (`ts_*`) and action sets (`as_*`).
  */
 export class AssetLoader {
   private readonly textures = new Map<string, Texture>();
   private readonly loadedCategories = new Set<string>();
   private readonly angleKeysCache = new WeakMap<Record<number, AnimSequence>, number[]>();
 
-  async loadCategories(manifest: AtlasManifest, categories: readonly string[]): Promise<void> {
-    const urls: string[] = [];
+  async loadCategories(
+    manifest: AtlasManifest,
+    categories: readonly string[],
+    onProgress?: (info: AssetLoadProgress) => void,
+  ): Promise<void> {
+    const queue: Array<{ category: string; url: string; file: string }> = [];
     for (const cat of categories) {
       if (this.loadedCategories.has(cat)) continue;
       const files = manifest.categories[cat];
       if (!files) continue;
       for (const relPath of files) {
-        urls.push(`./${relPath}`);
+        const fileName = relPath.split('/').pop() ?? relPath;
+        queue.push({ category: cat, url: `./${relPath}`, file: fileName });
       }
       this.loadedCategories.add(cat);
     }
-    if (urls.length === 0) return;
+    if (queue.length === 0) return;
 
-    const loaded = await Assets.load<Spritesheet>(urls);
-    for (const url of urls) {
-      const sheet = loaded[url];
-      if (!sheet) continue;
-      for (const [frameName, tex] of Object.entries(sheet.textures)) {
-        this.textures.set(frameName, tex);
+    const total = queue.length;
+    let loaded = 0;
+    let cursor = 0;
+    const concurrency = Math.min(4, total);
+
+    const worker = async (): Promise<void> => {
+      while (cursor < queue.length) {
+        const item = queue[cursor++];
+        if (!item) break;
+        onProgress?.({
+          loaded,
+          total,
+          category: item.category,
+          file: item.file,
+          bytesLoaded: measureResourceBytes(),
+          phase: 'start',
+        });
+        const sheet = await Assets.load<Spritesheet>(item.url);
+        if (sheet?.textures) {
+          for (const [frameName, tex] of Object.entries(sheet.textures)) {
+            this.textures.set(frameName, tex);
+          }
+        }
+        loaded++;
+        onProgress?.({
+          loaded,
+          total,
+          category: item.category,
+          file: item.file,
+          bytesLoaded: measureResourceBytes(),
+          phase: 'done',
+        });
       }
+    };
+
+    const workers: Promise<void>[] = [];
+    for (let i = 0; i < concurrency; i++) {
+      workers.push(worker());
     }
+    await Promise.all(workers);
   }
 
   getTexture(frameKey: string): Texture | undefined {

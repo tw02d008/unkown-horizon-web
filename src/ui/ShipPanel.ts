@@ -272,11 +272,21 @@ export class ShipPanel {
     }
 
     if (this.repairShipBtn) {
-      this.repairShipBtn.style.display = ship.hp < ship.maxHp ? 'block' : 'none';
+      if (ship.repairing) {
+        const pct = Math.round((ship.repairProgress ?? 0) * 100);
+        this.repairShipBtn.style.display = 'block';
+        this.repairShipBtn.disabled = true;
+        this.repairShipBtn.textContent = `🔧 Repariert… ${pct}%`;
+      } else {
+        this.repairShipBtn.disabled = false;
+        this.repairShipBtn.textContent = '🔧 Schiff reparieren (Werft)';
+        this.repairShipBtn.style.display = ship.hp < ship.maxHp ? 'block' : 'none';
+      }
     }
 
-    const stateLabel =
-      ship.state === 'SAILING'
+    const stateLabel = ship.repairing
+      ? `🔧 In Werftreparatur (${Math.round((ship.repairProgress ?? 0) * 100)}%)`
+      : ship.state === 'SAILING'
         ? 'Segelt'
         : ship.state === 'TRADING'
           ? 'Verlädt am Kontor'

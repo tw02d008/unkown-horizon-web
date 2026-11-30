@@ -1,6 +1,7 @@
 import { Application } from 'pixi.js';
 import { AudioEngine } from './audio/AudioEngine';
-import { BUILDINGS, FACTIONS, type CameraRotation } from './shared/constants';
+import { BUILDINGS, FACTIONS, TIER, type CameraRotation } from './shared/constants';
+import { getGermanBuildingName } from './shared/deNames';
 import {
   isAtlasManifest,
   isAudioManifest,
@@ -10,6 +11,7 @@ import {
   isScenarioDef,
   isScenarioIndex,
 } from './shared/guards';
+import { getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import type {
   ActiveFireInfo,
   DiplomacyEntry,
@@ -26,10 +28,11 @@ import type {
   WarehouseInfo,
 } from './shared/types';
 import { stepCameraRotation, type IsoPoint } from './render/iso/IsoMath';
-import { AssetLoader } from './render/AssetLoader';
+import { AssetLoader, getCategoryLabelDe } from './render/AssetLoader';
 import { BuildPreview } from './render/BuildPreview';
 import { CameraController } from './render/CameraController';
 import { MapRenderer } from './render/MapRenderer';
+import { TerritoryBorderOverlay } from './render/TerritoryBorderOverlay';
 import { ViewSync } from './render/ViewSync';
 import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
@@ -38,6 +41,7 @@ import { WaterLayer } from './render/layers/WaterLayer';
 import { BuildMenu, type ActiveTool } from './ui/BuildMenu';
 import { DiplomacyPanel } from './ui/DiplomacyPanel';
 import { Hud } from './ui/Hud';
+import { LoadingOverlay } from './ui/LoadingOverlay';
 import { Minimap } from './ui/Minimap';
 import { ResourceBar } from './ui/ResourceBar';
 import { downloadSnapshotJson, loadFromIndexedDb, parseImportedSnapshot, saveToIndexedDb } from './ui/SaveStorage';
@@ -47,6 +51,18 @@ import { StartOverlay } from './ui/StartOverlay';
 import { StatsPanel } from './ui/StatsPanel';
 
 const WORLD_SEED = 1602;
+const ATLAS_CATEGORIES = [
+  'base',
+  'terrain',
+  'misc',
+  'buildings-sailors',
+  'buildings-pioneers',
+  'buildings-settlers',
+  'buildings-citizens',
+  'buildings-merchants',
+  'units-workers',
+  'units-ships',
+] as const;
 
 async function fetchJson(url: string): Promise<unknown> {
   const res = await fetch(url);
@@ -61,6 +77,11 @@ async function loadMapByEntry(entry: MapIndexEntry): Promise<MapData> {
 }
 
 async function bootstrap(): Promise<void> {
+  const loadingOverlay = new LoadingOverlay();
+  loadingOverlay.setStage('engine', 'active');
+  loadingOverlay.setProgress(4, 'Initialisiere Grafik-Engine…', 'PixiJS WebGL Renderer wird gestartet');
+  loadingOverlay.pushLog('Initialisiere PixiJS v8 Renderer…');
+
   const hud = new Hud();
   const resourceBar = new ResourceBar();
   const buildMenu = new BuildMenu();
@@ -90,14 +111,32 @@ async function bootstrap(): Promise<void> {
   const camera = new CameraController(app, layers.root);
   app.stage.addChild(camera.viewport);
 
+  loadingOverlay.setStage('engine', 'done');
+  loadingOverlay.setStage('data', 'active');
+  loadingOverlay.setProgress(12, 'Lade Spieldaten & Manifeste…', 'game-data.json, Karten, Audio & Szenarien');
   hud.setStatus('Lade Spieldaten, Audio & Textur-Atlanten...');
-  const [rawGameData, rawMapIndex, rawManifest, rawAudioManifest, rawScenarioIndex] = await Promise.all([
-    fetchJson('./assets/game-data.json'),
-    fetchJson('./assets/maps/index.json'),
-    fetchJson('./assets/atlases/manifest.json'),
-    fetchJson('./assets/audio/manifest.json'),
-    fetchJson('./assets/scenarios/index.json'),
-  ]);
+
+  const dataFiles: ReadonlyArray<readonly [string, string]> = [
+    ['./assets/game-data.json', 'Spieldaten (game-data.json)'],
+    ['./assets/maps/index.json', 'Karten-Verzeichnis (maps/index.json)'],
+    ['./assets/atlases/manifest.json', 'Atlas-Manifest (atlases/manifest.json)'],
+    ['./assets/audio/manifest.json', 'Audio-Manifest (audio/manifest.json)'],
+    ['./assets/scenarios/index.json', 'Szenarien (scenarios/index.json)'],
+  ];
+  let dataLoaded = 0;
+  const dataResults = await Promise.all(
+    dataFiles.map(async ([url, label]) => {
+      loadingOverlay.pushLog(`⬇ ${label}`);
+      const json = await fetchJson(url);
+      dataLoaded++;
+      const pct = 12 + (dataLoaded / dataFiles.length) * 14;
+      loadingOverlay.setProgress(pct, 'Lade Spieldaten & Manifeste…', `${label} geladen (${dataLoaded}/${dataFiles.length})`);
+      loadingOverlay.setTransferStats(dataLoaded, dataFiles.length, 0);
+      return json;
+    }),
+  );
+
+  const [rawGameData, rawMapIndex, rawManifest, rawAudioManifest, rawScenarioIndex] = dataResults;
 
   if (!isGameData(rawGameData)) throw new Error('Invalid game-data.json');
   if (!isMapIndex(rawMapIndex)) throw new Error('Invalid maps/index.json');
@@ -106,27 +145,39 @@ async function bootstrap(): Promise<void> {
   if (!isScenarioIndex(rawScenarioIndex)) throw new Error('Invalid scenarios/index.json');
   audio.setManifest(rawAudioManifest);
 
+  loadingOverlay.setStage('data', 'done');
+  loadingOverlay.setStage('atlases', 'active');
+  loadingOverlay.setProgress(26, 'Lade Textur-Atlanten…', 'Bereite Spritesheets vor');
+
   const assets = new AssetLoader();
-  await assets.loadCategories(rawManifest, [
-    'base',
-    'terrain',
-    'misc',
-    'buildings-sailors',
-    'buildings-pioneers',
-    'buildings-settlers',
-    'buildings-citizens',
-    'buildings-merchants',
-    'units-workers',
-    'units-ships',
-  ]);
+  await assets.loadCategories(rawManifest, ATLAS_CATEGORIES, (p) => {
+    const catLabel = getCategoryLabelDe(p.category);
+    const ratio = p.total > 0 ? p.loaded / p.total : 1;
+    const pct = 26 + ratio * 58;
+    loadingOverlay.setProgress(
+      pct,
+      `Lade Textur-Atlanten (${p.loaded}/${p.total})…`,
+      `${catLabel} — ${p.file}`,
+    );
+    loadingOverlay.setTransferStats(dataFiles.length + p.loaded, dataFiles.length + p.total, p.bytesLoaded);
+    if (p.phase === 'done') {
+      loadingOverlay.pushLog(`✓ ${catLabel}: ${p.file}`);
+    }
+  });
+
+  loadingOverlay.setStage('atlases', 'done');
+  loadingOverlay.setStage('map', 'active');
+  loadingOverlay.setProgress(86, 'Lade Startkarte…', 'Initialisiere Karten-Renderer & Wasser-Shader');
 
   const mapRenderer = new MapRenderer(layers, assets, rawGameData);
+  const territoryOverlay = new TerritoryBorderOverlay(layers.territory);
   const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
   const viewSync = new ViewSync();
   const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
 
+  let initialBootCompleted = false;
   let currentMap: MapData | null = null;
   let worldMirror: WorldMirror | null = null;
   let buildRotation: CameraRotation = 45;
@@ -137,6 +188,7 @@ async function bootstrap(): Promise<void> {
   let lastSimTick = 0;
   let lastZoomShown = -1;
   let buildingCount = 0;
+  let unlockedTier: number = TIER.SAILORS;
   let unitsDirty = false;
   let elapsedMs = 0;
   let currentShips: ShipSummary[] = [];
@@ -244,6 +296,7 @@ async function bootstrap(): Promise<void> {
     roadDragStart = null;
     pathTestStart = null;
     camera.setDragEnabled(tool.kind === 'none');
+    territoryOverlay.setEmphasized(tool.kind === 'build');
     if (tool.kind !== 'pathTest') {
       lastPathResult = null;
       buildPreview.clearPath();
@@ -253,9 +306,14 @@ async function bootstrap(): Promise<void> {
 
   const openMap = async (entry: MapIndexEntry): Promise<void> => {
     hud.setStatus(`Lade Karte "${entry.name}"...`);
+    if (!initialBootCompleted) {
+      loadingOverlay.pushLog(`⬇ Karte: ${entry.name} (${entry.file})`);
+      loadingOverlay.setProgress(89, `Lade Karte "${entry.name}"…`, `${entry.width}×${entry.height} Kacheln`);
+    }
     const mapData = await loadMapByEntry(entry);
     currentMap = mapData;
     worldMirror = new WorldMirror(mapData, rawGameData);
+    territoryOverlay.clear();
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
@@ -270,12 +328,19 @@ async function bootstrap(): Promise<void> {
     startOverlay.syncSelections(entry.id, activeScenarioId);
     inspectedBuildingId = null;
     statsPanel.showInspector(null);
+    if (!initialBootCompleted) {
+      loadingOverlay.setStage('map', 'done');
+      loadingOverlay.setStage('sim', 'active');
+      loadingOverlay.setProgress(95, 'Starte Simulations-Worker…', 'Erzeuge Welt, Natur & Startflotte');
+      loadingOverlay.pushLog(`✓ Karte "${entry.name}" geladen (${mapData.tiles.length} Kacheln)`);
+    }
     worker.postMessage({
       type: 'INIT',
       seed: WORLD_SEED,
       mapData,
       gameData: rawGameData,
       scenario: activeScenario,
+      enforceTierUnlocks: true,
     } satisfies MainToSimMessage);
   };
 
@@ -293,6 +358,7 @@ async function bootstrap(): Promise<void> {
     hud.setSelectedMap(entry.id);
     startOverlay.syncSelections(entry.id, activeScenarioId);
     worldMirror = new WorldMirror(mapData, rawGameData);
+    territoryOverlay.clear();
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
@@ -432,6 +498,16 @@ async function bootstrap(): Promise<void> {
         buildRotation = stepCameraRotation(buildRotation, 1);
         refreshHoverPreview();
       },
+      onLockedBuildingClick: (buildingId, requiredTier) => {
+        audio.unlock();
+        audio.playUiSfx('invalid');
+        const bName = getGermanBuildingName(buildingId, rawGameData);
+        const hint = TIER_UNLOCK_HINTS_DE[requiredTier] ?? '';
+        resourceBar.showMessage(
+          `🔒 ${bName} benötigt ${getTierNameDe(requiredTier)} (Stufe ${requiredTier}). ${hint}`,
+          true,
+        );
+      },
     },
     rawGameData,
   );
@@ -520,9 +596,18 @@ async function bootstrap(): Promise<void> {
   if (btnStatsEl) btnStatsEl.onclick = () => toggleLeftPanel('stats');
   const btnScenarioEl = document.getElementById('btn-scenario');
   if (btnScenarioEl) btnScenarioEl.onclick = () => toggleLeftPanel('scenario');
+  const btnTerritoryEl = document.getElementById('btn-territory');
+  const toggleTerritoryBorders = (): void => {
+    const next = !territoryOverlay.isVisible();
+    territoryOverlay.setVisible(next);
+    btnTerritoryEl?.classList.toggle('active', next);
+    audio.playUiSfx('click');
+  };
+  if (btnTerritoryEl) btnTerritoryEl.onclick = toggleTerritoryBorders;
 
   camera.setOnRotate((rotation) => {
     mapRenderer.setRotation(rotation);
+    if (worldMirror) territoryOverlay.rebuild(worldMirror.grid, rotation);
     if (currentMap) atmosphereLayer.setMapBounds(currentMap, rotation);
     atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, rotation);
     hud.setCamera(rotation, camera.getZoom());
@@ -721,6 +806,8 @@ async function bootstrap(): Promise<void> {
       refreshHoverPreview();
     } else if (e.code === 'KeyB' && !e.repeat) {
       buildMenu.toggleVisible();
+    } else if (e.code === 'KeyG' && !e.repeat) {
+      toggleTerritoryBorders();
     } else if (e.code === 'KeyT' && !e.repeat) {
       setTool({ kind: 'build', buildingId: BUILDINGS.TRAIL });
     } else if (e.code === 'KeyH' && !e.repeat) {
@@ -765,9 +852,12 @@ async function bootstrap(): Promise<void> {
       viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
+      unlockedTier = msg.unlockedTier ?? TIER.SAILORS;
+      buildMenu.setUnlockedTier(unlockedTier);
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
+        territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
         atmosphereLayer.syncLightSources(worldMirror.buildings, activeFires, camera.getRotation());
       }
       resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
@@ -780,6 +870,13 @@ async function bootstrap(): Promise<void> {
       if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
       refreshShipPanel();
       updateHudStatus();
+      if (!initialBootCompleted) {
+        initialBootCompleted = true;
+        loadingOverlay.setStage('sim', 'done');
+        loadingOverlay.setProgress(100, 'Bereit zum Auslaufen!', 'Alle Assets erfolgreich geladen');
+        loadingOverlay.pushLog('✓ Spielwelt & Simulation bereit');
+        loadingOverlay.hide();
+      }
     } else if (msg.type === 'UNIT_SNAPSHOT') {
       lastSimTick = msg.tick;
       viewSync.onUnitSnapshot(msg.tick, msg.units, performance.now());
@@ -799,6 +896,17 @@ async function bootstrap(): Promise<void> {
       viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
+      const nextUnlockedTier = msg.unlockedTier ?? unlockedTier;
+      if (nextUnlockedTier !== unlockedTier) {
+        const improved = nextUnlockedTier > unlockedTier;
+        unlockedTier = nextUnlockedTier;
+        buildMenu.setUnlockedTier(unlockedTier);
+        if (improved) {
+          resourceBar.showMessage(
+            `🎉 Neue Stufe freigeschaltet: ${getTierNameDe(unlockedTier)}! Neue Gebäude im Baumenü verfügbar.`,
+          );
+        }
+      }
       if (worldMirror) {
         worldMirror.applyDiff(
           msg.resources,
@@ -809,6 +917,9 @@ async function bootstrap(): Promise<void> {
           msg.ships,
         );
         buildingCount = worldMirror.buildings.size;
+        if (msg.claimedTiles.length > 0 || msg.removedBuildingIds.length > 0) {
+          territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
+        }
       }
       mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
       atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, camera.getRotation());
@@ -928,7 +1039,9 @@ async function bootstrap(): Promise<void> {
 
 bootstrap().catch((err: unknown) => {
   const hud = new Hud();
+  const loadingOverlay = new LoadingOverlay();
   const msg = err instanceof Error ? err.message : String(err);
   hud.setStatus(`Initialisierungsfehler: ${msg}`);
+  loadingOverlay.showError(msg);
   console.error(err);
 });

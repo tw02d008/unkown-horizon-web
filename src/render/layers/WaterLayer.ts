@@ -479,7 +479,7 @@ export class WaterLayer {
   update(elapsedMs: number, camRot: CameraRotation, viewport: Viewport, _screenWidth: number, _screenHeight: number): void {
     if (this.quality === 'low') return;
 
-    const pad = 128;
+    const pad = Math.max(128, 128 / Math.max(viewport.scale.x, 0.1));
     this.backdrop.position.set(viewport.left - pad, viewport.top - pad);
     this.backdrop.width = viewport.worldScreenWidth + pad * 2;
     this.backdrop.height = viewport.worldScreenHeight + pad * 2;

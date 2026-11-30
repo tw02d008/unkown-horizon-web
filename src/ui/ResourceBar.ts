@@ -12,6 +12,7 @@ const REASON_LABELS: Record<BuildRejectionReason, string> = {
   NO_BOAT_BUILDER: 'Kein Bootsbauer in dieser Siedlung vorhanden.',
   BLOCKED: 'Bauplatz ist durch ein anderes Objekt blockiert.',
   INSUFFICIENT_RESOURCES: 'Nicht genügend Ressourcen vorhanden.',
+  TIER_LOCKED: 'Gebäude noch gesperrt — erreiche eine höhere Bevölkerungsstufe zum Freischalten.',
   UNKNOWN_BUILDING: 'Unbekannter Gebäudetyp.',
   NOT_TEARABLE: 'Dieses Objekt kann nicht abgerissen werden.',
 };

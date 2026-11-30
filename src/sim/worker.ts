@@ -23,6 +23,7 @@ function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
     inhabitants: currentWorld.getInhabitants(),
     pioneers: currentWorld.getPioneerCount(),
     tierCounts: currentWorld.getTierCounts(),
+    unlockedTier: currentWorld.getUnlockedTier(),
     activeFires: currentWorld.getActiveFires(),
     activePlagues: currentWorld.getActivePlagues(),
     settlementCount: currentWorld.settledIslands.size,
@@ -52,6 +53,7 @@ function emitReady(currentWorld: SimWorld): void {
     inhabitants: currentWorld.getInhabitants(),
     pioneers: currentWorld.getPioneerCount(),
     tierCounts: currentWorld.getTierCounts(),
+    unlockedTier: currentWorld.getUnlockedTier(),
     activeFires: currentWorld.getActiveFires(),
     activePlagues: currentWorld.getActivePlagues(),
     buildings: currentWorld.getAllBuildings(),
@@ -99,7 +101,14 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
   const msg = event.data;
   switch (msg.type) {
     case 'INIT': {
-      world = new SimWorld(msg.seed, msg.mapData, msg.gameData, false, msg.scenario ?? null);
+      world = new SimWorld(
+        msg.seed,
+        msg.mapData,
+        msg.gameData,
+        false,
+        msg.scenario ?? null,
+        msg.enforceTierUnlocks ?? true,
+      );
       hadUnitsLastTick = false;
       emitReady(world);
       restartTimer(1);

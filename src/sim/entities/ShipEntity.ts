@@ -37,6 +37,10 @@ export class ShipEntity {
   isFiringTicks = 0;
   attackTargetShipId = 0;
   attackTargetBuildingId = 0;
+  repairing = false;
+  repairTicksLeft = 0;
+  repairTotalTicks = 0;
+  repairStartHp = 0;
 
   private path: Array<[number, number]> = [];
   private pathIndex = 0;
@@ -136,6 +140,10 @@ export class ShipEntity {
   toSummary(): ShipSummary {
     const cargoObj: Record<number, number> = {};
     for (const [k, v] of this.cargo) cargoObj[k] = v;
+    const repairProgress =
+      this.repairing && this.repairTotalTicks > 0
+        ? Math.max(0, Math.min(1, 1 - this.repairTicksLeft / this.repairTotalTicks))
+        : 0;
     return {
       id: this.id,
       ownerId: this.ownerId,
@@ -150,6 +158,7 @@ export class ShipEntity {
       tradeRoute: this.tradeRoute
         ? { enabled: this.tradeRoute.enabled, stops: this.tradeRoute.stops.map((s) => ({ ...s })) }
         : null,
+      ...(this.repairing ? { repairing: true, repairProgress } : {}),
     };
   }
 
@@ -214,6 +223,14 @@ export class ShipEntity {
       isFiringTicks: this.isFiringTicks,
       attackTargetShipId: this.attackTargetShipId,
       attackTargetBuildingId: this.attackTargetBuildingId,
+      ...(this.repairing
+        ? {
+            repairing: true,
+            repairTicksLeft: this.repairTicksLeft,
+            repairTotalTicks: this.repairTotalTicks,
+            repairStartHp: this.repairStartHp,
+          }
+        : {}),
       path: this.path.map((p) => [p[0], p[1]]),
       pathIndex: this.pathIndex,
       stepFromX: this.stepFromX,
@@ -254,6 +271,10 @@ export class ShipEntity {
     ship.isFiringTicks = saved.isFiringTicks ?? 0;
     ship.attackTargetShipId = saved.attackTargetShipId ?? 0;
     ship.attackTargetBuildingId = saved.attackTargetBuildingId ?? 0;
+    ship.repairing = saved.repairing ?? false;
+    ship.repairTicksLeft = saved.repairTicksLeft ?? 0;
+    ship.repairTotalTicks = saved.repairTotalTicks ?? 0;
+    ship.repairStartHp = saved.repairStartHp ?? ship.hp;
     ship.path = saved.path.map((p) => [p[0], p[1]]);
     ship.pathIndex = saved.pathIndex;
     ship.stepFromX = saved.stepFromX;

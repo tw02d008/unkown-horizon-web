@@ -252,6 +252,8 @@ export interface ShipSummary {
   readonly state: string;
   readonly cargo: Record<number, number>;
   readonly tradeRoute: TradeRouteConfig | null;
+  readonly repairing?: boolean;
+  readonly repairProgress?: number;
 }
 
 export interface GroundUnitSummary {
@@ -406,6 +408,30 @@ export interface BottleneckWarning {
   readonly missingResId?: number;
 }
 
+export interface ResourceFlowEntry {
+  readonly resId: number;
+  readonly stock: number;
+  readonly productionPerMin: number;
+  readonly residentDemandPerMin: number;
+  readonly industryDemandPerMin: number;
+  readonly totalDemandPerMin: number;
+  readonly netPerMin: number;
+  readonly producerCount: number;
+  readonly activeProducerCount: number;
+}
+
+export interface PopulationOverview {
+  readonly totalInhabitants: number;
+  readonly maxInhabitants: number;
+  readonly houseCount: number;
+  readonly avgHappiness: number;
+  readonly housesWithFood: number;
+  readonly housesWithCommunity: number;
+  readonly foodDemandPerMin: number;
+  readonly foodProductionPerMin: number;
+  readonly unlockedTier: number;
+}
+
 export interface EconomyStats {
   readonly incomePerMin: number;
   readonly upkeepPerMin: number;
@@ -413,6 +439,9 @@ export interface EconomyStats {
   readonly buildingCount: number;
   readonly activeProducers: number;
   readonly bottlenecks: BottleneckWarning[];
+  readonly resourceFlows?: ResourceFlowEntry[];
+  readonly population?: PopulationOverview;
+  readonly buildingCounts?: Record<number, number>;
 }
 
 export interface BuildingInspectorInfo {
@@ -432,6 +461,8 @@ export interface BuildingInspectorInfo {
   readonly plagued: boolean;
   readonly hp: number;
   readonly maxHp: number;
+  readonly repairing?: boolean;
+  readonly repairProgress?: number;
 }
 
 export interface SoundEventCue {
@@ -474,6 +505,10 @@ export interface SavedEconBuildingState {
   onFire: boolean;
   fireTicksRemaining: number;
   diseaseTicksRemaining: number;
+  repairing?: boolean;
+  repairTicksLeft?: number;
+  repairTotalTicks?: number;
+  repairStartHp?: number;
 }
 
 export interface SavedCollectorState {
@@ -525,6 +560,10 @@ export interface SavedShipState {
   isFiringTicks?: number;
   attackTargetShipId?: number;
   attackTargetBuildingId?: number;
+  repairing?: boolean;
+  repairTicksLeft?: number;
+  repairTotalTicks?: number;
+  repairStartHp?: number;
   path: Array<[number, number]>;
   pathIndex: number;
   stepFromX: number;
@@ -569,6 +608,8 @@ export interface SaveGameSnapshot {
   groundUnits?: SavedGroundUnitState[];
   nextGroundUnitId?: number;
   scenarioState?: SavedScenarioState;
+  unlockedTier?: number;
+  enforceTierUnlocks?: boolean;
 }
 
 export type BuildRejectionReason =
@@ -582,11 +623,19 @@ export type BuildRejectionReason =
   | 'NO_BOAT_BUILDER'
   | 'BLOCKED'
   | 'INSUFFICIENT_RESOURCES'
+  | 'TIER_LOCKED'
   | 'UNKNOWN_BUILDING'
   | 'NOT_TEARABLE';
 
 export type MainToSimMessage =
-  | { type: 'INIT'; seed: number; mapData: MapData; gameData: GameData; scenario?: ScenarioDef | null }
+  | {
+      type: 'INIT';
+      seed: number;
+      mapData: MapData;
+      gameData: GameData;
+      scenario?: ScenarioDef | null;
+      enforceTierUnlocks?: boolean;
+    }
   | { type: 'SET_SCENARIO'; scenario: ScenarioDef | null }
   | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
   | { type: 'PLACE_BUILDING'; buildingId: number; x: number; y: number; rotation: number }
@@ -632,6 +681,7 @@ export type SimToMainMessage =
       inhabitants: number;
       pioneers: number;
       tierCounts: Record<number, number>;
+      unlockedTier?: number;
       activeFires: ActiveFireInfo[];
       activePlagues?: ActiveFireInfo[];
       buildings: BuildingInstanceData[];
@@ -660,6 +710,7 @@ export type SimToMainMessage =
       inhabitants: number;
       pioneers: number;
       tierCounts: Record<number, number>;
+      unlockedTier?: number;
       activeFires: ActiveFireInfo[];
       activePlagues?: ActiveFireInfo[];
       settlementCount: number;

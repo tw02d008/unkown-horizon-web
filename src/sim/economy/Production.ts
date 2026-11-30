@@ -21,6 +21,10 @@ export interface EconomyBuilding {
   onFire: boolean;
   fireTicksRemaining: number;
   diseaseTicksRemaining: number;
+  repairing: boolean;
+  repairTicksLeft: number;
+  repairTotalTicks: number;
+  repairStartHp: number;
 }
 
 export interface ServiceCoverage {
@@ -128,6 +132,10 @@ export function createEconomyBuilding(
     onFire: false,
     fireTicksRemaining: 0,
     diseaseTicksRemaining: 0,
+    repairing: false,
+    repairTicksLeft: 0,
+    repairTotalTicks: 0,
+    repairStartHp: instance.hp ?? instance.maxHp ?? 0,
   };
 }
 

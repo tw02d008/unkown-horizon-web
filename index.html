@@ -163,6 +163,10 @@
         color: #f4d35e;
         border-color: #f4d35e;
       }
+      .build-tab-btn.locked {
+        opacity: 0.68;
+        border-style: dashed;
+      }
       .build-btn {
         display: flex;
         flex-direction: column;
@@ -183,6 +187,16 @@
         background: #2c4b6e;
         border-color: #f4d35e;
         box-shadow: 0 0 0 1px rgba(244, 211, 94, 0.4);
+      }
+      .build-btn.locked {
+        opacity: 0.56;
+        background: #131d2f;
+        border-style: dashed;
+        border-color: rgba(148, 163, 184, 0.35);
+      }
+      .build-btn.locked:hover {
+        opacity: 0.78;
+        background: #1a273e;
       }
       .build-title {
         font-size: 11px;
@@ -221,8 +235,11 @@
         top: var(--hud-bottom, 148px);
         left: 12px;
         width: 280px;
+        max-width: calc(100vw - 24px);
         max-height: calc(100dvh - var(--hud-bottom, 148px) - 16px);
         overflow-y: auto;
+        overflow-x: hidden;
+        box-sizing: border-box;
         display: none;
         flex-direction: column;
         gap: 8px;
@@ -256,6 +273,7 @@
       .diplo-meta {
         font-size: 10px;
         opacity: 0.85;
+        overflow-wrap: break-word;
       }
       .diplo-actions {
         display: flex;
@@ -279,9 +297,12 @@
         position: fixed;
         top: var(--hud-bottom, 148px);
         left: 12px;
-        width: 280px;
+        width: 300px;
+        max-width: calc(100vw - 24px);
         max-height: calc(100dvh - var(--hud-bottom, 148px) - 16px);
         overflow-y: auto;
+        overflow-x: hidden;
+        box-sizing: border-box;
         display: none;
         flex-direction: column;
         gap: 8px;
@@ -293,13 +314,166 @@
         backdrop-filter: blur(6px);
         z-index: 12;
       }
+      #stats-panel {
+        width: 356px;
+      }
       .side-panel select {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
         background: #1b263b;
         color: #e0e1dd;
         border: 1px solid rgba(224, 225, 221, 0.24);
         border-radius: 5px;
-        padding: 4px 7px;
+        padding: 5px 7px;
         font-size: 11px;
+        text-overflow: ellipsis;
+      }
+      .stats-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 4px;
+      }
+      .stats-tab-btn {
+        background: #162235;
+        color: #cbd5e1;
+        border: 1px solid rgba(224, 225, 221, 0.2);
+        border-radius: 5px;
+        padding: 4px 6px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .stats-tab-btn:hover { background: #24344d; }
+      .stats-tab-btn.active {
+        background: #2c4b6e;
+        color: #f4d35e;
+        border-color: #f4d35e;
+      }
+      .stats-view {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .econ-kv {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .econ-callout {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(224, 225, 221, 0.16);
+      }
+      .econ-callout.ok {
+        background: rgba(20, 83, 45, 0.35);
+        border-color: rgba(74, 222, 128, 0.4);
+      }
+      .econ-callout.warn {
+        background: rgba(127, 29, 29, 0.45);
+        border-color: rgba(248, 113, 113, 0.55);
+      }
+      .econ-table {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 11px;
+      }
+      .econ-table-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.5fr) 36px 46px 46px 48px;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 5px;
+        border-radius: 4px;
+        background: rgba(27, 38, 59, 0.55);
+        text-align: right;
+      }
+      .econ-table-row > :first-child {
+        text-align: left;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .econ-table-head {
+        background: transparent;
+        color: #94a3b8;
+        font-size: 10px;
+        font-weight: 700;
+        border-bottom: 1px solid rgba(224, 225, 221, 0.16);
+        border-radius: 0;
+        padding-bottom: 4px;
+      }
+      .chain-tier-heading {
+        font-size: 11px;
+        font-weight: 700;
+        color: #f4d35e;
+        margin-top: 2px;
+        border-bottom: 1px solid rgba(244, 211, 94, 0.22);
+        padding-bottom: 2px;
+      }
+      .chain-card {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 6px 7px;
+        border-radius: 6px;
+        background: rgba(27, 38, 59, 0.72);
+        border: 1px solid rgba(224, 225, 221, 0.14);
+      }
+      .chain-card.locked {
+        opacity: 0.62;
+        border-style: dashed;
+      }
+      .chain-steps {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+      }
+      .chain-step {
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.28);
+        border-radius: 4px;
+        padding: 2px 5px;
+        font-size: 10px;
+        color: #cbd5e1;
+      }
+      .chain-step.built {
+        background: rgba(20, 83, 45, 0.55);
+        border-color: rgba(74, 222, 128, 0.55);
+        color: #dcfce7;
+      }
+      .chain-arrow {
+        font-size: 10px;
+        color: #f4d35e;
+      }
+      .mini-progress-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(224, 225, 221, 0.14);
+        overflow: hidden;
+      }
+      .mini-progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #3b82f6, #f4d35e);
+        transition: width 0.2s ease;
+      }
+      .mini-progress-fill.repair {
+        background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+      }
+      .repair-progress-box {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin-top: 4px;
       }
       .bal-pos { color: #4ade80; }
       .bal-neg { color: #f87171; }
@@ -355,6 +529,8 @@
         width: 235px;
         max-height: calc(100dvh - var(--hud-bottom, 148px) - 16px);
         overflow-y: auto;
+        overflow-x: hidden;
+        box-sizing: border-box;
         display: none;
         flex-direction: column;
         gap: 6px;
@@ -375,9 +551,15 @@
         border-radius: 5px;
         padding: 4px 7px;
         font-size: 11px;
+        min-width: 0;
+        max-width: 100%;
       }
       #ship-panel button {
         cursor: pointer;
+      }
+      #ship-panel button:disabled {
+        opacity: 0.72;
+        cursor: default;
       }
       #ship-panel button.active {
         background: #2c4b6e;
@@ -569,6 +751,136 @@
         border-top: 1px solid rgba(224, 225, 221, 0.14);
         padding-top: 8px;
       }
+      #loading-overlay {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 35%, rgba(19, 42, 68, 0.98), rgba(7, 15, 25, 0.99));
+        z-index: 50;
+        opacity: 1;
+        transition: opacity 0.26s ease;
+      }
+      #loading-overlay.loading-hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .loading-card {
+        width: min(500px, 92vw);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 22px 24px;
+        background: rgba(13, 27, 42, 0.96);
+        border: 1px solid rgba(244, 211, 94, 0.42);
+        border-radius: 12px;
+        box-shadow: 0 20px 52px rgba(0, 0, 0, 0.62);
+      }
+      .loading-title {
+        margin: 0;
+        font-size: 22px;
+        color: #f4d35e;
+      }
+      .loading-subtitle {
+        margin: 0;
+        font-size: 12px;
+        color: #94a3b8;
+      }
+      .loading-bar-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+        font-size: 12px;
+      }
+      #loading-percent {
+        color: #f4d35e;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      .loading-bar-track {
+        width: 100%;
+        height: 11px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(224, 225, 221, 0.2);
+        overflow: hidden;
+      }
+      #loading-bar-fill {
+        width: 2%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #2563eb, #38bdf8, #f4d35e);
+        transition: width 0.16s ease-out;
+      }
+      .loading-meta-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 11px;
+        color: #cbd5e1;
+        flex-wrap: wrap;
+      }
+      .loading-stages {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .load-stage-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        background: rgba(27, 38, 59, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        color: #94a3b8;
+      }
+      .load-stage-chip[data-status='active'] {
+        border-color: rgba(56, 189, 248, 0.65);
+        color: #e0f2fe;
+        background: rgba(14, 116, 144, 0.35);
+      }
+      .load-stage-chip[data-status='done'] {
+        border-color: rgba(74, 222, 128, 0.5);
+        color: #bbf7d0;
+        background: rgba(20, 83, 45, 0.42);
+      }
+      #loading-asset-log {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-height: 68px;
+        padding: 7px 9px;
+        border-radius: 7px;
+        background: rgba(8, 16, 28, 0.85);
+        border: 1px solid rgba(224, 225, 221, 0.12);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 10px;
+        color: #94a3b8;
+        overflow: hidden;
+      }
+      .loading-log-row {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .loading-log-row:last-child {
+        color: #e2e8f0;
+      }
+      #loading-error {
+        display: none;
+        flex-direction: column;
+        gap: 8px;
+        padding: 9px 10px;
+        border-radius: 7px;
+        background: rgba(127, 29, 29, 0.65);
+        border: 1px solid rgba(248, 113, 113, 0.6);
+        color: #fee2e2;
+        font-size: 12px;
+      }
       @media (max-width: 1120px), (max-height: 660px) {
         #hud { padding: 5px 8px; gap: 6px; font-size: 11px; }
         .res-pill { padding: 2px 6px; font-size: 11px; }
@@ -593,6 +905,38 @@
     </style>
   </head>
   <body>
+    <div id="loading-overlay">
+      <div class="loading-card">
+        <div>
+          <h1 class="loading-title">Unknown Horizons</h1>
+          <p class="loading-subtitle">Seefahrer-Aufbauspiel — Lade Assets &amp; Spielwelt</p>
+        </div>
+        <div>
+          <div class="loading-bar-header">
+            <span id="loading-phase">Initialisiere WebGL-Engine…</span>
+            <span id="loading-percent">2%</span>
+          </div>
+          <div class="loading-bar-track">
+            <div id="loading-bar-fill"></div>
+          </div>
+        </div>
+        <div class="loading-meta-row">
+          <span id="loading-detail">Bereite Renderer vor…</span>
+          <span id="loading-stats">0 / 0 Assets</span>
+        </div>
+        <div class="loading-stages">
+          <span class="load-stage-chip" data-load-stage="engine" data-status="active"><span class="load-stage-icon">⟳</span>Engine</span>
+          <span class="load-stage-chip" data-load-stage="data" data-status="pending"><span class="load-stage-icon">○</span>Spieldaten</span>
+          <span class="load-stage-chip" data-load-stage="atlases" data-status="pending"><span class="load-stage-icon">○</span>Textur-Atlanten</span>
+          <span class="load-stage-chip" data-load-stage="map" data-status="pending"><span class="load-stage-icon">○</span>Karte</span>
+          <span class="load-stage-chip" data-load-stage="sim" data-status="pending"><span class="load-stage-icon">○</span>Simulation</span>
+        </div>
+        <div id="loading-asset-log">
+          <div class="loading-log-row">Starte Anwendung…</div>
+        </div>
+        <div id="loading-error"></div>
+      </div>
+    </div>
     <div id="app"></div>
     <div id="hud">
       <div class="hud-group">
@@ -607,9 +951,10 @@
         <span id="res-plague" class="res-pill plague-pill" title="Pestausbruch (Klick: Kamera zum Haus)">☣ 0</span>
       </div>
       <div class="hud-group">
-        <button id="btn-stats" type="button" title="Wirtschafts-Bilanz &amp; Engpässe (K)">📊 Bilanz</button>
+        <button id="btn-stats" type="button" title="Wirtschafts-Übersicht, Produktion ↔ Bedarf &amp; Ketten (K)">📊 Wirtschaft</button>
         <button id="btn-scenario" type="button" title="Szenario-Aufgaben &amp; Logbuch (J)">📜 Szenario</button>
         <button id="btn-diplomacy" type="button" title="Diplomatie &amp; Fraktionen (U)">⚖ Diplomatie</button>
+        <button id="btn-territory" type="button" class="active" title="Siedlungsgrenzen ein-/ausblenden (G)">🗺 Gebiet</button>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="speed-0" data-speed="0" type="button" title="Pause (Space)">⏸</button>
         <button id="speed-1" data-speed="1" type="button" class="active" title="Normal (1)">1×</button>
@@ -631,18 +976,27 @@
       <div id="diplomacy-events" style="display: flex; flex-direction: column; gap: 3px"></div>
     </div>
     <div id="stats-panel" class="side-panel">
-      <strong>Wirtschafts-Bilanz</strong>
-      <div id="stats-balance" style="display: flex; flex-direction: column; gap: 3px"></div>
-      <strong>Bevölkerungsstufen</strong>
-      <div id="stats-tiers" class="diplo-meta"></div>
-      <strong>Produktionsengpässe</strong>
-      <div id="stats-bottlenecks" style="display: flex; flex-direction: column; gap: 4px"></div>
+      <strong>Wirtschafts-Übersicht</strong>
+      <div id="stats-tabs" class="stats-tabs">
+        <button type="button" class="stats-tab-btn active" data-stats-tab="overview">Bilanz &amp; Volk</button>
+        <button type="button" class="stats-tab-btn" data-stats-tab="flows">Prod. ↔ Bedarf</button>
+        <button type="button" class="stats-tab-btn" data-stats-tab="chains">Ketten</button>
+      </div>
+      <div id="stats-view-overview" class="stats-view">
+        <strong>Finanzen</strong>
+        <div id="stats-balance" style="display: flex; flex-direction: column; gap: 3px"></div>
+        <strong>Bevölkerung &amp; Versorgung</strong>
+        <div id="stats-population" style="display: flex; flex-direction: column; gap: 5px"></div>
+        <div id="stats-tiers" class="diplo-meta"></div>
+        <strong>Produktionsengpässe</strong>
+        <div id="stats-bottlenecks" style="display: flex; flex-direction: column; gap: 4px"></div>
+      </div>
+      <div id="stats-view-flows" class="stats-view" style="display: none"></div>
+      <div id="stats-view-chains" class="stats-view" style="display: none"></div>
     </div>
     <div id="scenario-panel" class="side-panel">
-      <div class="ship-row">
-        <strong>Szenario &amp; Aufgaben</strong>
-        <select id="scenario-select"></select>
-      </div>
+      <strong>Szenario &amp; Aufgaben</strong>
+      <select id="scenario-select"></select>
       <div id="scenario-status">Freies Spiel</div>
       <div id="scenario-task" class="diplo-meta"></div>
       <strong>Logbuch</strong>
@@ -713,7 +1067,7 @@
     <div id="bottom-dock">
       <div id="context-tooltip"></div>
       <div id="hud-controls-hint">
-        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · X: Abriss · B: Baumenü · K: Bilanz · J: Szenario · U: Diplomatie · M: Ton · Space: Pause
+        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · X: Abriss · B: Baumenü · G: Gebiet · K: Wirtschaft · J: Szenario · U: Diplomatie · M: Ton · Space: Pause
       </div>
       <div id="build-menu"></div>
     </div>

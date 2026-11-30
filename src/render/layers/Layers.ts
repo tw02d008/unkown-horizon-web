@@ -1,5 +1,6 @@
 import { CompositeTilemap } from '@pixi/tilemap';
 import { Container } from 'pixi.js';
+import { patchTilemapPipeUniforms } from './patchTilemapPipe';
 
 export interface RenderLayers {
   root: Container;
@@ -9,6 +10,7 @@ export interface RenderLayers {
   coastTilemap: CompositeTilemap;
   terrain: Container;
   terrainTilemap: CompositeTilemap;
+  territory: Container;
   decal: Container;
   entity: Container;
   particle: Container;
@@ -16,6 +18,8 @@ export interface RenderLayers {
 }
 
 export function createRenderLayers(): RenderLayers {
+  patchTilemapPipeUniforms();
+
   const root = new Container({ label: 'world-root' });
   const water = new Container({ label: 'layer-water' });
   const waterTilemap = new CompositeTilemap();
@@ -29,12 +33,13 @@ export function createRenderLayers(): RenderLayers {
   const terrainTilemap = new CompositeTilemap();
   terrain.addChild(terrainTilemap);
 
+  const territory = new Container({ label: 'layer-territory' });
   const decal = new Container({ label: 'layer-decal' });
   const entity = new Container({ label: 'layer-entity', sortableChildren: true });
   const particle = new Container({ label: 'layer-particle' });
   const overlay = new Container({ label: 'layer-overlay' });
 
-  root.addChild(water, coast, terrain, decal, entity, particle, overlay);
+  root.addChild(water, coast, terrain, territory, decal, entity, particle, overlay);
   return {
     root,
     water,
@@ -43,6 +48,7 @@ export function createRenderLayers(): RenderLayers {
     coastTilemap,
     terrain,
     terrainTilemap,
+    territory,
     decal,
     entity,
     particle,

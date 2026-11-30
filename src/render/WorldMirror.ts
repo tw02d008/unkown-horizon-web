@@ -59,7 +59,14 @@ export class WorldMirror {
 
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
-      if (!b || (b.buildingId !== BUILDINGS.WAREHOUSE && b.buildingId !== BUILDINGS.STORAGE)) continue;
+      if (
+        !b ||
+        (b.buildingId !== BUILDINGS.WAREHOUSE &&
+          b.buildingId !== BUILDINGS.STORAGE &&
+          b.buildingId !== BUILDINGS.LOOKOUT)
+      ) {
+        continue;
+      }
       const islandId = this.grid.getIslandId(b.x, b.y);
       const rad = this.gameData.buildings[b.buildingId]?.radius ?? 24;
       if (islandId >= 0) this.claimRadius(b.x, b.y, b.sizeX, b.sizeY, rad, islandId, b.ownerId);

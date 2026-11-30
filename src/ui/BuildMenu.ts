@@ -1,5 +1,6 @@
-import { BUILDINGS } from '../shared/constants';
+import { BUILDINGS, TIER } from '../shared/constants';
 import { getGermanBuildingTooltip } from '../shared/deNames';
+import { getRequiredBuildingTier, getTierNameDe, TIER_UNLOCK_HINTS_DE } from '../shared/progression';
 import type { GameData } from '../shared/types';
 
 export type ActiveTool =
@@ -11,6 +12,7 @@ export type ActiveTool =
 export interface BuildMenuCallbacks {
   onSelectTool: (tool: ActiveTool) => void;
   onRotateBuilding: () => void;
+  onLockedBuildingClick?: (buildingId: number, requiredTier: number) => void;
 }
 
 interface ToolButtonDef {
@@ -23,6 +25,7 @@ interface ToolButtonDef {
 interface MenuTabDef {
   id: string;
   label: string;
+  requiredTier: number;
   items: readonly ToolButtonDef[];
 }
 
@@ -30,6 +33,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
   {
     id: 'sailors',
     label: 'Matrosen',
+    requiredTier: TIER.SAILORS,
     items: [
       { id: 'tool-warehouse', label: 'Kontor', costHint: '1000 G · 12 B', tool: { kind: 'build', buildingId: BUILDINGS.WAREHOUSE } },
       { id: 'tool-storage', label: 'Lagerzelt', costHint: '350 G · 4 B · 1 W', tool: { kind: 'build', buildingId: BUILDINGS.STORAGE } },
@@ -48,6 +52,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
   {
     id: 'pioneers',
     label: 'Pioniere',
+    requiredTier: TIER.PIONEERS,
     items: [
       { id: 'tool-school', label: 'Dorfschule', costHint: '500 G · 4 B · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.VILLAGE_SCHOOL } },
       { id: 'tool-firestation', label: 'Feuerwehr', costHint: '750 G · 3 B · 2 W · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.FIRE_STATION } },
@@ -65,6 +70,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
   {
     id: 'settlers',
     label: 'Siedler',
+    requiredTier: TIER.SETTLERS,
     items: [
       { id: 'tool-doctor', label: 'Arzt', costHint: '500 G · 3 B · 3 W · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.DOCTOR } },
       { id: 'tool-tavern', label: 'Taverne', costHint: '250 G · 4 B · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.TAVERN } },
@@ -87,6 +93,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
   {
     id: 'citizens',
     label: 'Bürger & Kaufl.',
+    requiredTier: TIER.CITIZENS,
     items: [
       { id: 'tool-stonepit', label: 'Steinbruch', costHint: '500 G · 10 B · 2 W (Vork.)', tool: { kind: 'build', buildingId: BUILDINGS.STONE_PIT } },
       { id: 'tool-stonemason', label: 'Steinmetz', costHint: '500 G · 2 B · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.STONEMASON } },
@@ -108,6 +115,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
   {
     id: 'tools',
     label: 'Werkzeuge',
+    requiredTier: TIER.SAILORS,
     items: [
       { id: 'tool-demolish', label: 'Abriss', costHint: 'Entfernen', tool: { kind: 'demolish' } },
       { id: 'tool-path-test', label: 'A*-Pfadtest', costHint: '2 Wegpunkte', tool: { kind: 'pathTest' } },
@@ -123,6 +131,7 @@ export class BuildMenu {
   private itemsRow: HTMLDivElement | null = null;
   private activeTabId = 'sailors';
   private activeTool: ActiveTool = { kind: 'none' };
+  private unlockedTier: number = TIER.SAILORS;
   private callbacks: BuildMenuCallbacks | null = null;
   private gameData: GameData | null = null;
   private visible = true;
@@ -143,7 +152,6 @@ export class BuildMenu {
       tBtn.id = `tab-${tab.id}`;
       tBtn.type = 'button';
       tBtn.className = 'build-tab-btn';
-      tBtn.textContent = tab.label;
       tBtn.onclick = () => {
         this.activeTabId = tab.id;
         this.renderTabItems();
@@ -163,7 +171,19 @@ export class BuildMenu {
     this.itemsRow = document.createElement('div');
     this.itemsRow.className = 'build-items-row';
     this.root.append(tabsRow, this.itemsRow);
+    this.syncTabLockLabels();
     this.renderTabItems();
+  }
+
+  setUnlockedTier(tier: number): void {
+    if (this.unlockedTier === tier) return;
+    this.unlockedTier = tier;
+    this.syncTabLockLabels();
+    this.renderTabItems();
+  }
+
+  getUnlockedTier(): number {
+    return this.unlockedTier;
   }
 
   getActiveTool(): ActiveTool {
@@ -183,6 +203,19 @@ export class BuildMenu {
     return this.visible;
   }
 
+  private syncTabLockLabels(): void {
+    for (const tab of MENU_TABS) {
+      const btn = this.tabButtons.get(tab.id);
+      if (!btn) continue;
+      const locked = tab.requiredTier > this.unlockedTier;
+      btn.textContent = locked ? `🔒 ${tab.label}` : tab.label;
+      btn.classList.toggle('locked', locked);
+      btn.title = locked
+        ? `Gesperrt — benötigt ${getTierNameDe(tab.requiredTier)} (Stufe ${tab.requiredTier}). Klicke für Vorschau.`
+        : tab.label;
+    }
+  }
+
   private renderTabItems(): void {
     if (!this.itemsRow) return;
     this.itemsRow.replaceChildren();
@@ -196,21 +229,29 @@ export class BuildMenu {
     if (!activeTab) return;
 
     for (const def of activeTab.items) {
+      const reqTier =
+        def.tool.kind === 'build'
+          ? getRequiredBuildingTier(def.tool.buildingId, this.gameData ?? undefined)
+          : TIER.SAILORS;
+      const isLocked = reqTier > this.unlockedTier;
+
       const btn = document.createElement('button');
       btn.id = def.id;
       btn.type = 'button';
-      btn.className = 'build-btn';
+      btn.className = isLocked ? 'build-btn locked' : 'build-btn';
 
       const title = document.createElement('span');
       title.className = 'build-title';
-      title.textContent = def.label;
+      title.textContent = isLocked ? `🔒 ${def.label}` : def.label;
 
       const cost = document.createElement('span');
       cost.className = 'build-cost';
-      cost.textContent = def.costHint;
+      cost.textContent = isLocked ? `Ab ${getTierNameDe(reqTier)}` : def.costHint;
 
       btn.append(title, cost);
-      btn.title = `${def.label} (${def.costHint})`;
+      btn.title = isLocked
+        ? `Gesperrt: benötigt ${getTierNameDe(reqTier)} (Stufe ${reqTier})`
+        : `${def.label} (${def.costHint})`;
       btn.onpointerenter = () => {
         if (!this.tooltipEl) return;
         let detail = `${def.label} — ${def.costHint}`;
@@ -222,6 +263,10 @@ export class BuildMenu {
             const upkeep = bDef.cost > 0 ? ` · Unterhalt: ${bDef.cost * 2} G/Min` : '';
             detail = `${def.label} (${bDef.sizeX}×${bDef.sizeY}) — ${def.costHint}${upkeep}${desc}`;
           }
+          if (isLocked) {
+            const hint = TIER_UNLOCK_HINTS_DE[reqTier] ?? '';
+            detail = `🔒 Gesperrt (ab ${getTierNameDe(reqTier)}): ${detail}${hint ? ` · ${hint}` : ''}`;
+          }
         }
         this.tooltipEl.textContent = detail;
         this.tooltipEl.style.display = 'block';
@@ -230,6 +275,10 @@ export class BuildMenu {
         if (this.tooltipEl) this.tooltipEl.style.display = 'none';
       };
       btn.onclick = () => {
+        if (isLocked && def.tool.kind === 'build') {
+          this.callbacks?.onLockedBuildingClick?.(def.tool.buildingId, reqTier);
+          return;
+        }
         const same = this.isToolActive(def.tool);
         const next: ActiveTool = same ? { kind: 'none' } : def.tool;
         this.setActiveTool(next);

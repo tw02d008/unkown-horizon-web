@@ -1,5 +1,6 @@
-import { BUILDINGS, FACTIONS, RES, TIER, UNIT_STRIDE, UNITS } from '../../shared/constants';
+import { BUILDINGS, FACTIONS, RES, TICK_RATE, TIER, UNIT_STRIDE, UNITS } from '../../shared/constants';
 import { getGermanBuildingName } from '../../shared/deNames';
+import { getRequiredBuildingTier, getTierNameDe } from '../../shared/progression';
 import type {
   ActionSetChoice,
   ActiveFireInfo,
@@ -119,6 +120,8 @@ export class SimWorld {
 
   private readonly startGoods: Record<number, number> = {};
   private activeIslandId: number;
+  private unlockedTier: number = TIER.SAILORS;
+  readonly enforceTierUnlocks: boolean;
   private nextInstanceId = 1;
   private nextShipId = 100_000;
   private nextGroundUnitId = 200_000;
@@ -151,10 +154,12 @@ export class SimWorld {
     gameData: GameData,
     skipInitialSpawn = false,
     scenario: ScenarioDef | null = null,
+    enforceTierUnlocks = false,
   ) {
     this.seed = seed;
     this.mapId = mapData.id;
     this.mapData = mapData;
+    this.enforceTierUnlocks = enforceTierUnlocks;
     this.loop = new SimLoop(seed);
     this.grid = new WorldGrid(mapData, gameData);
     this.waterPathfinder = new WaterPathfinder(this.grid);
@@ -471,6 +476,28 @@ export class SimWorld {
     return { updatedBuildings: updated };
   }
 
+  getUnlockedTier(): number {
+    return this.unlockedTier;
+  }
+
+  private syncUnlockedTier(): boolean {
+    let highest = this.unlockedTier;
+    for (const eb of this.econBuildings.values()) {
+      if (eb.instance.buildingId === BUILDINGS.RESIDENTIAL && eb.instance.ownerId === HUMAN_PLAYER_ID) {
+        if (eb.instance.level > highest) highest = eb.instance.level;
+      }
+    }
+    if (highest > this.unlockedTier) {
+      this.unlockedTier = highest;
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `🎉 Neue Zivilisationsstufe erreicht: ${getTierNameDe(highest)}! Neue Gebäude im Baumenü freigeschaltet.`,
+      );
+      return true;
+    }
+    return false;
+  }
+
   exportSnapshot(mapId = this.mapId): SaveGameSnapshot {
     return buildSaveSnapshot({
       mapId,
@@ -499,6 +526,8 @@ export class SimWorld {
       aiOpponent: this.aiOpponent,
       combat: this.combat,
       scenario: this.scenario,
+      unlockedTier: this.unlockedTier,
+      enforceTierUnlocks: this.enforceTierUnlocks,
     });
   }
 
@@ -540,6 +569,8 @@ export class SimWorld {
       this.gameData,
       this.grid,
       HUMAN_PLAYER_ID,
+      this.resources,
+      this.unlockedTier,
     );
   }
 
@@ -562,7 +593,8 @@ export class SimWorld {
   }
 
   static fromSnapshot(snapshot: SaveGameSnapshot, mapData: MapData, gameData: GameData): SimWorld {
-    const world = new SimWorld(snapshot.seed, mapData, gameData, true);
+    const world = new SimWorld(snapshot.seed, mapData, gameData, true, null, snapshot.enforceTierUnlocks ?? false);
+    world.unlockedTier = snapshot.unlockedTier ?? TIER.SAILORS;
     world.wallet.gold = snapshot.walletGold;
     world.aiWallet.gold = snapshot.aiState?.gold ?? snapshot.walletGold;
     world.activeIslandId = snapshot.activeIslandId;
@@ -643,9 +675,111 @@ export class SimWorld {
     world.loop.setTick(snapshot.tick);
     world.loop.setPaused(snapshot.paused);
     world.loop.prng.setState(snapshot.prngState);
+    world.syncUnlockedTier();
     world.syncActiveResources();
     world.refreshEconomyStats();
     return world;
+  }
+
+  private isShipNearDockyard(ship: ShipEntity, maxDist = 8): boolean {
+    for (const b of this.buildings.values()) {
+      if (b.ownerId !== ship.ownerId) continue;
+      if (b.buildingId !== BUILDINGS.BOAT_BUILDER && b.buildingId !== BUILDINGS.WAREHOUSE) continue;
+      const bx = b.x + b.sizeX * 0.5 - 0.5;
+      const by = b.y + b.sizeY * 0.5 - 0.5;
+      if (Math.hypot(ship.x - bx, ship.y - by) <= maxDist) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private stepRepairs(tick: number): boolean {
+    let changed = false;
+
+    for (const eb of this.econBuildings.values()) {
+      if (!eb.repairing) continue;
+      const b = eb.instance;
+      const maxHp = b.maxHp ?? 0;
+      if (maxHp <= 0 || eb.onFire) {
+        eb.repairing = false;
+        eb.repairTicksLeft = 0;
+        eb.repairTotalTicks = 0;
+        changed = true;
+        continue;
+      }
+
+      eb.repairTicksLeft = Math.max(0, eb.repairTicksLeft - 1);
+      const total = Math.max(1, eb.repairTotalTicks);
+      const progress = 1 - eb.repairTicksLeft / total;
+      const startHp = Math.min(maxHp, Math.max(0, eb.repairStartHp));
+      const nextHp =
+        eb.repairTicksLeft <= 0
+          ? maxHp
+          : Math.min(maxHp, Math.max(b.hp ?? startHp, Math.round(startHp + (maxHp - startHp) * progress)));
+
+      const finished = eb.repairTicksLeft <= 0 || nextHp >= maxHp;
+      if (finished) {
+        b.hp = maxHp;
+        eb.repairing = false;
+        eb.repairTicksLeft = 0;
+        eb.repairTotalTicks = 0;
+        this.tickUpdatedBuffer.push({ ...b });
+        const label = getGermanBuildingName(b.buildingId, this.gameData, b.level);
+        this.diplomacy.pushEvent(tick, `✅ ${label} vollständig repariert`);
+        if (b.ownerId === HUMAN_PLAYER_ID) {
+          this.pendingSoundCues.push({ key: 'build', x: b.x, y: b.y });
+        }
+        changed = true;
+      } else if (nextHp !== b.hp || tick % 8 === 0) {
+        b.hp = nextHp;
+        if (tick % 8 === 0) {
+          this.tickUpdatedBuffer.push({ ...b });
+          changed = true;
+        }
+      }
+    }
+
+    for (const ship of this.ships.values()) {
+      if (!ship.repairing) continue;
+      if (ship.hp >= ship.maxHp) {
+        ship.repairing = false;
+        ship.repairTicksLeft = 0;
+        ship.repairTotalTicks = 0;
+        changed = true;
+        continue;
+      }
+      if (ship.state === 'SAILING' || !this.isShipNearDockyard(ship, 9)) {
+        continue;
+      }
+
+      ship.repairTicksLeft = Math.max(0, ship.repairTicksLeft - 1);
+      const total = Math.max(1, ship.repairTotalTicks);
+      const progress = 1 - ship.repairTicksLeft / total;
+      const startHp = Math.min(ship.maxHp, Math.max(0, ship.repairStartHp));
+      const nextHp =
+        ship.repairTicksLeft <= 0
+          ? ship.maxHp
+          : Math.min(ship.maxHp, Math.max(ship.hp, Math.round(startHp + (ship.maxHp - startHp) * progress)));
+
+      const finished = ship.repairTicksLeft <= 0 || nextHp >= ship.maxHp;
+      if (finished) {
+        ship.hp = ship.maxHp;
+        ship.repairing = false;
+        ship.repairTicksLeft = 0;
+        ship.repairTotalTicks = 0;
+        this.diplomacy.pushEvent(tick, `✅ ${ship.name} in der Werft vollständig repariert`);
+        if (ship.ownerId === HUMAN_PLAYER_ID) {
+          this.pendingSoundCues.push({ key: 'build', x: ship.x, y: ship.y });
+        }
+        changed = true;
+      } else if (nextHp !== ship.hp || tick % 8 === 0) {
+        ship.hp = nextHp;
+        if (tick % 8 === 0) changed = true;
+      }
+    }
+
+    return changed;
   }
 
   stepTick(): {
@@ -701,6 +835,8 @@ export class SimWorld {
         econChanged = true;
       }
     }
+
+    const tierUnlocked = econChanged ? this.syncUnlockedTier() : false;
 
     const prevPlaguesCount = this.disasters.getActivePlagues(this.econBuildings).length;
     if (
@@ -790,6 +926,8 @@ export class SimWorld {
       },
     });
 
+    const repairChanged = this.stepRepairs(tick);
+
     const prevProjectileCount = this.combat.projectiles.length;
     const combatChanged = this.combat.step({
       tick,
@@ -825,18 +963,21 @@ export class SimWorld {
       scenarioChanged = this.evaluateScenarioStep(tick);
     }
 
-    if (econChanged || shipChanged || neutralChanged || aiChanged || combatChanged || scenarioChanged) {
+    if (econChanged || tierUnlocked || shipChanged || neutralChanged || aiChanged || combatChanged || repairChanged || scenarioChanged) {
       this.syncActiveResources();
+      if (tierUnlocked) this.refreshEconomyStats();
     }
 
     return {
       tick,
       stateChanged:
         econChanged ||
+        tierUnlocked ||
         shipChanged ||
         neutralChanged ||
         aiChanged ||
         combatChanged ||
+        repairChanged ||
         scenarioChanged ||
         this.combat.projectiles.length > 0 ||
         this.tickAddedBuffer.length > 0 ||
@@ -914,7 +1055,7 @@ export class SimWorld {
     const curHp = b.hp ?? b.maxHp;
     if (curHp >= b.maxHp) return null;
     const eb = this.econBuildings.get(buildingInstanceId);
-    if (eb?.onFire) return null;
+    if (!eb || eb.onFire || eb.repairing) return null;
 
     const wallet = this.getWallet(b.ownerId);
     const missing = b.maxHp - curHp;
@@ -922,10 +1063,15 @@ export class SimWorld {
     if (!wallet || wallet.gold < cost) return null;
 
     wallet.gold -= cost;
-    b.hp = b.maxHp;
+    const durationTicks = Math.max(TICK_RATE * 4, Math.min(TICK_RATE * 20, Math.round((missing / 20) * TICK_RATE)));
+    eb.repairing = true;
+    eb.repairStartHp = curHp;
+    eb.repairTotalTicks = durationTicks;
+    eb.repairTicksLeft = durationTicks;
     this.syncActiveResources();
     const label = getGermanBuildingName(b.buildingId, this.gameData, b.level);
-    this.diplomacy.pushEvent(this.loop.getTick(), `${label} repariert (-${cost} G)`);
+    const seconds = Math.ceil(durationTicks / TICK_RATE);
+    this.diplomacy.pushEvent(this.loop.getTick(), `🔧 ${label}: Reparatur gestartet (-${cost} G, ~${seconds}s)`);
     return { addedBuildings: [], updatedBuildings: [{ ...b }], removedBuildingIds: [], claimedTiles: [] };
   }
 
@@ -1026,28 +1172,23 @@ export class SimWorld {
 
   repairShip(shipId: number): boolean {
     const ship = this.ships.get(shipId);
-    if (!ship || ship.hp >= ship.maxHp) return false;
+    if (!ship || ship.hp >= ship.maxHp || ship.repairing) return false;
     const wallet = this.getWallet(ship.ownerId);
     if (!wallet || wallet.gold < 25) return false;
 
-    let nearDockyard = false;
-    for (const b of this.buildings.values()) {
-      if (b.ownerId !== ship.ownerId) continue;
-      if (b.buildingId !== BUILDINGS.BOAT_BUILDER && b.buildingId !== BUILDINGS.WAREHOUSE) continue;
-      const bx = b.x + b.sizeX * 0.5 - 0.5;
-      const by = b.y + b.sizeY * 0.5 - 0.5;
-      if (Math.hypot(ship.x - bx, ship.y - by) <= 8) {
-        nearDockyard = true;
-        break;
-      }
-    }
-    if (!nearDockyard) return false;
+    if (!this.isShipNearDockyard(ship, 8)) return false;
 
     const missing = ship.maxHp - ship.hp;
     const cost = Math.min(wallet.gold, Math.max(25, Math.ceil(missing * 0.5)));
     wallet.gold -= cost;
-    ship.hp = ship.maxHp;
-    this.diplomacy.pushEvent(this.loop.getTick(), `${ship.name} in der Werft vollständig repariert (-${cost} G)`);
+    const durationTicks = Math.max(TICK_RATE * 4, Math.min(TICK_RATE * 20, Math.round((missing / 15) * TICK_RATE)));
+    ship.setPath([]);
+    ship.repairing = true;
+    ship.repairStartHp = ship.hp;
+    ship.repairTotalTicks = durationTicks;
+    ship.repairTicksLeft = durationTicks;
+    const seconds = Math.ceil(durationTicks / TICK_RATE);
+    this.diplomacy.pushEvent(this.loop.getTick(), `🔧 ${ship.name}: Werftreparatur gestartet (-${cost} G, ~${seconds}s)`);
     this.syncActiveResources();
     return true;
   }
@@ -1117,6 +1258,14 @@ export class SimWorld {
     gy: number,
     requestedRotation: number,
   ): { ok: true; diff: MutationDiff } | { ok: false; reason: BuildRejectionReason } {
+    if (
+      ownerId === HUMAN_PLAYER_ID &&
+      this.enforceTierUnlocks &&
+      getRequiredBuildingTier(buildingId, this.gameData) > this.unlockedTier
+    ) {
+      return { ok: false, reason: 'TIER_LOCKED' };
+    }
+
     const ownerWallet = this.getWallet(ownerId) ?? this.wallet;
     const ownerHasSettlement = this.countOwnerIslands(ownerId) > 0;
     const targetIsland = this.findIslandInRect(gx, gy, 3, 3);
@@ -1221,7 +1370,12 @@ export class SimWorld {
         y: gy,
       });
     }
-    if ((buildingId === BUILDINGS.WAREHOUSE || buildingId === BUILDINGS.STORAGE) && def.radius > 0) {
+    if (
+      (buildingId === BUILDINGS.WAREHOUSE ||
+        buildingId === BUILDINGS.STORAGE ||
+        buildingId === BUILDINGS.LOOKOUT) &&
+      def.radius > 0
+    ) {
       this.claimSettlementRadius(gx, gy, check.sizeX, check.sizeY, def.radius, check.islandId, ownerId, diff);
     }
     if (isRoad) {
@@ -1341,6 +1495,7 @@ export class SimWorld {
     const ry = inst.y;
     this.removeBuildingInternal(id, diff);
     if (wasRoad) this.updateNeighborRoads(rx, ry, 0, diff);
+    this.refreshEconomyStats();
     return { ok: true, diff };
   }
 

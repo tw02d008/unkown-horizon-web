@@ -146,10 +146,16 @@ describe('Milestone 8 Naval Combat, Ballistics, Coastal Towers, Warships & Flots
     const restored = SimWorld.fromSnapshot(copy, mapData, gameData);
     expect(restored.ships.get(frigate.id)?.hp).toBe(110);
 
-    // Verify shipyard repair restores Frigate back to 200 HP
+    // Verify shipyard repair starts timed repair and restores Frigate back to 200 HP over ticks
     frigate.x = bbX + 2;
     frigate.y = bbY + 3;
     expect(world.repairShip(frigate.id)).toBe(true);
+    expect(frigate.repairing).toBe(true);
+    expect(frigate.hp).toBeLessThan(200);
+    for (let t = 0; t < 240 && frigate.repairing; t++) {
+      world.stepTick();
+    }
+    expect(frigate.repairing).toBe(false);
     expect(frigate.hp).toBe(200);
   });
 
@@ -235,7 +241,7 @@ describe('Milestone 8 Naval Combat, Ballistics, Coastal Towers, Warships & Flots
     const restored = SimWorld.fromSnapshot(JSON.parse(JSON.stringify(snap)), mapData, gameData);
     expect(restored.buildings.get(aiWhId)?.hp).toBe(damagedWh?.hp);
 
-    // Test player building repair via inspector action
+    // Test player building timed repair via inspector action
     const playerWh = [...world.buildings.values()].find(
       (b) => b.ownerId === FACTIONS.PLAYER && b.buildingId === BUILDINGS.WAREHOUSE,
     )!;
@@ -244,6 +250,12 @@ describe('Milestone 8 Naval Combat, Ballistics, Coastal Towers, Warships & Flots
     expect(inspDamaged?.hp).toBe(400);
     expect(inspDamaged?.maxHp).toBe(600);
     expect(world.repairBuilding(playerWh.id)).not.toBeNull();
+    expect(world.buildings.get(playerWh.id)?.hp).toBe(400);
+    expect(world.inspectBuilding(playerWh.id)?.repairing).toBe(true);
+    for (let t = 0; t < 320 && world.inspectBuilding(playerWh.id)?.repairing; t++) {
+      world.stepTick();
+    }
+    expect(world.inspectBuilding(playerWh.id)?.repairing).toBeFalsy();
     expect(world.buildings.get(playerWh.id)?.hp).toBe(600);
 
     // Destroy AI Warehouse -> island claim should be released!
