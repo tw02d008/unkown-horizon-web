@@ -320,6 +320,16 @@ export function buildInspectorInfo(
   buildings: ReadonlyMap<number, BuildingInstanceData>,
   econBuildings: ReadonlyMap<number, EconomyBuilding>,
   gameData: GameData,
+  grid?: WorldGrid,
+  coverage?: {
+    community: boolean;
+    faith: boolean;
+    education: boolean;
+    getTogether: boolean;
+    hygiene: boolean;
+    doctor: boolean;
+  },
+  settlementStock?: Record<number, number>,
 ): BuildingInspectorInfo | null {
   if (id === null || id <= 0) return null;
   const inst = buildings.get(id);
@@ -330,6 +340,158 @@ export function buildInspectorInfo(
     eb && eb.repairing && eb.repairTotalTicks > 0
       ? Math.max(0, Math.min(1, 1 - eb.repairTicksLeft / eb.repairTotalTicks))
       : 0;
+
+  let residentialDetails: BuildingInspectorInfo['residentialDetails'];
+  if (inst.buildingId === BUILDINGS.RESIDENTIAL && eb) {
+    const level = inst.level;
+    const hasRoad = grid ? hasRoadContact(grid, inst) : true;
+    const hasFood = eb.foodTicksLeft > 0 || eb.storage.get(RES.FOOD) > 0;
+    const cov = coverage ?? {
+      community: eb.communitySatisfied,
+      faith: false,
+      education: false,
+      getTogether: false,
+      hygiene: false,
+      doctor: false,
+    };
+    const hasTextile = (eb.needTicksLeft[RES.TEXTILE] ?? 0) > 0 || eb.storage.get(RES.TEXTILE) > 0;
+    const hasSalt = (eb.needTicksLeft[RES.SALT] ?? 0) > 0 || eb.storage.get(RES.SALT) > 0;
+    const hasTobacco = (eb.needTicksLeft[RES.TOBACCO_PRODUCTS] ?? 0) > 0 || eb.storage.get(RES.TOBACCO_PRODUCTS) > 0;
+    const hasCondiments = (eb.needTicksLeft[RES.CONDIMENTS] ?? 0) > 0 || eb.storage.get(RES.CONDIMENTS) > 0;
+    const hasConfectionery = (eb.needTicksLeft[RES.CONFECTIONERY] ?? 0) > 0 || eb.storage.get(RES.CONFECTIONERY) > 0;
+
+    let delta = 0;
+    if (eb.onFire) {
+      delta = -4;
+    } else if (eb.diseaseTicksRemaining > 0) {
+      delta = -3;
+    } else if (level === TIER.SAILORS) {
+      delta = hasFood && cov.community ? 4 : hasFood || cov.community ? 1 : -1;
+      if (cov.faith) delta += 1;
+    } else if (level === TIER.PIONEERS) {
+      let score = (hasFood ? 1 : 0) + (cov.community ? 1 : 0);
+      if (cov.faith) score++;
+      if (cov.education) score++;
+      if (hasTextile) score++;
+      delta = hasFood && cov.community && score >= 3 ? 4 : score >= 2 ? 1 : -1;
+    } else if (level === TIER.SETTLERS) {
+      let score = (hasFood ? 1 : 0) + (cov.community ? 1 : 0) + (cov.faith ? 1 : 0);
+      if (cov.education) score++;
+      if (hasTextile) score++;
+      if (cov.getTogether) score++;
+      if (hasSalt) score++;
+      if (hasTobacco) score++;
+      if (cov.doctor) score++;
+      delta = hasFood && cov.community && score >= 5 ? 4 : score >= 3 ? 1 : -1;
+    } else {
+      let score =
+        (hasFood ? 1 : 0) +
+        (cov.community ? 1 : 0) +
+        (cov.faith ? 1 : 0) +
+        (cov.education ? 1 : 0);
+      if (hasTextile) score++;
+      if (cov.getTogether) score++;
+      if (hasSalt) score++;
+      if (hasTobacco) score++;
+      if (hasCondiments) score++;
+      if (cov.hygiene) score++;
+      if (hasConfectionery) score++;
+      if (level >= TIER.ARISTOCRATS && cov.doctor) score++;
+      const minFull = level >= TIER.ARISTOCRATS ? 7 : 6;
+      delta = hasFood && cov.community && score >= minFull ? 4 : score >= 4 ? 1 : -1;
+    }
+
+    const needs: Array<{ label: string; satisfied: boolean; detail?: string }> = [
+      {
+        label: 'Straße',
+        satisfied: hasRoad,
+        detail: hasRoad ? 'Angebunden' : 'Weg zu Kontor/Marktplatz fehlt',
+      },
+      {
+        label: 'Nahrung',
+        satisfied: hasFood,
+        detail: hasFood ? 'Versorgt' : 'Keine Nahrung im Haus',
+      },
+      {
+        label: 'Gemeinschaft',
+        satisfied: cov.community,
+        detail: cov.community ? 'Kontor/Marktplatz nah' : 'Marktplatz/Kontor zu weit',
+      },
+      {
+        label: 'Glaube (Pavillon)',
+        satisfied: cov.faith,
+      },
+    ];
+    if (level >= TIER.PIONEERS) {
+      needs.push(
+        { label: 'Bildung (Dorfschule)', satisfied: cov.education },
+        { label: 'Textilien', satisfied: hasTextile },
+      );
+    }
+    if (level >= TIER.SETTLERS) {
+      needs.push(
+        { label: 'Geselligkeit (Taverne)', satisfied: cov.getTogether },
+        { label: 'Salz', satisfied: hasSalt },
+        { label: 'Tabakwaren', satisfied: hasTobacco },
+        { label: 'Arzt', satisfied: cov.doctor },
+      );
+    }
+    if (level >= TIER.CITIZENS) {
+      needs.push(
+        { label: 'Hygiene (Badehaus)', satisfied: cov.hygiene },
+        { label: 'Speisewürze', satisfied: hasCondiments },
+      );
+    }
+    if (level >= TIER.MERCHANTS) {
+      needs.push({ label: 'Süßwaren', satisfied: hasConfectionery });
+    }
+
+    const boards = settlementStock?.[RES.BOARDS] ?? 0;
+    const bricks = settlementStock?.[RES.BRICKS] ?? 0;
+    let upgradeHint = 'Maximale Stufe (Aristokraten) erreicht.';
+    if (level === TIER.SAILORS) {
+      upgradeHint = `Aufstieg zu Pioniere: ab 80 % Zufriedenheit + 3 Bretter (Lager: ${boards}).`;
+    } else if (level === TIER.PIONEERS) {
+      upgradeHint = `Aufstieg zu Siedler: ab 80 % + Glaube/Schule/Textilien + 2 Bretter (${boards}), 2 Ziegel (${bricks}).`;
+    } else if (level === TIER.SETTLERS) {
+      upgradeHint = `Aufstieg zu Bürger: ab 80 % + Schule + Taverne/Salz/Tabak + 2 Bretter (${boards}), 2 Ziegel (${bricks}).`;
+    } else if (level === TIER.CITIZENS) {
+      upgradeHint = `Aufstieg zu Kaufleute: ab 80 % + Badehaus + Luxusgut + 1 Brett (${boards}), 2 Ziegel (${bricks}).`;
+    } else if (level === TIER.MERCHANTS) {
+      upgradeHint = `Aufstieg zu Aristokraten: ab 80 % + Schule, Badehaus, Arzt + Gewürz/Süßwaren + 2 B, 3 Z.`;
+    }
+
+    residentialDetails = {
+      happinessDeltaPerSec: delta,
+      hasRoad,
+      maxInhabitants: gameData.tiers[level]?.inhabitantsMax ?? eb.inhabitants,
+      needs,
+      upgradeHint,
+    };
+  }
+
+  let hubInfo: BuildingInspectorInfo['hubInfo'];
+  if (
+    inst.buildingId === BUILDINGS.WAREHOUSE ||
+    inst.buildingId === BUILDINGS.STORAGE ||
+    inst.buildingId === BUILDINGS.MAIN_SQUARE
+  ) {
+    const sharedInventory: Record<number, number> = {};
+    if (settlementStock) {
+      for (const [k, v] of Object.entries(settlementStock)) {
+        const resId = Number(k);
+        if (resId !== RES.GOLD && v > 0) sharedInventory[resId] = v;
+      }
+    }
+    const marketCarts = inst.buildingId === BUILDINGS.WAREHOUSE ? 3 : 2;
+    const note =
+      inst.buildingId === BUILDINGS.MAIN_SQUARE
+        ? 'Verteilzentrum mit 2 Marktkarren · Gemeinsames Insellager · Deckt Gemeinschaft ab.'
+        : inst.buildingId === BUILDINGS.WAREHOUSE
+          ? 'Insel-Kontor mit 3 Marktkarren · Gemeinsames Insellager & Seehandel.'
+          : 'Lagerzelt mit 2 Marktkarren · Gemeinsames Insellager · Erweitert Siedlungsgebiet.';
+    hubInfo = { marketCarts, sharedInventory, note };
+  }
 
   return {
     id: inst.id,
@@ -349,5 +511,7 @@ export function buildInspectorInfo(
     hp: inst.hp ?? 0,
     maxHp: inst.maxHp ?? 0,
     ...(eb?.repairing ? { repairing: true, repairProgress } : {}),
+    ...(residentialDetails ? { residentialDetails } : {}),
+    ...(hubInfo ? { hubInfo } : {}),
   };
 }

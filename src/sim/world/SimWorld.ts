@@ -463,7 +463,15 @@ export class SimWorld {
 
   triggerFire(buildingInstanceId?: number): { updatedBuildings: BuildingInstanceData[] } {
     const updated: BuildingInstanceData[] = [];
-    this.disasters.igniteBuilding(this.econBuildings, buildingInstanceId, updated);
+    const ignitedId = this.disasters.igniteBuilding(this.econBuildings, buildingInstanceId, updated);
+    if (ignitedId !== null) {
+      const b = this.buildings.get(ignitedId);
+      const label = b ? getGermanBuildingName(b.buildingId, this.gameData, b.level) : 'Gebäude';
+      this.diplomacy.pushEvent(this.loop.getTick(), `🔥 Brand ausgebrochen in ${label}! Feuerwehr benötigt.`, {
+        kind: 'danger',
+        ...(b ? { x: b.x, y: b.y } : {}),
+      });
+    }
     return { updatedBuildings: updated };
   }
 
@@ -471,7 +479,11 @@ export class SimWorld {
     const updated: BuildingInstanceData[] = [];
     const infectedId = this.disasters.infectBuilding(this.econBuildings, buildingInstanceId, updated);
     if (infectedId !== null) {
-      this.diplomacy.pushEvent(this.loop.getTick(), '☣ Pestausbruch in einem Wohnhaus!');
+      const b = this.buildings.get(infectedId);
+      this.diplomacy.pushEvent(this.loop.getTick(), '☣ Pestausbruch in einem Wohnhaus! Arzt & Heilkräuter benötigt.', {
+        kind: 'danger',
+        ...(b ? { x: b.x, y: b.y } : {}),
+      });
     }
     return { updatedBuildings: updated };
   }
@@ -492,6 +504,7 @@ export class SimWorld {
       this.diplomacy.pushEvent(
         this.loop.getTick(),
         `🎉 Neue Zivilisationsstufe erreicht: ${getTierNameDe(highest)}! Neue Gebäude im Baumenü freigeschaltet.`,
+        { kind: 'success' },
       );
       return true;
     }
@@ -554,7 +567,24 @@ export class SimWorld {
   }
 
   inspectBuilding(instanceId: number | null): BuildingInspectorInfo | null {
-    return buildInspectorInfo(instanceId, this.buildings, this.econBuildings, this.gameData);
+    if (instanceId === null || instanceId <= 0) return null;
+    const inst = this.buildings.get(instanceId);
+    const eb = this.econBuildings.get(instanceId);
+    const cov =
+      inst && eb && inst.buildingId === BUILDINGS.RESIDENTIAL
+        ? { ...this.getHouseCoverage(eb) }
+        : undefined;
+    const islandId = inst ? this.getBuildingIsland(inst) : -1;
+    const stock = islandId >= 0 ? this.settlements.get(islandId)?.toSnapshot() : undefined;
+    return buildInspectorInfo(
+      instanceId,
+      this.buildings,
+      this.econBuildings,
+      this.gameData,
+      this.grid,
+      cov,
+      stock,
+    );
   }
 
   drainSoundCues(): SoundEventCue[] {
@@ -811,6 +841,13 @@ export class SimWorld {
     this.tickClaimedBuffer.length = 0;
     let econChanged = false;
 
+    const prevFireIds = new Set<number>();
+    const prevPlagueIds = new Set<number>();
+    for (const eb of this.econBuildings.values()) {
+      if (eb.onFire) prevFireIds.add(eb.instance.id);
+      if (eb.diseaseTicksRemaining > 0) prevPlagueIds.add(eb.instance.id);
+    }
+
     for (const [islandId, inv] of this.settlements) {
       const islandBuildings = new Map<number, EconomyBuilding>();
       for (const [id, eb] of this.econBuildings) {
@@ -836,9 +873,38 @@ export class SimWorld {
       }
     }
 
+    // Detect fires extinguished or plagues cured by Fire Station / Doctor collectors
+    for (const fid of prevFireIds) {
+      const eb = this.econBuildings.get(fid);
+      if (eb && !eb.onFire && eb.instance.buildingId !== BUILDINGS.SETTLER_RUIN) {
+        const label = getGermanBuildingName(eb.instance.buildingId, this.gameData, eb.instance.level);
+        this.diplomacy.pushEvent(tick, `🚒 Brand in ${label} erfolgreich gelöscht!`, {
+          kind: 'success',
+          x: eb.instance.x,
+          y: eb.instance.y,
+        });
+      }
+    }
+    for (const pid of prevPlagueIds) {
+      const eb = this.econBuildings.get(pid);
+      if (eb && eb.diseaseTicksRemaining <= 0 && eb.instance.buildingId !== BUILDINGS.SETTLER_RUIN) {
+        this.diplomacy.pushEvent(tick, '⚕ Pestausbruch durch Arzt geheilt!', {
+          kind: 'success',
+          x: eb.instance.x,
+          y: eb.instance.y,
+        });
+      }
+    }
+
     const tierUnlocked = econChanged ? this.syncUnlockedTier() : false;
 
-    const prevPlaguesCount = this.disasters.getActivePlagues(this.econBuildings).length;
+    const preStepFireIds = new Set<number>();
+    const preStepPlagueIds = new Set<number>();
+    for (const eb of this.econBuildings.values()) {
+      if (eb.onFire) preStepFireIds.add(eb.instance.id);
+      if (eb.diseaseTicksRemaining > 0) preStepPlagueIds.add(eb.instance.id);
+    }
+
     if (
       this.disasters.step(
         this.econBuildings,
@@ -850,10 +916,41 @@ export class SimWorld {
     ) {
       econChanged = true;
     }
-    const nextPlaguesCount = this.disasters.getActivePlagues(this.econBuildings).length;
-    if (nextPlaguesCount > prevPlaguesCount) {
-      this.diplomacy.pushEvent(tick, '☣ Pestausbruch in der Siedlung! Arzt & Heilkräuter benötigt.');
-      this.pendingSoundCues.push({ key: 'invalid', x: 0, y: 0 });
+
+    for (const eb of this.econBuildings.values()) {
+      const id = eb.instance.id;
+      if (eb.onFire && !preStepFireIds.has(id)) {
+        const label = getGermanBuildingName(eb.instance.buildingId, this.gameData, eb.instance.level);
+        this.diplomacy.pushEvent(tick, `🔥 Brand ausgebrochen in ${label}! Feuerwehr benötigt.`, {
+          kind: 'danger',
+          x: eb.instance.x,
+          y: eb.instance.y,
+        });
+        this.pendingSoundCues.push({ key: 'invalid', x: eb.instance.x, y: eb.instance.y });
+      }
+      if (eb.diseaseTicksRemaining > 0 && !preStepPlagueIds.has(id)) {
+        this.diplomacy.pushEvent(tick, '☣ Pestausbruch in der Siedlung! Arzt & Heilkräuter benötigt.', {
+          kind: 'danger',
+          x: eb.instance.x,
+          y: eb.instance.y,
+        });
+        this.pendingSoundCues.push({ key: 'invalid', x: eb.instance.x, y: eb.instance.y });
+      }
+      if (eb.instance.buildingId === BUILDINGS.SETTLER_RUIN) {
+        if (preStepFireIds.has(id)) {
+          this.diplomacy.pushEvent(tick, '🏚 Wohnhaus abgebrannt und zur Ruine verfallen! (Feuerwehr fehlte)', {
+            kind: 'danger',
+            x: eb.instance.x,
+            y: eb.instance.y,
+          });
+        } else if (preStepPlagueIds.has(id)) {
+          this.diplomacy.pushEvent(tick, '🏚 Wohnhaus an der Pest zur Ruine verfallen! (Arzt/Heilkräuter fehlten)', {
+            kind: 'danger',
+            x: eb.instance.x,
+            y: eb.instance.y,
+          });
+        }
+      }
     }
 
     if (this.tickRuinedBuffer.length > 0) {
@@ -865,7 +962,18 @@ export class SimWorld {
       };
       for (let i = 0; i < this.tickRuinedBuffer.length; i++) {
         const rid = this.tickRuinedBuffer[i];
-        if (rid !== undefined) this.removeBuildingInternal(rid, dummyDiff);
+        if (rid !== undefined) {
+          const doomed = this.buildings.get(rid);
+          if (doomed) {
+            const label = getGermanBuildingName(doomed.buildingId, this.gameData, doomed.level);
+            this.diplomacy.pushEvent(tick, `🏚 ${label} vollständig abgebrannt!`, {
+              kind: 'danger',
+              x: doomed.x,
+              y: doomed.y,
+            });
+          }
+          this.removeBuildingInternal(rid, dummyDiff);
+        }
       }
     }
 

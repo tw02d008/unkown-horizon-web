@@ -891,6 +891,210 @@
         #ship-panel { width: 205px; font-size: 11px; }
         #inspector-box { width: 205px; font-size: 10px; }
       }
+      .fire-pill { cursor: pointer; }
+      #hud button.event-alert {
+        background: rgba(127, 29, 29, 0.92);
+        border-color: #f87171;
+        color: #fecaca;
+      }
+      .inspector-needs-grid {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px;
+        margin-top: 2px;
+      }
+      .need-pill {
+        font-size: 10px;
+        padding: 1px 5px;
+        border-radius: 4px;
+        border: 1px solid transparent;
+      }
+      .need-pill.ok {
+        background: rgba(20, 83, 45, 0.52);
+        border-color: rgba(74, 222, 128, 0.45);
+        color: #dcfce7;
+      }
+      .need-pill.miss {
+        background: rgba(127, 29, 29, 0.52);
+        border-color: rgba(248, 113, 113, 0.45);
+        color: #fecaca;
+      }
+      #eventlog-panel {
+        width: 340px;
+      }
+      .event-entry {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding: 5px 7px;
+        border-radius: 6px;
+        background: rgba(27, 38, 59, 0.78);
+        border-left: 3px solid #64748b;
+        font-size: 11px;
+        line-height: 1.35;
+      }
+      .event-entry.kind-danger {
+        background: rgba(127, 29, 29, 0.42);
+        border-left-color: #f87171;
+      }
+      .event-entry.kind-warn {
+        background: rgba(120, 53, 15, 0.42);
+        border-left-color: #fbbf24;
+      }
+      .event-entry.kind-success {
+        background: rgba(20, 83, 45, 0.42);
+        border-left-color: #4ade80;
+      }
+      .event-entry-body {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+      .event-time {
+        font-size: 9px;
+        color: #94a3b8;
+        font-variant-numeric: tabular-nums;
+      }
+      .event-jump-btn {
+        flex-shrink: 0;
+        background: #1b263b;
+        color: #f4d35e;
+        border: 1px solid rgba(244, 211, 94, 0.35);
+        border-radius: 4px;
+        padding: 2px 6px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .event-jump-btn:hover { background: #2c4b6e; }
+      #help-overlay {
+        position: fixed;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(7, 15, 25, 0.78);
+        backdrop-filter: blur(8px);
+        z-index: 45;
+      }
+      .help-modal {
+        width: min(760px, 94vw);
+        max-height: 88dvh;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 18px 20px;
+        background: rgba(13, 27, 42, 0.98);
+        border: 1px solid rgba(244, 211, 94, 0.44);
+        border-radius: 12px;
+        box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65);
+        box-sizing: border-box;
+      }
+      .help-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .help-tab-btn {
+        background: #162235;
+        color: #cbd5e1;
+        border: 1px solid rgba(224, 225, 221, 0.22);
+        border-radius: 6px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .help-tab-btn:hover { background: #24344d; }
+      .help-tab-btn.active {
+        background: #2c4b6e;
+        color: #f4d35e;
+        border-color: #f4d35e;
+      }
+      .help-body {
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-right: 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        font-size: 13px;
+        line-height: 1.5;
+        color: #e2e8f0;
+      }
+      .help-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .help-card {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: rgba(27, 38, 59, 0.62);
+        border: 1px solid rgba(224, 225, 221, 0.14);
+      }
+      .help-card h3 {
+        margin: 0;
+        font-size: 14px;
+        color: #f4d35e;
+      }
+      .help-card p,
+      .help-card ul {
+        margin: 0;
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+      .help-card ul {
+        padding-left: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .help-legend-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 8px;
+      }
+      .help-dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        margin-right: 6px;
+        vertical-align: middle;
+      }
+      .help-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+      .help-table th,
+      .help-table td {
+        text-align: left;
+        padding: 5px 7px;
+        border-bottom: 1px solid rgba(224, 225, 221, 0.12);
+        vertical-align: top;
+      }
+      .help-table th {
+        color: #f4d35e;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+      }
+      .kbd {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: #0f172a;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: #f4d35e;
+      }
       @media (max-width: 820px), (max-height: 500px) {
         #hud { top: 4px; left: 4px; right: 4px; gap: 4px; padding: 4px 6px; max-height: 30dvh; }
         #minimap-box { left: 4px; bottom: 4px; padding: 4px; }
@@ -947,11 +1151,12 @@
         <span class="res-pill">Kanonen:<strong id="res-cannons">0</strong></span>
         <span class="res-pill">Nahrung:<strong id="res-food">0</strong></span>
         <span class="res-pill">Einwohner:<strong id="res-pop">0</strong></span>
-        <span id="res-fire" class="res-pill fire-pill">🔥 0</span>
+        <span id="res-fire" class="res-pill fire-pill" title="Brand ausgebrochen (Klick: Kamera zum Feuer)">🔥 0</span>
         <span id="res-plague" class="res-pill plague-pill" title="Pestausbruch (Klick: Kamera zum Haus)">☣ 0</span>
       </div>
       <div class="hud-group">
         <button id="btn-stats" type="button" title="Wirtschafts-Übersicht, Produktion ↔ Bedarf &amp; Ketten (K)">📊 Wirtschaft</button>
+        <button id="btn-eventlog" type="button" title="Ereignis-Chronik: Brände, Pest, Stufen &amp; Ereignisse (L)">📰 Chronik</button>
         <button id="btn-scenario" type="button" title="Szenario-Aufgaben &amp; Logbuch (J)">📜 Szenario</button>
         <button id="btn-diplomacy" type="button" title="Diplomatie &amp; Fraktionen (U)">⚖ Diplomatie</button>
         <button id="btn-territory" type="button" class="active" title="Siedlungsgrenzen ein-/ausblenden (G)">🗺 Gebiet</button>
@@ -965,6 +1170,7 @@
         <button id="btn-rotate-right" type="button" title="Kamera rechts drehen (E)">⟳ E</button>
         <span id="hud-camera">45° · 1.00×</span>
         <span class="hud-divider" aria-hidden="true"></span>
+        <button id="btn-help" type="button" title="Online-Hilfe &amp; Spielhandbuch (F1)">❓ Hilfe</button>
         <button id="btn-main-menu" type="button" title="Spiel-, Speicher- &amp; Einstellungsmenü (Esc)">☰ Menü</button>
       </div>
     </div>
@@ -974,6 +1180,11 @@
       <div id="diplomacy-list" style="display: flex; flex-direction: column; gap: 6px"></div>
       <strong>Ereignisse</strong>
       <div id="diplomacy-events" style="display: flex; flex-direction: column; gap: 3px"></div>
+    </div>
+    <div id="eventlog-panel" class="side-panel">
+      <strong>Ereignis-Chronik</strong>
+      <div class="diplo-meta">Brände, Ruinen, Pest, Stufenaufstiege, Reparaturen &amp; Diplomatie (⌖ springt zur Position).</div>
+      <div id="eventlog-list" style="display: flex; flex-direction: column; gap: 5px"></div>
     </div>
     <div id="stats-panel" class="side-panel">
       <strong>Wirtschafts-Übersicht</strong>
@@ -1067,9 +1278,174 @@
     <div id="bottom-dock">
       <div id="context-tooltip"></div>
       <div id="hud-controls-hint">
-        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · X: Abriss · B: Baumenü · G: Gebiet · K: Wirtschaft · J: Szenario · U: Diplomatie · M: Ton · Space: Pause
+        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · X: Abriss · B: Baumenü · G: Gebiet · K: Wirtschaft · L: Chronik · F1: Hilfe · Space: Pause
       </div>
       <div id="build-menu"></div>
+    </div>
+    <div id="help-overlay">
+      <div class="help-modal">
+        <div class="start-header">
+          <div>
+            <h1>Unknown Horizons Web — Online-Hilfe</h1>
+            <p class="start-sub">Vollständiges Handbuch zu Aufbau, Zufriedenheit, Wirtschaft, Radien &amp; Katastrophen</p>
+          </div>
+          <button id="btn-help-close" type="button" class="start-close-btn" title="Hilfe schließen (Esc / F1)">✕ Schließen</button>
+        </div>
+
+        <div id="help-tabs" class="help-tabs">
+          <button type="button" class="help-tab-btn active" data-help-tab="start">1. Erste Schritte</button>
+          <button type="button" class="help-tab-btn" data-help-tab="population">2. Zufriedenheit &amp; Stufen</button>
+          <button type="button" class="help-tab-btn" data-help-tab="economy">3. Wirtschaft &amp; Radien</button>
+          <button type="button" class="help-tab-btn" data-help-tab="disasters">4. Katastrophen &amp; Schiffe</button>
+          <button type="button" class="help-tab-btn" data-help-tab="controls">5. Steuerung &amp; Kürzel</button>
+        </div>
+
+        <div class="help-body">
+          <div class="help-pane" data-help-pane="start">
+            <div class="help-card">
+              <h3>1. Deine erste Siedlung gründen</h3>
+              <ul>
+                <li><strong>Kontor an der Küste bauen:</strong> Wähle im Baumenü unter <em>Matrosen</em> das <strong>Kontor</strong> und platziere es auf Küsten- und Landkacheln. Damit beanspruchst du dein erstes Siedlungsgebiet (goldene Gebietsgrenze, umschaltbar mit <span class="kbd">G</span>).</li>
+                <li><strong>Grundversorgung aufbauen:</strong> Baue 1–2 <strong>Holzfäller</strong> im Wald (liefern Bretter), 1–2 <strong>Fischer</strong> an der Küste oder <strong>Jäger</strong> im Wald (liefern Nahrung) sowie erste <strong>Wohnhäuser</strong> nahe dem Kontor.</li>
+                <li><strong>Straßen verbinden alles:</strong> Verbinde Kontor, Betriebe und Wohnhäuser mit <strong>Feldwegen</strong> (<span class="kbd">T</span>, gedrückt ziehen für ganze Linien). Ohne Straße holen weder Marktkarren Waren ab noch können Bewohner Nahrung beziehen.</li>
+              </ul>
+            </div>
+            <div class="help-card">
+              <h3>2. Wie funktionieren Kontor, Lagerzelt &amp; Marktplatz?</h3>
+              <p>Alle <strong>Kontore, Lagerzelte und Marktplätze</strong> derselben Insel teilen sich ein <strong>gemeinsames Insellager</strong> (wie in Anno / Unknown Horizons). Wenn du einen Marktplatz anklickst, zeigt der Inspektor deshalb direkt den gemeinsamen Inselbestand:</p>
+              <ul>
+                <li><strong>Kontor (3 Marktkarren):</strong> Startpunkt jeder Insel, beansprucht Gebiet, lagert Waren und ermöglicht Seehandel.</li>
+                <li><strong>Lagerzelt (2 Marktkarren):</strong> Erweitert dein Siedlungsgebiet ins Landesinnere und verkürzt Laufwege für Betriebe.</li>
+                <li><strong>Marktplatz (2 Marktkarren):</strong> Versorgt umliegende Wohnhäuser mit <em>Gemeinschaft</em> und dient als lokales Verteilzentrum für Waren und Marktkarren.</li>
+                <li><strong>Spähposten:</strong> Erweitert günstig das Siedlungsgebiet (ohne eigene Marktkarren).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="help-pane" data-help-pane="population" style="display: none">
+            <div class="help-card">
+              <h3>Wie funktioniert die Zufriedenheit?</h3>
+              <p>Jedes neue Wohnhaus startet bei <strong>50 % Zufriedenheit</strong> und wird jede Sekunde neu bewertet. Klicke ein beliebiges Wohnhaus an: Der Inspektor zeigt den aktuellen Trend (z. B. <code>+4 %/s</code> oder <code>-1 %/s</code>) sowie eine <strong>Bedürfnis-Checkliste</strong> mit <code>✓</code> (erfüllt) und <code>✗</code> (fehlt).</p>
+              <ul>
+                <li><strong>Ab 70 % Zufriedenheit:</strong> Neue Bewohner ziehen ein, bis das Maximum der aktuellen Stufe erreicht ist.</li>
+                <li><strong>Ab 80 % Zufriedenheit:</strong> Das Haus steigt automatisch in die nächste Zivilisationsstufe auf, sobald die benötigten Baumaterialien (Bretter/Ziegel) im Insellager vorhanden sind.</li>
+                <li><strong>Freischaltung neuer Gebäude:</strong> Sobald dein erstes Wohnhaus eine neue Stufe erreicht, schaltet sich der nächste Tab im Baumenü dauerhaft frei (<em>Pioniere → Siedler → Bürger &amp; Kaufleute</em>).</li>
+                <li><strong>Typische Gründe für 50 % Stillstand:</strong> Keine Straße vom Haus zum Kontor/Marktplatz, Nahrungslager leer, oder Kontor/Marktplatz außerhalb des Gemeinschafts-Radius.</li>
+              </ul>
+            </div>
+            <div class="help-card">
+              <h3>Alle 6 Bevölkerungsstufen &amp; Aufstiegsbedingungen</h3>
+              <table class="help-table">
+                <thead>
+                  <tr>
+                    <th>Stufe</th>
+                    <th>Bedürfnisse</th>
+                    <th>Aufstieg zur nächsten Stufe (ab 80 %)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>0. Matrosen</strong></td>
+                    <td>Nahrung (1,0/Min), Gemeinschaft, optional Glaube (Pavillon)</td>
+                    <td>3 Bretter → <strong>Pioniere</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>1. Pioniere</strong></td>
+                    <td>+ Glaube, Bildung (Dorfschule), Textilien (0,5/Min)</td>
+                    <td>Glaube/Schule/Textilien + 2 Bretter, 2 Ziegel → <strong>Siedler</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>2. Siedler</strong></td>
+                    <td>+ Geselligkeit (Taverne), Salz (0,5/Min), Tabakwaren (0,5/Min), Arzt</td>
+                    <td>Schule + Taverne/Salz/Tabak + 2 Bretter, 2 Ziegel → <strong>Bürger</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>3. Bürger</strong></td>
+                    <td>+ Hygiene (Badehaus), Speisewürze (0,5/Min)</td>
+                    <td>Badehaus + Luxusgut + 1 Brett, 2 Ziegel → <strong>Kaufleute</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>4. Kaufleute</strong></td>
+                    <td>+ Süßwaren (0,5/Min)</td>
+                    <td>Schule, Badehaus, Arzt + Gewürz/Süßwaren + 2 B, 3 Z → <strong>Aristokraten</strong></td>
+                  </tr>
+                  <tr>
+                    <td><strong>5. Aristokraten</strong></td>
+                    <td>Alle Bedürfnisse + hohe Steuereinnahmen</td>
+                    <td>Höchste Zivilisationsstufe</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="help-pane" data-help-pane="economy" style="display: none">
+            <div class="help-card">
+              <h3>Was bedeuten die farbigen Kreise beim Platzieren?</h3>
+              <p>Ein Kreis wird nur noch bei Gebäuden angezeigt, deren Radius im Spiel eine echte Funktion hat:</p>
+              <div class="help-legend-grid">
+                <div><span class="help-dot" style="background: #f4d35e"></span><strong>Gold — Gebiet &amp; Abholung:</strong> Kontor, Lagerzelt &amp; Spähposten erweitern dein Siedlungsgebiet; Kontor/Lagerzelt holen im Kreis Waren von Betrieben per Straße ab.</div>
+                <div><span class="help-dot" style="background: #4ade80"></span><strong>Grün — Direkte Ernte:</strong> Holzfäller fällt Bäume im Kreis; Farm erntet umliegende Felder &amp; Weiden (z. B. Schafsweide, Kartoffelfeld) direkt querfeldein ab.</div>
+                <div><span class="help-dot" style="background: #38bdf8"></span><strong>Blau — Versorgung &amp; Schutz:</strong> Marktplatz, Pavillon, Dorfschule, Taverne, Badehaus, Feuerwehr &amp; Arzt wirken auf alle Häuser in diesem Kreis.</div>
+                <div><span class="help-dot" style="background: #f87171"></span><strong>Rot — Kanonen-Reichweite:</strong> Kanonenturm beschießt feindliche Schiffe im Radius.</div>
+              </div>
+            </div>
+            <div class="help-card">
+              <h3>Straßenbetriebe &amp; Warenketten (Beispiel: Weber)</h3>
+              <p>Weiterverarbeitende Betriebe wie <strong>Weber, Ziegelei, Schmelze, Werkzeugschmiede oder Bäckerei</strong> haben bewusst <em>keinen</em> Kreis: Sie holen ihre Rohstoffe <strong>über die Straße vom nächsten Kontor, Lagerzelt oder Marktplatz</strong>.</p>
+              <ul>
+                <li><strong>Textil-Kette:</strong> <code>Schafsweide</code> → <em>(Farm erntet im grünen Kreis)</em> → <code>Farm</code> produziert Wolle → <em>(Marktkarren per Straße)</em> → <code>Insellager</code> → <em>(Weber-Träger per Straße)</em> → <code>Weber</code> macht Textilien.</li>
+                <li><strong>Wirtschafts-Übersicht (<span class="kbd">K</span>):</strong> Prüfe unter <em>Bilanz &amp; Volk</em> deine Finanzen &amp; Wohnraumkapazität, unter <em>Prod. ↔ Bedarf</em> ob genug Nahrung (1,0/Min je Wohnhaus) produziert wird, und unter <em>Ketten</em> alle Produktionsketten inkl. Live-Gebäudezahlen.</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="help-pane" data-help-pane="disasters" style="display: none">
+            <div class="help-card">
+              <h3>Brände, Pest &amp; warum Ruinen entstehen</h3>
+              <ul>
+                <li><strong>Brände (🔥):</strong> Können ab <strong>Pionier-Häusern</strong> (und mind. 7 Einwohnern) ausbrechen und auf Nachbargebäude übergreifen. Ohne <strong>Feuerwehr</strong> in Reichweite brennt ein Wohnhaus nach <strong>30 Sekunden zur Ruine</strong> ab (Betriebe werden zerstört).</li>
+                <li><strong>Pest (☣):</strong> Kann ab <strong>Siedler-Häusern</strong> (und mind. 12 Einwohnern) ausbrechen. Ein <strong>Arzt</strong> heilt betroffene Häuser, benötigt dafür aber <strong>Heilkräuter</strong> (Kräutergarten + Farm). Unbehandelt verfällt das Haus nach <strong>40 Sekunden zur Ruine</strong>.</li>
+                <li><strong>Schnell reagieren:</strong> Klicke auf die 🔥/☣-Anzeige oben in der Leiste oder öffne die <strong>Chronik (<span class="kbd">L</span>)</strong> und klicke auf <code>⌖</code>, um direkt zum Ereignisort zu springen. Ruinen kannst du mit dem Abriss-Werkzeug (<span class="kbd">X</span>) entfernen.</li>
+              </ul>
+            </div>
+            <div class="help-card">
+              <h3>Reparaturen, Schiffe, Handel &amp; Kampf</h3>
+              <ul>
+                <li><strong>Zeitbasierte Reparatur:</strong> Beschädigte Gebäude reparierst du über den Gebäude-Inspektor; beschädigte Schiffe im Schiffspanel (nahe eigenem Kontor oder Bootsbauer). Reparaturen dauern je nach Schaden 4–20 Sekunden.</li>
+                <li><strong>Neue Inseln besiedeln:</strong> Steuere dein Schiff per Rechtsklick nah an eine freie Küste (≤ 8 Felder) und platziere dort ein neues Kontor.</li>
+                <li><strong>Handel:</strong> Im Schiffspanel rechts richtest du automatische <em>Handelsrouten (Kontor ↔ Kontor)</em> ein oder konfigurierst den <em>Kontor-Handel</em> für den Freihändler (Signalfeuer empfohlen).</li>
+                <li><strong>Verteidigung &amp; Landkampf:</strong> Baue Kanonentürme &amp; Fregatten (Bootsbauer) gegen Piraten/KI oder rekrutiere Schwertkämpfer in der Kaserne (benötigt Schwerter aus der Waffenschmiede).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="help-pane" data-help-pane="controls" style="display: none">
+            <div class="help-card">
+              <h3>Maus- &amp; Tastatursteuerung</h3>
+              <table class="help-table">
+                <tbody>
+                  <tr><td><span class="kbd">Linksklick</span> / Ziehen</td><td>Gebäude/Schiff/Soldat auswählen, Karte verschieben (ohne Werkzeug), Gebäude platzieren oder Weglinie ziehen</td></tr>
+                  <tr><td><span class="kbd">Rechtsklick</span></td><td>Aktives Bauwerkzeug abbrechen · Ausgewähltes Schiff segeln/angreifen lassen · Soldat marschieren/angreifen lassen</td></tr>
+                  <tr><td><span class="kbd">Mausrad</span></td><td>Zoomen</td></tr>
+                  <tr><td><span class="kbd">WASD</span> / Pfeile</td><td>Kamera bewegen</td></tr>
+                  <tr><td><span class="kbd">Q</span> / <span class="kbd">E</span></td><td>Kamera um 90° links/rechts drehen</td></tr>
+                  <tr><td><span class="kbd">R</span></td><td>Gebäude vor dem Platzieren drehen</td></tr>
+                  <tr><td><span class="kbd">T</span> / <span class="kbd">H</span> / <span class="kbd">X</span></td><td>Feldweg / Wohnhaus / Abriss wählen</td></tr>
+                  <tr><td><span class="kbd">B</span> / <span class="kbd">G</span></td><td>Baumenü ein-/ausblenden · Siedlungsgrenzen umschalten</td></tr>
+                  <tr><td><span class="kbd">K</span> / <span class="kbd">L</span> / <span class="kbd">J</span> / <span class="kbd">U</span></td><td>Wirtschaft · Chronik · Szenario · Diplomatie</td></tr>
+                  <tr><td><span class="kbd">Space</span> / <span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></td><td>Pause · Spieltempo 1× / 2× / 4×</td></tr>
+                  <tr><td><span class="kbd">F1</span> / <span class="kbd">M</span> / <span class="kbd">Esc</span></td><td>Online-Hilfe · Ton stumm · Werkzeug/Fenster schließen</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="help-card">
+              <h3>Speichern, Laden &amp; Grafik</h3>
+              <p>Über <strong>☰ Menü</strong> kannst du jederzeit lokal im Browser (IndexedDB) speichern, deinen Spielstand als <code>.json</code> exportieren/importieren und die Grafik-Qualität (Wasser-Shader, Wolkenschatten &amp; Lichteffekte) anpassen.</p>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
     <div id="start-overlay">
       <div class="start-modal">
@@ -1096,6 +1472,7 @@
           <div class="start-actions">
             <button id="btn-start-play" type="button" class="start-primary">▶ Spiel starten</button>
             <button id="btn-start-load" type="button" class="start-secondary" style="display: none">📂 Letzten Stand laden</button>
+            <button id="btn-menu-help" type="button" class="start-secondary">❓ Online-Hilfe</button>
           </div>
         </div>
 

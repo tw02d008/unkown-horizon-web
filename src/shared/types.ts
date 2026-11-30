@@ -212,9 +212,14 @@ export interface DiplomacyEntry {
   readonly islands: number;
 }
 
+export type EventSeverity = 'info' | 'warn' | 'danger' | 'success';
+
 export interface DiplomaticEvent {
   readonly tick: number;
   readonly text: string;
+  readonly kind?: EventSeverity;
+  readonly x?: number;
+  readonly y?: number;
 }
 
 export interface SavedAiState {
@@ -444,6 +449,26 @@ export interface EconomyStats {
   readonly buildingCounts?: Record<number, number>;
 }
 
+export interface ResidentialNeedItem {
+  readonly label: string;
+  readonly satisfied: boolean;
+  readonly detail?: string;
+}
+
+export interface ResidentialInspectorDetails {
+  readonly happinessDeltaPerSec: number;
+  readonly hasRoad: boolean;
+  readonly maxInhabitants: number;
+  readonly needs: ResidentialNeedItem[];
+  readonly upgradeHint: string;
+}
+
+export interface StorageHubInspectorInfo {
+  readonly marketCarts: number;
+  readonly sharedInventory: Record<number, number>;
+  readonly note: string;
+}
+
 export interface BuildingInspectorInfo {
   readonly id: number;
   readonly buildingId: number;
@@ -463,6 +488,8 @@ export interface BuildingInspectorInfo {
   readonly maxHp: number;
   readonly repairing?: boolean;
   readonly repairProgress?: number;
+  readonly residentialDetails?: ResidentialInspectorDetails;
+  readonly hubInfo?: StorageHubInspectorInfo;
 }
 
 export interface SoundEventCue {

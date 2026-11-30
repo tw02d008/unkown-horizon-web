@@ -11,7 +11,7 @@ import {
   isScenarioDef,
   isScenarioIndex,
 } from './shared/guards';
-import { getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
+import { getBuildingRadiusInfo, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import type {
   ActiveFireInfo,
   DiplomacyEntry,
@@ -40,6 +40,8 @@ import { AtmosphereLayer } from './render/layers/AtmosphereLayer';
 import { WaterLayer } from './render/layers/WaterLayer';
 import { BuildMenu, type ActiveTool } from './ui/BuildMenu';
 import { DiplomacyPanel } from './ui/DiplomacyPanel';
+import { EventLogPanel } from './ui/EventLogPanel';
+import { HelpOverlay } from './ui/HelpOverlay';
 import { Hud } from './ui/Hud';
 import { LoadingOverlay } from './ui/LoadingOverlay';
 import { Minimap } from './ui/Minimap';
@@ -86,6 +88,8 @@ async function bootstrap(): Promise<void> {
   const resourceBar = new ResourceBar();
   const buildMenu = new BuildMenu();
   const diplomacyPanel = new DiplomacyPanel();
+  const eventLogPanel = new EventLogPanel();
+  const helpOverlay = new HelpOverlay();
   const statsPanel = new StatsPanel();
   const scenarioPanel = new ScenarioPanel();
   const shipPanel = new ShipPanel();
@@ -220,13 +224,15 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  const toggleLeftPanel = (target: 'diplomacy' | 'stats' | 'scenario'): void => {
+  const toggleLeftPanel = (target: 'diplomacy' | 'stats' | 'scenario' | 'eventlog'): void => {
     const nextDiplo = target === 'diplomacy' ? !diplomacyPanel.isVisible() : false;
     const nextStats = target === 'stats' ? !statsPanel.isVisible() : false;
     const nextScen = target === 'scenario' ? !scenarioPanel.isVisible() : false;
+    const nextLog = target === 'eventlog' ? !eventLogPanel.isVisible() : false;
     diplomacyPanel.setVisible(nextDiplo);
     statsPanel.setVisible(nextStats);
     scenarioPanel.setVisible(nextScen);
+    eventLogPanel.setVisible(nextLog);
     audio.playUiSfx('flippage');
   };
 
@@ -283,10 +289,19 @@ async function bootstrap(): Promise<void> {
       return;
     }
     const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
-    const def = rawGameData.buildings[tool.buildingId];
+    const radiusInfo = getBuildingRadiusInfo(tool.buildingId, rawGameData);
     buildPreview.showSingleBuilding(
       tool.buildingId,
-      { x: hoverGrid.x, y: hoverGrid.y, sizeX: check.sizeX, sizeY: check.sizeY, valid: check.valid, rotation: check.rotation, radius: def?.radius ?? 0 },
+      {
+        x: hoverGrid.x,
+        y: hoverGrid.y,
+        sizeX: check.sizeX,
+        sizeY: check.sizeY,
+        valid: check.valid,
+        rotation: check.rotation,
+        radius: radiusInfo?.radius ?? 0,
+        ...(radiusInfo ? { radiusColor: radiusInfo.color } : {}),
+      },
       camRot,
     );
   };
@@ -314,6 +329,7 @@ async function bootstrap(): Promise<void> {
     currentMap = mapData;
     worldMirror = new WorldMirror(mapData, rawGameData);
     territoryOverlay.clear();
+    eventLogPanel.reset();
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
@@ -578,10 +594,22 @@ async function bootstrap(): Promise<void> {
     },
     rawGameData,
   );
+  resourceBar.bindFireFocus((x, y) => {
+    camera.centerOnGrid(x, y);
+    audio.playUiSfx('click');
+  });
   resourceBar.bindPlagueFocus((x, y) => {
     camera.centerOnGrid(x, y);
     audio.playUiSfx('click');
   });
+
+  eventLogPanel.bind({
+    onFocusLocation: (x, y) => {
+      camera.centerOnGrid(x, y);
+      audio.playUiSfx('click');
+    },
+  });
+  helpOverlay.bind();
 
   scenarioPanel.bind(rawScenarioIndex, {
     onSelectScenario: async (scenarioId) => {
@@ -596,6 +624,8 @@ async function bootstrap(): Promise<void> {
   if (btnStatsEl) btnStatsEl.onclick = () => toggleLeftPanel('stats');
   const btnScenarioEl = document.getElementById('btn-scenario');
   if (btnScenarioEl) btnScenarioEl.onclick = () => toggleLeftPanel('scenario');
+  const btnEventLogEl = document.getElementById('btn-eventlog');
+  if (btnEventLogEl) btnEventLogEl.onclick = () => toggleLeftPanel('eventlog');
   const btnTerritoryEl = document.getElementById('btn-territory');
   const toggleTerritoryBorders = (): void => {
     const next = !territoryOverlay.isVisible();
@@ -789,7 +819,17 @@ async function bootstrap(): Promise<void> {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT')) return;
     audio.unlock();
 
+    if (e.code === 'F1' && !e.repeat) {
+      e.preventDefault();
+      helpOverlay.toggle();
+      return;
+    }
+
     if (e.code === 'Escape') {
+      if (helpOverlay.isVisible()) {
+        helpOverlay.hide();
+        return;
+      }
       if (startOverlay.isVisible()) {
         startOverlay.hide();
         return;
@@ -799,6 +839,7 @@ async function bootstrap(): Promise<void> {
       diplomacyPanel.setVisible(false);
       statsPanel.setVisible(false);
       scenarioPanel.setVisible(false);
+      eventLogPanel.setVisible(false);
       inspectedBuildingId = null;
       statsPanel.showInspector(null);
     } else if (e.code === 'KeyR' && !e.repeat) {
@@ -816,6 +857,8 @@ async function bootstrap(): Promise<void> {
       setTool({ kind: 'demolish' });
     } else if (e.code === 'KeyK' && !e.repeat) {
       toggleLeftPanel('stats');
+    } else if (e.code === 'KeyL' && !e.repeat) {
+      toggleLeftPanel('eventlog');
     } else if (e.code === 'KeyJ' && !e.repeat) {
       toggleLeftPanel('scenario');
     } else if (e.code === 'KeyU' && !e.repeat) {
@@ -863,6 +906,7 @@ async function bootstrap(): Promise<void> {
       resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
+      eventLogPanel.update(msg.diplomaticEvents);
       statsPanel.update(msg.economyStats, msg.tierCounts);
       scenarioPanel.update(msg.scenarioProgress);
       activeScenarioId = msg.scenarioProgress.scenarioId;
@@ -926,6 +970,11 @@ async function bootstrap(): Promise<void> {
       resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
+      const newDangers = eventLogPanel.update(msg.diplomaticEvents);
+      if (newDangers.length > 0) {
+        const latestDanger = newDangers[newDangers.length - 1];
+        if (latestDanger) resourceBar.showMessage(latestDanger.text, true);
+      }
       statsPanel.update(msg.economyStats, msg.tierCounts);
       scenarioPanel.update(msg.scenarioProgress);
       activeScenarioId = msg.scenarioProgress.scenarioId;

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { patchTilemapPipeUniforms } from '../src/render/layers/patchTilemapPipe';
 import { extractTerritoryBorderSegments } from '../src/render/TerritoryBorderOverlay';
 import { BUILDINGS, FACTIONS, GROUND_ID, RES, TIER } from '../src/shared/constants';
-import { getRequiredBuildingTier } from '../src/shared/progression';
+import { getBuildingRadiusInfo, getRequiredBuildingTier } from '../src/shared/progression';
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
 import { SimWorld } from '../src/sim/world/SimWorld';
 
@@ -349,5 +349,49 @@ describe('UX & Bugfix verification suite', () => {
     expect(segments.length).toBeGreaterThan(0);
     expect(segments.some((s) => s.ownerId === FACTIONS.PLAYER && s.inland)).toBe(true);
     expect(segments.some((s) => s.ownerId === FACTIONS.PLAYER && !s.inland)).toBe(true);
+  });
+
+  it('provides residential happiness breakdown, shared island storage on hubs, honest radii, and fire/ruin chronicle logs', () => {
+    const { gameData, mapData } = createSyntheticFixtures();
+    const world = new SimWorld(1602, mapData, gameData, false, null, false);
+
+    // Honest radius classification: road processors like Weaver show NO circle; Farm/Warehouse/MainSquare/Tower do
+    expect(getBuildingRadiusInfo(BUILDINGS.WEAVER, gameData)).toBeNull();
+    expect(getBuildingRadiusInfo(BUILDINGS.BRICKYARD, gameData)).toBeNull();
+    expect(getBuildingRadiusInfo(BUILDINGS.FARM, gameData)?.kind).toBe('harvest');
+    expect(getBuildingRadiusInfo(BUILDINGS.WAREHOUSE, gameData)?.kind).toBe('territory');
+    expect(getBuildingRadiusInfo(BUILDINGS.MAIN_SQUARE, gameData)?.kind).toBe('service');
+    expect(getBuildingRadiusInfo(BUILDINGS.WOODEN_TOWER, gameData)?.kind).toBe('combat');
+
+    const whRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45);
+    expect(whRes.ok).toBe(true);
+    if (!whRes.ok) return;
+    const whId = whRes.diff.addedBuildings[0]!.id;
+
+    // Warehouse hub inspector exposes shared island inventory rather than empty local storage
+    const whInsp = world.inspectBuilding(whId);
+    expect(whInsp?.hubInfo).toBeDefined();
+    expect(whInsp?.hubInfo?.marketCarts).toBe(3);
+    expect(whInsp?.hubInfo?.sharedInventory[RES.BOARDS]).toBeGreaterThan(0);
+
+    // Residential inspector exposes happiness delta & need checklist
+    const hRes = world.placeBuilding(BUILDINGS.RESIDENTIAL, 8, 8, 45);
+    expect(hRes.ok).toBe(true);
+    if (!hRes.ok) return;
+    const houseId = hRes.diff.addedBuildings[0]!.id;
+    const hInsp = world.inspectBuilding(houseId);
+    expect(hInsp?.residentialDetails).toBeDefined();
+    expect(hInsp?.residentialDetails?.hasRoad).toBe(false);
+    expect(hInsp?.residentialDetails?.needs.some((n) => n.label === 'Nahrung' && !n.satisfied)).toBe(true);
+    expect(hInsp?.residentialDetails?.needs.some((n) => n.label === 'Gemeinschaft' && n.satisfied)).toBe(true);
+
+    // Triggering fire and letting it burn to ruin writes danger events with coordinates into chronicle
+    world.triggerFire(houseId);
+    const afterIgnite = world.getDiplomaticEvents();
+    expect(afterIgnite.some((e) => e.kind === 'danger' && e.text.includes('Brand') && e.x === 8)).toBe(true);
+
+    for (let t = 0; t < 500; t++) world.stepTick();
+    const afterRuin = world.getDiplomaticEvents();
+    expect(afterRuin.some((e) => e.kind === 'danger' && e.text.includes('Ruine') && e.x === 8)).toBe(true);
   });
 });

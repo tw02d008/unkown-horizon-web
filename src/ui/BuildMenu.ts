@@ -1,6 +1,11 @@
 import { BUILDINGS, TIER } from '../shared/constants';
 import { getGermanBuildingTooltip } from '../shared/deNames';
-import { getRequiredBuildingTier, getTierNameDe, TIER_UNLOCK_HINTS_DE } from '../shared/progression';
+import {
+  getBuildingTransportHint,
+  getRequiredBuildingTier,
+  getTierNameDe,
+  TIER_UNLOCK_HINTS_DE,
+} from '../shared/progression';
 import type { GameData } from '../shared/types';
 
 export type ActiveTool =
@@ -260,8 +265,10 @@ export class BuildMenu {
           if (bDef) {
             const tooltipDe = getGermanBuildingTooltip(def.tool.buildingId, this.gameData);
             const desc = tooltipDe ? ` | ${tooltipDe}` : '';
+            const transport = getBuildingTransportHint(def.tool.buildingId, this.gameData);
+            const transportText = transport ? ` · ⓘ ${transport}` : '';
             const upkeep = bDef.cost > 0 ? ` · Unterhalt: ${bDef.cost * 2} G/Min` : '';
-            detail = `${def.label} (${bDef.sizeX}×${bDef.sizeY}) — ${def.costHint}${upkeep}${desc}`;
+            detail = `${def.label} (${bDef.sizeX}×${bDef.sizeY}) — ${def.costHint}${upkeep}${desc}${transportText}`;
           }
           if (isLocked) {
             const hint = TIER_UNLOCK_HINTS_DE[reqTier] ?? '';

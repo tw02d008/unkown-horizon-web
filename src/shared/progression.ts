@@ -318,3 +318,129 @@ export const PRODUCTION_CHAINS: readonly ProductionChainDef[] = [
     note: 'Bedarf: 0,5/Min je Kaufleute+ Haus',
   },
 ];
+
+export type BuildingRadiusKind = 'territory' | 'harvest' | 'service' | 'combat';
+
+export interface BuildingRadiusInfo {
+  readonly radius: number;
+  readonly kind: BuildingRadiusKind;
+  readonly color: number;
+  readonly label: string;
+}
+
+const TERRITORY_RADIUS_IDS = new Set<number>([
+  BUILDINGS.WAREHOUSE,
+  BUILDINGS.STORAGE,
+  BUILDINGS.LOOKOUT,
+]);
+
+const HARVEST_RADIUS_IDS = new Set<number>([
+  BUILDINGS.LUMBERJACK,
+  BUILDINGS.FARM,
+]);
+
+const SERVICE_RADIUS_IDS = new Set<number>([
+  BUILDINGS.MAIN_SQUARE,
+  BUILDINGS.PAVILION,
+  BUILDINGS.VILLAGE_SCHOOL,
+  BUILDINGS.TAVERN,
+  BUILDINGS.PUBLIC_BATH,
+  BUILDINGS.FIRE_STATION,
+  BUILDINGS.DOCTOR,
+]);
+
+const ROAD_PROCESSOR_IDS = new Set<number>([
+  BUILDINGS.WEAVER,
+  BUILDINGS.BRICKYARD,
+  BUILDINGS.DISTILLERY,
+  BUILDINGS.CHARCOAL_BURNER,
+  BUILDINGS.SMELTERY,
+  BUILDINGS.TOOLMAKER,
+  BUILDINGS.TOBACCONIST,
+  BUILDINGS.BUTCHERY,
+  BUILDINGS.BLENDER,
+  BUILDINGS.WEAPONSMITH,
+  BUILDINGS.CANNON_FOUNDRY,
+  BUILDINGS.WINDMILL,
+  BUILDINGS.BAKERY,
+  BUILDINGS.BREWERY,
+  BUILDINGS.WINERY,
+  BUILDINGS.PASTRY_SHOP,
+  BUILDINGS.STONEMASON,
+  BUILDINGS.SALINE,
+]);
+
+/**
+ * Returns the effective visual radius & meaning ONLY for buildings whose radius actively
+ * governs territory claims, direct field/tree harvesting, residential coverage, or tower combat.
+ * Road-fed processors (e.g. Weaver, Brickyard, Smeltery) return `null` so no misleading circle is drawn.
+ */
+export function getBuildingRadiusInfo(buildingId: number, gameData?: GameData): BuildingRadiusInfo | null {
+  const rawRad = gameData?.buildings[buildingId]?.radius ?? 0;
+
+  if (TERRITORY_RADIUS_IDS.has(buildingId)) {
+    const r = rawRad > 0 ? rawRad : buildingId === BUILDINGS.WAREHOUSE ? 24 : 18;
+    const label =
+      buildingId === BUILDINGS.LOOKOUT
+        ? 'Gebietsradius (erweitert Siedlungsbereich)'
+        : 'Gebiets- & Abholradius (Siedlungsbereich + Marktkarren)';
+    return { radius: r, kind: 'territory', color: 0xf4d35e, label };
+  }
+
+  if (HARVEST_RADIUS_IDS.has(buildingId)) {
+    const r =
+      buildingId === BUILDINGS.LUMBERJACK
+        ? Math.max(5, rawRad)
+        : Math.max(6.5, rawRad + 4);
+    const label =
+      buildingId === BUILDINGS.LUMBERJACK
+        ? 'Holzfäller-Radius (fällt Bäume direkt im Kreis)'
+        : 'Ernte-Radius (erntet Felder & Weiden im Kreis direkt ab)';
+    return { radius: r, kind: 'harvest', color: 0x4ade80, label };
+  }
+
+  if (SERVICE_RADIUS_IDS.has(buildingId)) {
+    const r =
+      buildingId === BUILDINGS.MAIN_SQUARE
+        ? 18
+        : buildingId === BUILDINGS.PAVILION
+          ? 15
+          : buildingId === BUILDINGS.VILLAGE_SCHOOL ||
+              buildingId === BUILDINGS.TAVERN ||
+              buildingId === BUILDINGS.PUBLIC_BATH
+            ? 16
+            : (rawRad > 0 ? rawRad : 12) + 2;
+    const label =
+      buildingId === BUILDINGS.FIRE_STATION
+        ? 'Einsatzradius (löscht Brände im Kreis)'
+        : buildingId === BUILDINGS.DOCTOR
+          ? 'Einsatzradius (heilt Pest mit Heilkräutern im Kreis)'
+          : buildingId === BUILDINGS.MAIN_SQUARE
+            ? 'Versorgungs- & Abholradius (Gemeinschaft + 2 Marktkarren)'
+            : 'Versorgungsradius (deckt Bedürfnis der Wohnhäuser im Kreis)';
+    return { radius: r, kind: 'service', color: 0x38bdf8, label };
+  }
+
+  if (buildingId === BUILDINGS.WOODEN_TOWER) {
+    return {
+      radius: 9,
+      kind: 'combat',
+      color: 0xf87171,
+      label: 'Kanonen-Reichweite (beschießt feindliche Schiffe im Kreis)',
+    };
+  }
+
+  return null;
+}
+
+export function getBuildingTransportHint(buildingId: number, gameData?: GameData): string | null {
+  const radInfo = getBuildingRadiusInfo(buildingId, gameData);
+  if (radInfo) return radInfo.label;
+  if (ROAD_PROCESSOR_IDS.has(buildingId)) {
+    return 'Straßenbetrieb: Holt Rohstoffe über die Straße vom Kontor/Lagerzelt/Marktplatz.';
+  }
+  if (buildingId === BUILDINGS.RESIDENTIAL) {
+    return 'Benötigt Straße zum Kontor/Marktplatz (Nahrung & Güter) + Gemeinschaft im Umkreis.';
+  }
+  return null;
+}

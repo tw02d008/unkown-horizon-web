@@ -118,20 +118,84 @@ export class StatsPanel {
     meta.className = 'diplo-meta';
     const parts: string[] = [`Pos (${info.x}, ${info.y})`, `Stufe ${info.level}`];
     if (info.maxHp > 0) parts.push(`TP: ${info.hp}/${info.maxHp}`);
-    if (info.inhabitants > 0) parts.push(`Einwohner: ${info.inhabitants}`, `Zufriedenheit: ${info.happiness}%`);
+    if (info.residentialDetails) {
+      parts.push(`Einwohner: ${info.inhabitants}/${info.residentialDetails.maxInhabitants}`);
+    } else if (info.inhabitants > 0) {
+      parts.push(`Einwohner: ${info.inhabitants}`);
+    }
     if (info.producing) parts.push(`Produziert (${Math.round(info.progressRatio * 100)}%)`);
     if (info.onFire) parts.push('🔥 BRENNT!');
     if (info.plagued) parts.push('☣ PEST!');
     meta.textContent = parts.join(' · ');
 
-    const stor = document.createElement('div');
-    stor.className = 'diplo-meta';
-    const entries = Object.entries(info.storage)
-      .filter(([, amt]) => amt > 0)
-      .map(([k, amt]) => `${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}: ${amt}`);
-    stor.textContent = entries.length > 0 ? `Lager: ${entries.join(', ')}` : 'Lager: leer';
+    this.inspectorEl.append(header, meta);
 
-    this.inspectorEl.append(header, meta, stor);
+    if (info.residentialDetails) {
+      const rd = info.residentialDetails;
+      const trendSign = rd.happinessDeltaPerSec > 0 ? '+' : '';
+      const trendCls = rd.happinessDeltaPerSec > 0 ? 'bal-pos' : rd.happinessDeltaPerSec < 0 ? 'bal-neg' : '';
+
+      const happyRow = document.createElement('div');
+      happyRow.className = 'econ-kv';
+      const hLeft = document.createElement('span');
+      hLeft.textContent = 'Zufriedenheit';
+      const hRight = document.createElement('strong');
+      hRight.className = trendCls;
+      hRight.textContent = `${info.happiness}% (${trendSign}${rd.happinessDeltaPerSec}%/s)`;
+      happyRow.append(hLeft, hRight);
+
+      const hTrack = document.createElement('div');
+      hTrack.className = 'mini-progress-track';
+      const hFill = document.createElement('div');
+      hFill.className = 'mini-progress-fill';
+      hFill.style.width = `${Math.max(0, Math.min(100, info.happiness))}%`;
+      hTrack.appendChild(hFill);
+
+      const needsGrid = document.createElement('div');
+      needsGrid.className = 'inspector-needs-grid';
+      for (const n of rd.needs) {
+        const pill = document.createElement('span');
+        pill.className = n.satisfied ? 'need-pill ok' : 'need-pill miss';
+        pill.textContent = `${n.satisfied ? '✓' : '✗'} ${n.label}`;
+        if (n.detail) pill.title = n.detail;
+        needsGrid.appendChild(pill);
+      }
+
+      const upg = document.createElement('div');
+      upg.className = 'diplo-meta';
+      upg.style.marginTop = '2px';
+      upg.textContent = rd.upgradeHint;
+
+      this.inspectorEl.append(happyRow, hTrack, needsGrid, upg);
+    }
+
+    if (info.hubInfo) {
+      const hubNote = document.createElement('div');
+      hubNote.className = 'diplo-meta';
+      hubNote.style.color = '#93c5fd';
+      hubNote.textContent = info.hubInfo.note;
+
+      const sharedEntries = Object.entries(info.hubInfo.sharedInventory)
+        .filter(([, amt]) => amt > 0)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10)
+        .map(([k, amt]) => `${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}: ${amt}`);
+      const stor = document.createElement('div');
+      stor.className = 'diplo-meta';
+      stor.textContent =
+        sharedEntries.length > 0
+          ? `Insellager: ${sharedEntries.join(', ')}`
+          : 'Insellager: leer';
+      this.inspectorEl.append(hubNote, stor);
+    } else if (!info.residentialDetails) {
+      const stor = document.createElement('div');
+      stor.className = 'diplo-meta';
+      const entries = Object.entries(info.storage)
+        .filter(([, amt]) => amt > 0)
+        .map(([k, amt]) => `${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}: ${amt}`);
+      stor.textContent = entries.length > 0 ? `Lager: ${entries.join(', ')}` : 'Lager: leer';
+      this.inspectorEl.appendChild(stor);
+    }
 
     if (info.repairing) {
       const pct = Math.round((info.repairProgress ?? 0) * 100);

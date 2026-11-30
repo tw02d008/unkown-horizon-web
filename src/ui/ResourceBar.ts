@@ -29,7 +29,16 @@ export class ResourceBar {
   private readonly plagueEl = document.getElementById('res-plague');
   private readonly toastEl = document.getElementById('build-toast');
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private firstFire: ActiveFireInfo | null = null;
   private firstPlague: ActiveFireInfo | null = null;
+
+  bindFireFocus(onFocus: (x: number, y: number) => void): void {
+    if (this.fireEl) {
+      this.fireEl.onclick = () => {
+        if (this.firstFire) onFocus(this.firstFire.x, this.firstFire.y);
+      };
+    }
+  }
 
   bindPlagueFocus(onFocus: (x: number, y: number) => void): void {
     if (this.plagueEl) {
@@ -66,6 +75,7 @@ export class ResourceBar {
       if (ar > 0) parts.push(`${ar} Arist`);
       this.popEl.textContent = parts.length > 0 ? `${inhabitants} (${parts.join('·')})` : String(inhabitants);
     }
+    this.firstFire = activeFires[0] ?? null;
     if (this.fireEl) {
       if (activeFires.length > 0) {
         this.fireEl.textContent = `🔥 ${activeFires.length}`;

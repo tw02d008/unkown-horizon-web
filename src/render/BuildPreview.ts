@@ -13,6 +13,7 @@ export interface PreviewTileSpan {
   valid: boolean;
   rotation: number;
   radius: number;
+  radiusColor?: number;
 }
 
 export class BuildPreview {
@@ -214,10 +215,12 @@ export class BuildPreview {
     this.drawIsoRect(this.footprintGfx, span.x, span.y, span.sizeX, span.sizeY, camRotation, color, 0.25);
 
     if (span.radius > 0) {
+      const rCol = span.radiusColor ?? 0xf4d35e;
       footprintScreenCenter(span.x, span.y, span.sizeX, span.sizeY, camRotation, this.tempPt);
       this.footprintGfx
         .ellipse(this.tempPt.x, this.tempPt.y, span.radius * TILE_HALF_WIDTH, span.radius * TILE_HALF_HEIGHT)
-        .stroke({ width: 1.5 * ASSET_SCALE, color: 0xf4d35e, alpha: 0.55 });
+        .fill({ color: rCol, alpha: 0.06 })
+        .stroke({ width: 1.8 * ASSET_SCALE, color: rCol, alpha: 0.72 });
     }
 
     const def = this.gameData.buildings[buildingId];

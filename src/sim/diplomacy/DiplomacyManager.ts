@@ -3,6 +3,7 @@ import type {
   DiplomaticEvent,
   DiplomaticRelationRecord,
   DiplomaticStance,
+  EventSeverity,
   FactionKind,
   SavedDiplomacyState,
 } from '../../shared/types';
@@ -123,9 +124,19 @@ export class DiplomacyManager {
     return false;
   }
 
-  pushEvent(tick: number, text: string): void {
-    this.eventLog.push({ tick, text });
-    if (this.eventLog.length > 12) {
+  pushEvent(
+    tick: number,
+    text: string,
+    meta?: { kind?: EventSeverity; x?: number; y?: number },
+  ): void {
+    this.eventLog.push({
+      tick,
+      text,
+      ...(meta?.kind ? { kind: meta.kind } : {}),
+      ...(meta?.x !== undefined ? { x: meta.x } : {}),
+      ...(meta?.y !== undefined ? { y: meta.y } : {}),
+    });
+    if (this.eventLog.length > 40) {
       this.eventLog.shift();
     }
   }
