@@ -247,9 +247,11 @@
    - `pixi-viewport` nutzt standardmäßig `passiveWheel: true` (`trackpadPinch: false`), wodurch Chrome bei Trackpad-Pinch oder `Ctrl+Mausrad` den Browser-Visual-Viewport zoomt und `position: fixed`-UI-Leisten aus dem Bild schiebt.
    - **Lösung:** `passiveWheel: false`, `trackpadPinch: true`, globaler nicht-passiver `ctrlKey`-Wheel-Guard, `touch-action: none` auf `#app canvas`, `autoDensity: true` sowie dynamische `--hud-bottom`-Positionierung per `ResizeObserver` und kompakte Breakpoints für stark gezoomte Viewports.
 
-14. **PixiJS v8 `Filter` & Küsten-Distance-Field (`WaterLayer.ts`, `FilterSystem.mjs`):**
-   - `container.filterArea` wird in PixiJS v8 durch `container.worldTransform` transformiert (lokale Weltkoordinaten, nicht Screen-Pixel); ohne `filterArea` nutzt PixiJS automatisch die kamerasynchrone Backdrop-Bounds mit `clipToViewport: true`.
-   - Qualitäts-Toggles schalten Filter über `filter.enabled` statt `container.filters = null` um, und `waterTilemap` (`DEEP_WATER`/`SHALLOW_WATER`/`SHALLOW_DEEP`) wird getrennt von `coastTilemap` (`BEACH_SHALLOW`) gerendert, sodass Flachwasser-Kachelquadrate im Shader verschwinden.
+14. **PixiJS v8 `Filter`, Küsten-Ausrichtung & Binnenseen (`WaterLayer.ts`, `MapRenderer.ts`, `Layers.ts`):**
+   - `container.filterArea` wird in PixiJS v8 durch `container.worldTransform` transformiert; ohne `filterArea` nutzt PixiJS automatisch die kamerasynchrone Backdrop-Bounds mit `clipToViewport: true`, und Qualitäts-Toggles schalten per `filter.enabled` um.
+   - **SQLite-Kachelrotation (`(tileRot + 270) % 360`):** Wie bei Straßen besitzen die `.sqlite`-Terrain-Rotationen (`ts_grass-beach0`, `ts_beach-shallow0`, `ts_shallow-deep0`) in `uh-original` einen `+90°`-Versatz gegenüber `IsoMath`; das `-90°`-Mapping in `MapRenderer.ts` verbindet alle Insel- und Binnenseeküsten nahtlos ohne Zickzack-Stufen.
+   - **Getrennte Küstenschicht & Binnenseen:** `coastTilemap` (`BEACH_SHALLOW`) liegt in einem eigenen `coast`-Layer mit `COAST_FEATHER_FRAG` (weicher Sand-zu-Wasser-Alphaübergang ohne dunklen Backdrop-Bleed), und `buildCoastalDistanceField` isoliert per Außenrand-BFS offene Meeresküsten (`oceanFactor = 1`) von ruhigen Binnenseen (`oceanFactor = 0`, ohne helle Brandung).
+   - **Sub-Pixel-Animation:** `roundPixels: false` in `app.init()` und auf Vegetations-/Schiffs-Sprites verhindert `1px`-Treppensprünge beim leichten Baum-Windwiegen (`skew.x`/`rotation`) und Schiffs-Wippen.
 
 ---
 

@@ -1,7 +1,11 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GROUND_ID, TICK_DURATION_MS, UNIT_STRIDE, UNITS } from '../src/shared/constants';
+import { isMapData } from '../src/shared/guards';
 import type { MapData } from '../src/shared/types';
 import { resolveClosestAngleKey } from '../src/render/AssetLoader';
+import { getViewSpriteRotation } from '../src/render/iso/IsoMath';
 import { buildCoastalDistanceField } from '../src/render/layers/WaterLayer';
 import { lerpAngleDeg, shortestAngleDiffDeg, ViewSync } from '../src/render/ViewSync';
 
@@ -79,25 +83,34 @@ describe('Arbeitspaket 2: Smooth Motion & Dynamic Direction Resolution', () => {
     }
   });
 
-  it('generates coastal distance field RGBA texture with zero distance on land and rising depth offshore', () => {
+  it('generates coastal distance field distinguishing open ocean beaches from enclosed inland lakes', () => {
     const sampleMap: MapData = {
       id: 'coastal-test',
       name: 'Coastal Test',
-      bounds: { minX: 0, maxX: 4, minY: 0, maxY: 4, width: 5, height: 5 },
-      islands: [{ id: 0, minX: 1, maxX: 2, minY: 1, maxY: 2, tileCount: 4 }],
+      bounds: { minX: 0, maxX: 8, minY: 0, maxY: 8, width: 9, height: 9 },
+      islands: [{ id: 0, minX: 1, maxX: 6, minY: 1, maxY: 6, tileCount: 36 }],
       properties: {},
       tiles: [
-        [1, 1, GROUND_ID.GRASS, 'straight', 45, 0],
-        [2, 1, GROUND_ID.BEACH, 'straight', 45, 0],
-        [3, 1, GROUND_ID.SHALLOW_WATER, 'straight', 45, 0],
-        [4, 1, GROUND_ID.DEEP_WATER, 'straight', 45, 0],
+        // Land ring enclosing a 1x1 inland pond at (3,3)
+        [2, 2, GROUND_ID.GRASS, 'straight', 45, 0],
+        [3, 2, GROUND_ID.GRASS, 'straight', 45, 0],
+        [4, 2, GROUND_ID.GRASS, 'straight', 45, 0],
+        [2, 3, GROUND_ID.GRASS, 'straight', 45, 0],
+        [3, 3, GROUND_ID.SHALLOW_DEEP, 'straight', 45, 0], // inland pond
+        [4, 3, GROUND_ID.GRASS, 'straight', 45, 0],
+        [2, 4, GROUND_ID.GRASS, 'straight', 45, 0],
+        [3, 4, GROUND_ID.GRASS, 'straight', 45, 0],
+        [4, 4, GROUND_ID.GRASS, 'straight', 45, 0],
+        // Outer ocean shore & open sea
+        [6, 3, GROUND_ID.BEACH, 'straight', 45, 0],
+        [7, 3, GROUND_ID.SHALLOW_WATER, 'straight', 45, 0],
+        [8, 3, GROUND_ID.DEEP_WATER, 'straight', 45, 0],
       ],
     };
 
     const field = buildCoastalDistanceField(sampleMap, 2);
-    expect(field.width).toBe(9);
-    expect(field.height).toBe(9);
-    expect(field.rgba.length).toBe(9 * 9 * 4);
+    expect(field.width).toBe(13);
+    expect(field.height).toBe(13);
 
     const texelAt = (gx: number, gy: number): [number, number, number] => {
       const lx = gx - field.originX;
@@ -106,16 +119,41 @@ describe('Arbeitspaket 2: Smooth Motion & Dynamic Direction Resolution', () => {
       return [field.rgba[p]!, field.rgba[p + 1]!, field.rgba[p + 2]!];
     };
 
-    const [landDist, , landFlag] = texelAt(2, 1);
-    const [shallowDist, shallowFlag, shallowLandFlag] = texelAt(3, 1);
-    const [deepDist, deepShallowFlag] = texelAt(4, 1);
+    const [, pondOceanFactor, pondLand] = texelAt(3, 3);
+    expect(pondOceanFactor).toBe(0);
+    expect(pondLand).toBe(0);
 
-    expect(landDist).toBe(0);
-    expect(landFlag).toBe(255);
+    const [shoreDist, shoreOceanFactor, shoreLand] = texelAt(6, 3);
+    expect(shoreDist).toBe(0);
+    expect(shoreOceanFactor).toBe(255);
+    expect(shoreLand).toBe(255);
+
+    const [shallowDist, shallowOceanFactor] = texelAt(7, 3);
+    const [deepDist, deepOceanFactor] = texelAt(8, 3);
+    expect(shallowOceanFactor).toBe(255);
+    expect(deepOceanFactor).toBe(255);
     expect(shallowDist).toBeGreaterThan(0);
-    expect(shallowFlag).toBe(255);
-    expect(shallowLandFlag).toBe(0);
     expect(deepDist).toBeGreaterThan(shallowDist);
-    expect(deepShallowFlag).toBe(0);
+
+    // Also verify real development map inland lake (48, 22) vs east ocean coast (69, 31)
+    const rawDev: unknown = JSON.parse(
+      fs.readFileSync(path.resolve(process.cwd(), 'public/assets/maps/development.json'), 'utf8'),
+    );
+    if (isMapData(rawDev)) {
+      const devField = buildCoastalDistanceField(rawDev, 20);
+      const devTexel = (gx: number, gy: number): [number, number, number] => {
+        const lx = gx - devField.originX;
+        const ly = gy - devField.originY;
+        const p = (ly * devField.width + lx) * 4;
+        return [devField.rgba[p]!, devField.rgba[p + 1]!, devField.rgba[p + 2]!];
+      };
+      expect(devTexel(48, 22)[1]).toBe(0); // inland lake suppressed
+      expect(devTexel(70, 31)[1]).toBe(255); // outer ocean enabled
+    }
+
+    // Verify FIFE ground tile rotation (-90 deg / +270 mod 360) aligns east coast (225 -> 135) & north shore (315 -> 225)
+    expect(getViewSpriteRotation((225 + 270) % 360, 45)).toBe(135);
+    expect(getViewSpriteRotation((315 + 270) % 360, 45)).toBe(225);
+    expect(getViewSpriteRotation((135 + 270) % 360, 45)).toBe(45);
   });
 });

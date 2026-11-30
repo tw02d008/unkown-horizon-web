@@ -79,7 +79,7 @@ async function bootstrap(): Promise<void> {
     resizeTo: window,
     background: 0x0d1b2a,
     antialias: false,
-    roundPixels: true,
+    roundPixels: false,
     autoDensity: true,
     resolution: Math.min(window.devicePixelRatio || 1, 2),
   });
@@ -121,7 +121,7 @@ async function bootstrap(): Promise<void> {
   ]);
 
   const mapRenderer = new MapRenderer(layers, assets, rawGameData);
-  const waterLayer = new WaterLayer(layers.water, layers.waterTilemap);
+  const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
   const viewSync = new ViewSync();

@@ -185,6 +185,7 @@ export class MapRenderer {
       let rec = this.unitSprites.get(slot.id);
       if (!rec) {
         const sprite = new Sprite();
+        sprite.roundPixels = false;
         this.layers.entity.addChild(sprite);
         rec = {
           id: 1_000_000 + slot.id,
@@ -305,6 +306,7 @@ export class MapRenderer {
       this.entities.push(record);
       this.entityById.set(b.id, record);
       if (b.buildingId === BUILDINGS.TREE || b.buildingId === BUILDINGS.AMBIENT) {
+        sprite.roundPixels = false;
         this.vegetationEntities.push(record);
       }
     }
@@ -312,7 +314,7 @@ export class MapRenderer {
 
   /**
    * Zero-allocation procedural wind sway for visible vegetation (`TREE` & `AMBIENT`),
-   * leaving trunks grounded at their anchor while swaying canopies smoothly.
+   * leaving trunks grounded at their anchor while smoothly swaying canopies sub-pixel.
    */
   updateAmbientAnimations(
     elapsedMs: number,
@@ -333,10 +335,11 @@ export class MapRenderer {
       const sx = ent.sprite.x;
       const sy = ent.sprite.y;
       if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
-      const phase = ent.data.x * 0.67 + ent.data.y * 0.43;
-      const wave = Math.sin(elapsedMs * 0.0017 + phase);
-      ent.sprite.skew.x = wave * 0.024;
-      ent.sprite.scale.y = 1 + Math.cos(elapsedMs * 0.0021 + phase) * 0.007;
+      const phase = ent.data.x * 0.61 + ent.data.y * 0.37;
+      const breeze = Math.sin(elapsedMs * 0.00085 + phase);
+      const gust = Math.sin(elapsedMs * 0.00043 + ent.data.x * 0.14) * 0.4 + 0.6;
+      ent.sprite.skew.x = breeze * gust * 0.015;
+      ent.sprite.rotation = Math.sin(elapsedMs * 0.00068 + phase * 1.31) * 0.008;
     }
   }
 
@@ -386,7 +389,7 @@ export class MapRenderer {
       const setId = setList[setIdx];
       if (!setId) continue;
 
-      const viewRot = getViewSpriteRotation(tileRot, rot);
+      const viewRot = getViewSpriteRotation((tileRot + 270) % 360, rot);
       const tex = this.assets.resolveTileTexture(this.gameData.tileSetIndex, setId, actionId, viewRot);
       if (!tex) continue;
 

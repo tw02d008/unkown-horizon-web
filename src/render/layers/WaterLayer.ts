@@ -95,71 +95,84 @@ vec2 screenToWorldGrid(vec2 screenPos) {
 }
 
 void main() {
-    vec4 orig = texture(uTexture, vTextureCoord);
     vec2 gridPos = screenToWorldGrid(vScreenPos);
     vec2 depthUv = clamp((gridPos + 0.5 - uMapOrigin) / uMapSize, 0.001, 0.999);
     vec4 depthSample = texture(uDepthTex, depthUv);
 
     float distNorm = depthSample.r;
-    float isShallowTile = depthSample.g;
-    float isLand = depthSample.b;
+    float oceanFactor = smoothstep(0.15, 0.88, depthSample.g);
 
     // Two counter-drifting procedural wave fields locked to world grid coordinates
-    vec2 flowA = gridPos * 0.42 + vec2(uTime * 0.24, -uTime * 0.16);
-    vec2 flowB = gridPos * 0.68 + vec2(-uTime * 0.19, -uTime * 0.27);
+    vec2 flowA = gridPos * 0.44 + vec2(uTime * 0.22, -uTime * 0.15);
+    vec2 flowB = gridPos * 0.72 + vec2(-uTime * 0.17, -uTime * 0.25);
     float wA = fbmWaves(flowA);
     float wB = fbmWaves(flowB);
     float waveHeight = (wA * 0.58 + wB * 0.42) - 0.5;
 
-    // Analytical finite-difference normal from combined wave octaves
     float eps = 0.09;
     float wx = fbmWaves(flowA + vec2(eps, 0.0)) * 0.58 + fbmWaves(flowB + vec2(eps, 0.0)) * 0.42;
     float wy = fbmWaves(flowA + vec2(0.0, eps)) * 0.58 + fbmWaves(flowB + vec2(0.0, eps)) * 0.42;
-    vec3 normal = normalize(vec3((wA * 0.58 + wB * 0.42 - wx) * 2.8, (wA * 0.58 + wB * 0.42 - wy) * 2.8, 1.0));
+    vec3 normal = normalize(vec3((wA * 0.58 + wB * 0.42 - wx) * 2.6, (wA * 0.58 + wB * 0.42 - wy) * 2.6, 1.0));
 
-    // Preserve dry UH beach sand from BEACH_SHALLOW coast transitions and blend cleanly into GLSL surf
-    vec3 rawRgb = orig.rgb / max(orig.a, 0.001);
-    float drySand = smoothstep(0.08, 0.16, rawRgb.r - rawRgb.b) * smoothstep(0.25, 0.70, orig.a);
-    float wetWash = smoothstep(0.16, 0.0, distNorm) * (0.5 + 0.5 * sin(uTime * 2.1 + waveHeight * 5.0));
-    vec3 beachRgb = rawRgb * mix(1.0, 0.87, wetWash * 0.42);
-    float foamEdge = smoothstep(0.45, 0.78, sin(distNorm * 28.0 - uTime * 2.3 + waveHeight * 3.0)) * smoothstep(0.14, 0.02, distNorm);
-    beachRgb = mix(beachRgb, vec3(0.92, 0.97, 1.0), foamEdge * 0.35);
-
-    // Smooth coastal turquoise -> mid cerulean -> deep ocean gradient
-    float shoreDist = max(distNorm, 0.018);
-    float effectiveDepth = clamp(shoreDist * 0.92 - waveHeight * 0.035, 0.0, 1.0);
-    vec3 shallowCol = vec3(0.13, 0.58, 0.64);
+    // Ocean depth gradient: coastal turquoise -> mid cerulean -> deep sapphire
+    float shoreDist = max(distNorm, 0.015);
+    float effectiveDepth = clamp(shoreDist * 0.94 - waveHeight * 0.03, 0.0, 1.0);
+    vec3 shallowCol = vec3(0.12, 0.53, 0.60);
     vec3 midCol = vec3(0.07, 0.35, 0.53);
     vec3 deepCol = vec3(0.03, 0.15, 0.31);
-    vec3 waterCol = effectiveDepth < 0.38
-        ? mix(shallowCol, midCol, effectiveDepth / 0.38)
-        : mix(midCol, deepCol, (effectiveDepth - 0.38) / 0.62);
+    vec3 oceanCol = effectiveDepth < 0.36
+        ? mix(shallowCol, midCol, effectiveDepth / 0.36)
+        : mix(midCol, deepCol, (effectiveDepth - 0.36) / 0.64);
 
-    // Subtle crest/trough shading
-    waterCol += vec3(0.03, 0.06, 0.07) * waveHeight;
+    // Calm freshwater pond shading for inland lakes (no turquoise shelf or surf)
+    vec3 lakeCol = vec3(0.05, 0.23, 0.36) + vec3(0.012, 0.024, 0.028) * waveHeight;
+    vec3 waterCol = mix(lakeCol, oceanCol + vec3(0.025, 0.055, 0.065) * waveHeight, oceanFactor);
 
-    // Sunlight diffuse & crisp wave crest specular glints
+    // Sunlight diffuse & wave-crest specular glints (gentler on inland ponds)
     vec3 sunDir = normalize(vec3(0.55, -0.58, 0.60));
     vec3 halfVec = normalize(sunDir + vec3(0.0, 0.0, 1.0));
     float diff = max(dot(normal, sunDir), 0.0);
     float specPower = uQuality > 1.5 ? 64.0 : 32.0;
     float spec = pow(max(dot(normal, halfVec), 0.0), specPower);
-    waterCol += vec3(0.04, 0.08, 0.11) * diff;
-    waterCol += vec3(0.85, 0.95, 1.0) * spec * (uQuality > 1.5 ? 0.52 : 0.28);
+    float rippleScale = mix(0.28, 1.0, oceanFactor);
+    waterCol += vec3(0.04, 0.08, 0.10) * diff * rippleScale;
+    waterCol += vec3(0.85, 0.95, 1.0) * spec * (uQuality > 1.5 ? 0.46 : 0.24) * rippleScale;
 
-    // Animated coastal surf foam lines pulsing toward the beach
-    float surfZone = smoothstep(0.26, 0.015, shoreDist) * smoothstep(0.005, 0.03, shoreDist);
-    float surfWave1 = smoothstep(0.58, 0.92, sin(shoreDist * 46.0 - uTime * 2.25 + waveHeight * 4.2));
-    float surfWave2 = smoothstep(0.70, 0.96, sin(shoreDist * 72.0 - uTime * 3.10 + wB * 5.0));
-    float surfIntensity = surfZone * clamp(surfWave1 * 0.72 + surfWave2 * 0.42, 0.0, 1.0);
-    waterCol = mix(waterCol, vec3(0.88, 0.96, 1.0), surfIntensity * 0.72);
+    // Subtle, noise-broken coastal surf lines strictly on outer ocean beaches
+    float surfNoise = fbmWaves(gridPos * 1.15 + vec2(uTime * 0.18, -uTime * 0.14));
+    float surfZone = smoothstep(0.24, 0.015, shoreDist) * smoothstep(0.005, 0.032, shoreDist) * oceanFactor;
+    float surfWave1 = smoothstep(0.70, 0.96, sin(shoreDist * 48.0 - uTime * 2.1 + surfNoise * 5.2));
+    float surfWave2 = smoothstep(0.76, 0.98, sin(shoreDist * 76.0 - uTime * 2.8 + wB * 5.6));
+    float surfBreak = smoothstep(0.32, 0.68, surfNoise);
+    float surfIntensity = surfZone * surfBreak * clamp(surfWave1 * 0.65 + surfWave2 * 0.40, 0.0, 1.0);
+    waterCol = mix(waterCol, vec3(0.89, 0.97, 1.0), surfIntensity * 0.42);
 
-    // Soft foam ring right at the waterline
-    float shoreLineFoam = smoothstep(0.048, 0.012, shoreDist) * (0.55 + 0.45 * sin(uTime * 1.9 + gridPos.x * 1.5 + gridPos.y * 1.5));
-    waterCol = mix(waterCol, vec3(0.92, 0.98, 1.0), shoreLineFoam * 0.52);
+    // Soft waterline foam right where ocean meets sand
+    float shoreLineFoam = smoothstep(0.045, 0.008, shoreDist) * (0.45 + 0.55 * sin(uTime * 1.8 + surfNoise * 4.5)) * oceanFactor;
+    waterCol = mix(waterCol, vec3(0.92, 0.98, 1.0), shoreLineFoam * 0.36);
 
-    vec3 outRgb = mix(waterCol, beachRgb, drySand);
-    finalColor = vec4(outRgb, 1.0);
+    finalColor = vec4(waterCol, 1.0);
+}`;
+
+const COAST_FEATHER_FRAG = `in vec2 vTextureCoord;
+
+out vec4 finalColor;
+
+uniform sampler2D uTexture;
+
+void main() {
+    vec4 orig = texture(uTexture, vTextureCoord);
+    if (orig.a <= 0.01) {
+        finalColor = vec4(0.0);
+        return;
+    }
+    vec3 rawRgb = orig.rgb / orig.a;
+    // Keep all dry + damp beach sand (r - b > 0) and feather blue water pixels cleanly into GLSL water below
+    float sandKeep = smoothstep(-0.025, 0.035, rawRgb.r - rawRgb.b);
+    float outAlpha = orig.a * sandKeep;
+    // Slight wet-sand shoreline darkening right at the water boundary
+    vec3 outRgb = rawRgb * mix(0.88, 1.0, smoothstep(0.035, 0.11, rawRgb.r - rawRgb.b));
+    finalColor = vec4(outRgb * outAlpha, outAlpha);
 }`;
 
 function isWaterGround(groundId: number): boolean {
@@ -172,8 +185,10 @@ function isWaterGround(groundId: number): boolean {
 }
 
 /**
- * Generates an 8-neighbor Chamfer distance map texture around island beaches/land
- * for the GLSL water shader (coastal turquoise falloff and animated surf lines).
+ * Generates an ocean-aware coastal distance map from `MapData`:
+ * - `R`: normalized distance from outer-ocean land (`0` on shore -> `1` deep ocean)
+ * - `G`: `oceanFactor` (`255` on outer ocean & land, `0` on enclosed inland lakes so ponds stay calm)
+ * - `B`: solid land mask (`255` on dry land/grass/beach, `0` on water)
  */
 export function buildCoastalDistanceField(map: MapData, padding = 20): CoastalDistanceFieldData {
   const originX = map.bounds.minX - padding;
@@ -182,10 +197,9 @@ export function buildCoastalDistanceField(map: MapData, padding = 20): CoastalDi
   const height = map.bounds.maxY - map.bounds.minY + 1 + padding * 2;
   const count = width * height;
 
-  const dist = new Float32Array(count);
-  dist.fill(1e6);
+  const isWater = new Uint8Array(count);
+  isWater.fill(1); // Padding outside map.tiles is open ocean
   const landMask = new Uint8Array(count);
-  const shallowMask = new Uint8Array(count);
 
   for (let i = 0; i < map.tiles.length; i++) {
     const t = map.tiles[i];
@@ -194,19 +208,81 @@ export function buildCoastalDistanceField(map: MapData, padding = 20): CoastalDi
     const ly = t[1] - originY;
     if (lx < 0 || ly < 0 || lx >= width || ly >= height) continue;
     const idx = ly * width + lx;
-    const groundId = t[2];
-    if (!isWaterGround(groundId)) {
+    if (!isWaterGround(t[2])) {
+      isWater[idx] = 0;
       landMask[idx] = 255;
-      dist[idx] = 0;
-    } else if (groundId === GROUND_ID.BEACH_SHALLOW || groundId === GROUND_ID.SHALLOW_WATER) {
-      shallowMask[idx] = 255;
-    } else if (groundId === GROUND_ID.SHALLOW_DEEP) {
-      shallowMask[idx] = 128;
+    }
+  }
+
+  // Flood-fill 4-connected water from map border (0, 0) to isolate open ocean from inland lakes
+  const oceanMask = new Uint8Array(count);
+  const queue = new Int32Array(count);
+  let qHead = 0;
+  let qTail = 0;
+  if (isWater[0] === 1) {
+    oceanMask[0] = 1;
+    queue[qTail++] = 0;
+  }
+  while (qHead < qTail) {
+    const idx = queue[qHead++]!;
+    const x = idx % width;
+    const y = (idx - x) / width;
+
+    if (x > 0) {
+      const n = idx - 1;
+      if (isWater[n] === 1 && oceanMask[n] === 0) {
+        oceanMask[n] = 1;
+        queue[qTail++] = n;
+      }
+    }
+    if (x + 1 < width) {
+      const n = idx + 1;
+      if (isWater[n] === 1 && oceanMask[n] === 0) {
+        oceanMask[n] = 1;
+        queue[qTail++] = n;
+      }
+    }
+    if (y > 0) {
+      const n = idx - width;
+      if (isWater[n] === 1 && oceanMask[n] === 0) {
+        oceanMask[n] = 1;
+        queue[qTail++] = n;
+      }
+    }
+    if (y + 1 < height) {
+      const n = idx + width;
+      if (isWater[n] === 1 && oceanMask[n] === 0) {
+        oceanMask[n] = 1;
+        queue[qTail++] = n;
+      }
+    }
+  }
+
+  // Distance field only from land tiles that sit near open ocean (ignoring inland lake shores)
+  const dist = new Float32Array(count);
+  dist.fill(1e6);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = y * width + x;
+      if (isWater[idx] !== 0) continue;
+      let touchesOcean = false;
+      for (let dy = -2; dy <= 2 && !touchesOcean; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= height) continue;
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= width) continue;
+          if (oceanMask[ny * width + nx] === 1) {
+            touchesOcean = true;
+            break;
+          }
+        }
+      }
+      if (touchesOcean) dist[idx] = 0;
     }
   }
 
   const DIAG = 1.4142135;
-  // Forward & backward two-pass Chamfer distance transform
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = y * width + x;
@@ -240,9 +316,10 @@ export function buildCoastalDistanceField(map: MapData, padding = 20): CoastalDi
   const rgba = new Uint8Array(count * 4);
   for (let i = 0; i < count; i++) {
     const p = i * 4;
+    const isInlandLake = isWater[i] === 1 && oceanMask[i] === 0;
     const norm = Math.min(1, Math.max(0, (dist[i] ?? 14) / 14));
     rgba[p] = Math.round(norm * 255);
-    rgba[p + 1] = shallowMask[i] ?? 0;
+    rgba[p + 1] = isInlandLake ? 0 : 255;
     rgba[p + 2] = landMask[i] ?? 0;
     rgba[p + 3] = 255;
   }
@@ -264,16 +341,18 @@ function cameraRotationIndex(rot: CameraRotation): number {
 }
 
 /**
- * Animated PixiJS v8 GLSL water shader layer synced with camera pan/zoom/rotation
- * and backed by a coastal distance-map texture generated from `MapData`.
+ * Animated PixiJS v8 GLSL water shader layer synced with camera pan/zoom/rotation,
+ * ocean-vs-inland-lake distance texture, and separated beach-feathering coast layer.
  */
 export class WaterLayer {
-  private waterContainer: Container;
+  private readonly waterContainer: Container;
   private readonly staticWaterTilemap: Container;
+  private readonly coastContainer: Container;
   private readonly backdrop: Sprite;
   private depthSource: BufferImageSource;
   private depthTexture: Texture;
   private readonly filter: Filter;
+  private readonly coastFilter: Filter;
   private readonly uniforms: UniformGroup<{
     uTime: { value: number; type: 'f32' };
     uViewportPos: { value: Float32Array; type: 'vec2<f32>' };
@@ -287,15 +366,16 @@ export class WaterLayer {
   private readonly tempPt: IsoPoint = { x: 0, y: 0 };
   private quality: GraphicsQuality = 'high';
 
-  constructor(waterContainer: Container, staticWaterTilemap: Container) {
+  constructor(waterContainer: Container, staticWaterTilemap: Container, coastContainer: Container) {
     this.waterContainer = waterContainer;
     this.staticWaterTilemap = staticWaterTilemap;
+    this.coastContainer = coastContainer;
 
     this.backdrop = new Sprite(Texture.WHITE);
     this.backdrop.tint = 0x0b2545;
     this.waterContainer.addChildAt(this.backdrop, 0);
 
-    const initRgba = new Uint8Array([255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255]);
+    const initRgba = new Uint8Array([255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 0, 255]);
     this.depthSource = new BufferImageSource({
       resource: initRgba,
       width: 2,
@@ -335,6 +415,18 @@ export class WaterLayer {
     });
     this.waterContainer.filters = [this.filter];
 
+    const coastProgram = GlProgram.from({
+      vertex: DEFAULT_FILTER_VERT,
+      fragment: COAST_FEATHER_FRAG,
+      name: 'uh-coast-feather',
+    });
+    this.coastFilter = new Filter({
+      glProgram: coastProgram,
+      antialias: 'off',
+      clipToViewport: true,
+    });
+    this.coastContainer.filters = [this.coastFilter];
+
     this.applyQuality();
   }
 
@@ -349,11 +441,13 @@ export class WaterLayer {
       this.backdrop.visible = false;
       this.staticWaterTilemap.visible = true;
       this.filter.enabled = false;
+      this.coastFilter.enabled = false;
     } else {
       this.backdrop.visible = true;
       this.staticWaterTilemap.visible = false;
       this.uniforms.uniforms.uQuality = this.quality === 'high' ? 2 : 1;
       this.filter.enabled = true;
+      this.coastFilter.enabled = true;
     }
   }
 
@@ -400,7 +494,9 @@ export class WaterLayer {
 
   destroy(): void {
     this.waterContainer.filters = null;
+    this.coastContainer.filters = null;
     this.filter.destroy(true);
+    this.coastFilter.destroy(true);
     this.depthTexture.destroy(true);
     this.backdrop.destroy();
   }
