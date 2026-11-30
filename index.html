@@ -2,9 +2,25 @@
 <html lang="de">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Unknown Horizons" />
+    <meta name="theme-color" content="#0d1b2a" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <title>Unknown Horizons Web</title>
     <style>
+      :root {
+        --sat: env(safe-area-inset-top, 0px);
+        --sar: env(safe-area-inset-right, 0px);
+        --sab: env(safe-area-inset-bottom, 0px);
+        --sal: env(safe-area-inset-left, 0px);
+      }
       html,
       body,
       #app {
@@ -21,6 +37,9 @@
         color: #e0e1dd;
         font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
         user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
       }
       #app canvas {
         display: block;
@@ -1095,16 +1114,393 @@
         font-size: 11px;
         color: #f4d35e;
       }
+      .panel-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .panel-close-btn {
+        background: #1b263b;
+        color: #cbd5e1;
+        border: 1px solid rgba(224, 225, 221, 0.24);
+        border-radius: 5px;
+        padding: 2px 8px;
+        font-size: 12px;
+        line-height: 1.2;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .panel-close-btn:hover {
+        background: #273755;
+        color: #fff;
+      }
+      #btn-ships {
+        display: none;
+      }
+      #btn-minimap-toggle {
+        background: #1b263b;
+        color: #e0e1dd;
+        border: 1px solid rgba(224, 225, 221, 0.24);
+        border-radius: 4px;
+        padding: 1px 6px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      #minimap-canvas {
+        touch-action: none;
+      }
+      #minimap-box.collapsed #minimap-canvas,
+      #minimap-box.collapsed #minimap-header strong,
+      #minimap-box.collapsed #minimap-header span {
+        display: none;
+      }
+      #minimap-box.collapsed {
+        padding: 4px;
+      }
+      #btn-build-reopen {
+        display: none;
+        align-items: center;
+        gap: 6px;
+        background: rgba(13, 27, 42, 0.94);
+        color: #f4d35e;
+        border: 1px solid rgba(244, 211, 94, 0.55);
+        border-radius: 999px;
+        padding: 9px 16px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        pointer-events: auto;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+        backdrop-filter: blur(6px);
+      }
+      #touch-action-bar {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        width: min(680px, calc(100vw - 24px - var(--sal) - var(--sar)));
+        padding: 8px 12px;
+        background: rgba(13, 27, 42, 0.95);
+        border: 1px solid rgba(244, 211, 94, 0.52);
+        border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(8px);
+        pointer-events: auto;
+        box-sizing: border-box;
+      }
+      .touch-bar-info {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+      }
+      .touch-bar-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 13px;
+      }
+      .touch-bar-sub {
+        font-size: 11px;
+        color: #cbd5e1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .touch-status-pill {
+        font-size: 10px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+      .touch-status-pill.ok {
+        background: rgba(20, 83, 45, 0.72);
+        border: 1px solid rgba(74, 222, 128, 0.55);
+        color: #dcfce7;
+      }
+      .touch-status-pill.bad {
+        background: rgba(127, 29, 29, 0.72);
+        border: 1px solid rgba(248, 113, 113, 0.55);
+        color: #fecaca;
+      }
+      .touch-status-pill.neutral {
+        background: rgba(30, 41, 59, 0.8);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        color: #cbd5e1;
+      }
+      .touch-bar-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .touch-bar-btn {
+        min-height: 42px;
+        min-width: 44px;
+        padding: 0 13px;
+        border-radius: 9px;
+        font-size: 13px;
+        font-weight: 700;
+        cursor: pointer;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        background: #1b263b;
+        color: #e0e1dd;
+      }
+      .touch-bar-btn.primary {
+        background: #166534;
+        border-color: #4ade80;
+        color: #f0fdf4;
+      }
+      .touch-bar-btn.secondary {
+        background: #1e3a5f;
+        border-color: rgba(244, 211, 94, 0.45);
+        color: #f4d35e;
+      }
+      .touch-bar-btn.danger {
+        background: rgba(127, 29, 29, 0.55);
+        border-color: rgba(248, 113, 113, 0.55);
+        color: #fecaca;
+      }
+      .touch-bar-btn.danger-solid {
+        background: #991b1b;
+        border-color: #f87171;
+        color: #fef2f2;
+      }
+      .touch-bar-btn:disabled {
+        opacity: 0.42;
+        cursor: default;
+      }
+      #touch-ripple {
+        position: fixed;
+        width: 56px;
+        height: 56px;
+        margin-left: -28px;
+        margin-top: -28px;
+        border-radius: 999px;
+        border: 3px solid #f4d35e;
+        background: rgba(244, 211, 94, 0.16);
+        pointer-events: none;
+        opacity: 0;
+        transform: scale(0.35);
+        z-index: 48;
+      }
+      #touch-ripple[data-kind='build'] {
+        border-color: #4ade80;
+        background: rgba(74, 222, 128, 0.18);
+      }
+      #touch-ripple[data-kind='cancel'] {
+        border-color: #f87171;
+        background: rgba(248, 113, 113, 0.18);
+      }
+      #touch-ripple.active {
+        animation: uh-touch-ripple 0.44s ease-out forwards;
+      }
+      @keyframes uh-touch-ripple {
+        0% {
+          opacity: 0.95;
+          transform: scale(0.35);
+        }
+        100% {
+          opacity: 0;
+          transform: scale(1.35);
+        }
+      }
+      @media (max-width: 1180px) {
+        #btn-ships {
+          display: inline-flex;
+          align-items: center;
+        }
+      }
+      /* iPad mini 6 (1133x744 landscape / 744x1133 portrait) & Touch-first UI */
+      html.touch-ui #btn-ships {
+        display: inline-flex;
+        align-items: center;
+      }
+      html.touch-ui #hud-controls-hint {
+        display: none !important;
+      }
+      html.touch-ui #hud {
+        top: max(6px, var(--sat));
+        left: max(8px, var(--sal));
+        right: max(8px, var(--sar));
+        padding: 6px 10px;
+        gap: 6px;
+        flex-direction: column;
+        align-items: stretch;
+        max-height: none;
+        overflow: visible;
+      }
+      html.touch-ui .hud-group {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        gap: 6px;
+        padding-bottom: 1px;
+      }
+      html.touch-ui .hud-group::-webkit-scrollbar,
+      html.touch-ui .build-tabs-row::-webkit-scrollbar,
+      html.touch-ui .build-items-row::-webkit-scrollbar {
+        display: none;
+      }
+      html.touch-ui .res-pill {
+        flex-shrink: 0;
+        padding: 4px 9px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      html.touch-ui #hud button,
+      html.touch-ui #hud select {
+        flex-shrink: 0;
+        min-height: 38px;
+        padding: 6px 11px;
+        font-size: 13px;
+        border-radius: 8px;
+        white-space: nowrap;
+      }
+      html.touch-ui #hud-camera {
+        flex-shrink: 0;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      html.touch-ui #bottom-dock {
+        bottom: max(8px, var(--sab));
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+        width: auto;
+        gap: 6px;
+      }
+      html.touch-ui #build-menu {
+        max-width: min(820px, calc(100vw - 170px - var(--sal) - var(--sar)));
+        max-height: none;
+        overflow: hidden;
+        padding: 7px 9px;
+        gap: 6px;
+        align-items: stretch;
+      }
+      html.touch-ui .build-tabs-row,
+      html.touch-ui .build-items-row {
+        flex-wrap: nowrap;
+        justify-content: flex-start;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        gap: 6px;
+      }
+      html.touch-ui .build-tab-btn {
+        flex-shrink: 0;
+        min-height: 36px;
+        padding: 6px 12px;
+        font-size: 12px;
+        border-radius: 7px;
+        white-space: nowrap;
+      }
+      html.touch-ui .build-btn {
+        flex-shrink: 0;
+        min-width: 84px;
+        min-height: 48px;
+        padding: 6px 10px;
+        justify-content: center;
+        border-radius: 9px;
+      }
+      html.touch-ui .build-title {
+        font-size: 12px;
+      }
+      html.touch-ui .build-cost {
+        font-size: 10px;
+      }
+      html.touch-ui #minimap-box {
+        left: max(8px, var(--sal));
+        bottom: max(8px, var(--sab));
+        padding: 6px;
+      }
+      html.touch-ui #minimap-canvas {
+        width: 112px;
+        height: 112px;
+      }
+      html.touch-ui #btn-minimap-toggle {
+        min-height: 32px;
+        min-width: 34px;
+        padding: 4px 8px;
+        font-size: 12px;
+      }
+      html.touch-ui #diplomacy-panel,
+      html.touch-ui .side-panel {
+        left: max(8px, var(--sal));
+        max-height: calc(100dvh - var(--hud-bottom, 120px) - 134px - var(--sab));
+        -webkit-overflow-scrolling: touch;
+      }
+      html.touch-ui #ship-panel {
+        right: max(8px, var(--sar));
+        width: 280px;
+        max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+        max-height: calc(100dvh - var(--hud-bottom, 120px) - 134px - var(--sab));
+        -webkit-overflow-scrolling: touch;
+        z-index: 15;
+      }
+      html.touch-ui #ship-panel button,
+      html.touch-ui #ship-panel select,
+      html.touch-ui #ship-panel input,
+      html.touch-ui .side-panel select,
+      html.touch-ui .stats-tab-btn,
+      html.touch-ui .help-tab-btn,
+      html.touch-ui .panel-close-btn,
+      html.touch-ui .start-primary,
+      html.touch-ui .start-secondary,
+      html.touch-ui .start-close-btn {
+        min-height: 38px;
+        font-size: 13px;
+      }
+      html.touch-ui #inspector-box {
+        right: max(8px, var(--sar));
+        bottom: calc(max(8px, var(--sab)) + 116px);
+        width: 270px;
+        max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+        font-size: 12px;
+        z-index: 14;
+      }
+      html.touch-ui #inspector-box button {
+        min-height: 36px;
+        min-width: 36px;
+        font-size: 13px;
+      }
+      html.touch-ui .event-jump-btn {
+        min-height: 36px;
+        min-width: 36px;
+        font-size: 14px;
+      }
+      html.touch-ui .help-body,
+      html.touch-ui .start-modal {
+        -webkit-overflow-scrolling: touch;
+      }
+      @media (max-width: 900px) {
+        html.touch-ui #build-menu {
+          max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+        }
+        html.touch-ui #minimap-box {
+          bottom: calc(max(8px, var(--sab)) + 118px);
+        }
+        html.touch-ui #minimap-canvas {
+          width: 92px;
+          height: 92px;
+        }
+      }
       @media (max-width: 820px), (max-height: 500px) {
-        #hud { top: 4px; left: 4px; right: 4px; gap: 4px; padding: 4px 6px; max-height: 30dvh; }
-        #minimap-box { left: 4px; bottom: 4px; padding: 4px; }
+        #hud { top: max(4px, var(--sat)); left: max(4px, var(--sal)); right: max(4px, var(--sar)); gap: 4px; padding: 4px 6px; max-height: 30dvh; }
+        #minimap-box { left: max(4px, var(--sal)); bottom: max(4px, var(--sab)); padding: 4px; }
         #minimap-canvas { width: 84px; height: 84px; }
         #minimap-header span { display: none; }
-        #bottom-dock { bottom: 4px; max-width: calc(100vw - 196px); }
+        #bottom-dock { bottom: max(4px, var(--sab)); max-width: calc(100vw - 16px); }
         #build-menu { padding: 4px 6px; gap: 4px; max-height: 30dvh; }
-        .build-btn { min-width: 52px; padding: 2px 5px; }
-        #ship-panel { right: 4px; width: 185px; padding: 6px; }
-        #inspector-box { right: 4px; bottom: 4px; width: 185px; padding: 6px; }
+        .build-btn { min-width: 60px; padding: 3px 6px; }
+        #ship-panel { right: max(4px, var(--sar)); width: 220px; padding: 6px; }
+        #inspector-box { right: max(4px, var(--sar)); bottom: max(4px, var(--sab)); width: 220px; padding: 6px; }
       }
     </style>
   </head>
@@ -1142,6 +1538,7 @@
       </div>
     </div>
     <div id="app"></div>
+    <div id="touch-ripple" aria-hidden="true"></div>
     <div id="hud">
       <div class="hud-group">
         <span class="res-pill">Gold:<strong id="res-gold">0</strong></span>
@@ -1159,6 +1556,7 @@
         <button id="btn-eventlog" type="button" title="Ereignis-Chronik: Brände, Pest, Stufen &amp; Ereignisse (L)">📰 Chronik</button>
         <button id="btn-scenario" type="button" title="Szenario-Aufgaben &amp; Logbuch (J)">📜 Szenario</button>
         <button id="btn-diplomacy" type="button" title="Diplomatie &amp; Fraktionen (U)">⚖ Diplomatie</button>
+        <button id="btn-ships" type="button" title="Flotte, Siedlungen &amp; Handelsrouten öffnen">⛵ Flotte</button>
         <button id="btn-territory" type="button" class="active" title="Siedlungsgrenzen ein-/ausblenden (G)">🗺 Gebiet</button>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="speed-0" data-speed="0" type="button" title="Pause (Space)">⏸</button>
@@ -1166,8 +1564,10 @@
         <button id="speed-2" data-speed="2" type="button" title="Schnell (2)">2×</button>
         <button id="speed-4" data-speed="4" type="button" title="Sehr schnell (3)">4×</button>
         <span class="hud-divider" aria-hidden="true"></span>
-        <button id="btn-rotate-left" type="button" title="Kamera links drehen (Q)">⟲ Q</button>
-        <button id="btn-rotate-right" type="button" title="Kamera rechts drehen (E)">⟳ E</button>
+        <button id="btn-rotate-left" type="button" title="Kamera links drehen (Q)">⟲</button>
+        <button id="btn-rotate-right" type="button" title="Kamera rechts drehen (E)">⟳</button>
+        <button id="btn-zoom-out" type="button" title="Herauszoomen">−</button>
+        <button id="btn-zoom-in" type="button" title="Heranzoomen">+</button>
         <span id="hud-camera">45° · 1.00×</span>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="btn-help" type="button" title="Online-Hilfe &amp; Spielhandbuch (F1)">❓ Hilfe</button>
@@ -1176,18 +1576,27 @@
     </div>
     <div id="build-toast"></div>
     <div id="diplomacy-panel">
-      <strong>Diplomatie &amp; Akteure</strong>
+      <div class="panel-header-row">
+        <strong>Diplomatie &amp; Akteure</strong>
+        <button id="btn-close-diplomacy" type="button" class="panel-close-btn" title="Schließen">✕</button>
+      </div>
       <div id="diplomacy-list" style="display: flex; flex-direction: column; gap: 6px"></div>
       <strong>Ereignisse</strong>
       <div id="diplomacy-events" style="display: flex; flex-direction: column; gap: 3px"></div>
     </div>
     <div id="eventlog-panel" class="side-panel">
-      <strong>Ereignis-Chronik</strong>
+      <div class="panel-header-row">
+        <strong>Ereignis-Chronik</strong>
+        <button id="btn-close-eventlog" type="button" class="panel-close-btn" title="Schließen">✕</button>
+      </div>
       <div class="diplo-meta">Brände, Ruinen, Pest, Stufenaufstiege, Reparaturen &amp; Diplomatie (⌖ springt zur Position).</div>
       <div id="eventlog-list" style="display: flex; flex-direction: column; gap: 5px"></div>
     </div>
     <div id="stats-panel" class="side-panel">
-      <strong>Wirtschafts-Übersicht</strong>
+      <div class="panel-header-row">
+        <strong>Wirtschafts-Übersicht</strong>
+        <button id="btn-close-stats" type="button" class="panel-close-btn" title="Schließen">✕</button>
+      </div>
       <div id="stats-tabs" class="stats-tabs">
         <button type="button" class="stats-tab-btn active" data-stats-tab="overview">Bilanz &amp; Volk</button>
         <button type="button" class="stats-tab-btn" data-stats-tab="flows">Prod. ↔ Bedarf</button>
@@ -1206,7 +1615,10 @@
       <div id="stats-view-chains" class="stats-view" style="display: none"></div>
     </div>
     <div id="scenario-panel" class="side-panel">
-      <strong>Szenario &amp; Aufgaben</strong>
+      <div class="panel-header-row">
+        <strong>Szenario &amp; Aufgaben</strong>
+        <button id="btn-close-scenario" type="button" class="panel-close-btn" title="Schließen">✕</button>
+      </div>
       <select id="scenario-select"></select>
       <div id="scenario-status">Freies Spiel</div>
       <div id="scenario-task" class="diplo-meta"></div>
@@ -1215,6 +1627,10 @@
     </div>
     <div id="inspector-box"></div>
     <div id="ship-panel">
+      <div class="panel-header-row">
+        <strong>Flotte &amp; Siedlung</strong>
+        <button id="btn-ship-panel-close" type="button" class="panel-close-btn" title="Schließen">✕</button>
+      </div>
       <div class="ship-row">
         <strong>Siedlung:</strong>
         <select id="settlement-select"></select>
@@ -1244,6 +1660,9 @@
       <div id="ship-hp">TP: -</div>
       <div id="ship-state">Vor Anker</div>
       <div id="ship-cargo">Ladung: -</div>
+      <button id="btn-command-ship" type="button" style="display: none; border-color: rgba(244, 211, 94, 0.55); color: #f4d35e">
+        ⚓ Ziel auf Karte wählen
+      </button>
       <button id="btn-repair-ship" type="button" style="display: none">🔧 Schiff reparieren (Werft)</button>
       <button id="btn-build-ship" type="button" style="display: none">
         Huker bauen (550 G · 8 H · 1 W)
@@ -1271,15 +1690,18 @@
     <div id="minimap-box">
       <div id="minimap-header">
         <strong>Taktikkarte</strong>
-        <span>Klick: Kamera</span>
+        <span>Tippen: Kamera</span>
+        <button id="btn-minimap-toggle" type="button" title="Taktikkarte einklappen">▾</button>
       </div>
       <canvas id="minimap-canvas" width="152" height="152"></canvas>
     </div>
     <div id="bottom-dock">
       <div id="context-tooltip"></div>
+      <div id="touch-action-bar"></div>
       <div id="hud-controls-hint">
         WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · X: Abriss · B: Baumenü · G: Gebiet · K: Wirtschaft · L: Chronik · F1: Hilfe · Space: Pause
       </div>
+      <button id="btn-build-reopen" type="button" style="display: none">🔨 Baumenü öffnen</button>
       <div id="build-menu"></div>
     </div>
     <div id="help-overlay">
@@ -1422,6 +1844,21 @@
 
           <div class="help-pane" data-help-pane="controls" style="display: none">
             <div class="help-card">
+              <h3>iPad &amp; Touch-Steuerung (iPad mini optimiert)</h3>
+              <table class="help-table">
+                <tbody>
+                  <tr><td><strong>1 Finger ziehen</strong></td><td>Karte verschieben (funktioniert auch während der Bauvorschau!)</td></tr>
+                  <tr><td><strong>2 Finger spreizen / kneifen</strong></td><td>Stufenlos zoomen (alternativ über <code>−</code> / <code>+</code> oben in der Leiste)</td></tr>
+                  <tr><td><strong>Gebäude bauen (2-Schritt)</strong></td><td>Gebäude im Baumenü wählen → auf die Karte tippen, um Vorschau &amp; Radius zu prüfen → <strong>✓ Bauen</strong> tippen (oder ein zweites Mal auf dieselbe Kachel tippen)</td></tr>
+                  <tr><td><strong>Feldwege ziehen</strong></td><td><em>Weg</em> wählen → mit 1 Finger Weglinie ziehen (2 Finger zoomen weiter). Über <strong>✋ Karte schieben</strong> lässt sich die Karte zwischendurch verschieben</td></tr>
+                  <tr><td><strong>Abriss (geschützt)</strong></td><td><em>Abriss</em> wählen → Gebäude/Ruine antippen → <strong>🗑 Abreißen</strong> bestätigen (oder erneut antippen)</td></tr>
+                  <tr><td><strong>Schiffe &amp; Soldaten steuern</strong></td><td>Eigenes Schiff oder Soldaten antippen (oder im Panel <strong>⛵ Flotte → ⚓ Ziel auf Karte wählen</strong>) → danach direkt auf Wasser, Land oder Feind tippen</td></tr>
+                  <tr><td><strong>Lang drücken (0,5 s)</strong></td><td>Entspricht Rechtsklick: schickt gewähltes Schiff/Soldaten direkt ans Ziel oder bricht das aktive Bauwerkzeug ab</td></tr>
+                  <tr><td><strong>Vollbild auf dem iPad</strong></td><td>In Safari auf <em>Teilen → Zum Home-Bildschirm</em> tippen — dann startet Unknown Horizons ohne Adressleiste im Vollbild</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="help-card">
               <h3>Maus- &amp; Tastatursteuerung</h3>
               <table class="help-table">
                 <tbody>
@@ -1441,7 +1878,7 @@
             </div>
             <div class="help-card">
               <h3>Speichern, Laden &amp; Grafik</h3>
-              <p>Über <strong>☰ Menü</strong> kannst du jederzeit lokal im Browser (IndexedDB) speichern, deinen Spielstand als <code>.json</code> exportieren/importieren und die Grafik-Qualität (Wasser-Shader, Wolkenschatten &amp; Lichteffekte) anpassen.</p>
+              <p>Über <strong>☰ Menü</strong> kannst du jederzeit lokal im Browser (IndexedDB) speichern, deinen Spielstand als <code>.json</code> exportieren/importieren, zwischen <strong>Touch-UI</strong> und <strong>Desktop-UI</strong> umschalten und die Grafik-Qualität (Wasser-Shader, Wolkenschatten &amp; Lichteffekte) anpassen.</p>
             </div>
           </div>
         </div>
@@ -1498,6 +1935,14 @@
         <div class="start-section">
           <div class="start-section-title">Einstellungen &amp; System</div>
           <div class="start-row">
+            <label for="touch-ui-mode">Bedienung / Oberfläche</label>
+            <select id="touch-ui-mode" title="Touch-Modus für iPad &amp; Tablets oder klassische Desktop-Oberfläche">
+              <option value="auto">Automatisch (iPad / Maus)</option>
+              <option value="touch">Touch / iPad erzwingen</option>
+              <option value="desktop">Desktop / Maus erzwingen</option>
+            </select>
+          </div>
+          <div class="start-row">
             <label for="graphics-quality">Grafik-Qualität (Shader &amp; Glow)</label>
             <select id="graphics-quality" title="Grafik-Qualität (Wasser-Shader, Wolkenschatten, Glow)">
               <option value="high">Hoch</option>
@@ -1513,8 +1958,8 @@
         </div>
 
         <div class="start-hints">
-          <strong>Steuerung:</strong> Linksklick auf Wasser/Insel oder Minimap navigiert, Rechtsklick schickt Schiffe,
-          <strong>WASD</strong> Kamera, <strong>Q/E</strong> Drehen, <strong>B</strong> Baumenü, <strong>K/J/U</strong> Panels.
+          <strong>iPad / Touch:</strong> 1 Finger verschieben, 2 Finger zoomen, Tippen → <strong>✓ Bauen</strong>, Schiff antippen → Ziel antippen (oder 0,5 s halten).<br />
+          <strong>Desktop:</strong> Linksklick wählt/baut, Rechtsklick befiehlt Schiffe, <strong>WASD</strong> Kamera, <strong>Q/E</strong> Drehen, <strong>F1</strong> Hilfe.
         </div>
       </div>
     </div>

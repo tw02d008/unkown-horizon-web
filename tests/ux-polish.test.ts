@@ -7,6 +7,7 @@ import { BUILDINGS, FACTIONS, GROUND_ID, RES, TIER } from '../src/shared/constan
 import { getBuildingRadiusInfo, getRequiredBuildingTier } from '../src/shared/progression';
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
 import { SimWorld } from '../src/sim/world/SimWorld';
+import { parseTouchPreference, TouchGestureTracker } from '../src/ui/TouchController';
 
 function createMinimalBuildingDef(
   id: number,
@@ -393,5 +394,41 @@ describe('UX & Bugfix verification suite', () => {
     for (let t = 0; t < 500; t++) world.stepTick();
     const afterRuin = world.getDiplomaticEvents();
     expect(afterRuin.some((e) => e.kind === 'danger' && e.text.includes('Ruine') && e.x === 8)).toBe(true);
+  });
+
+  it('classifies touch taps, camera drags, multi-touch pinches, and long-presses without accidental clicks', () => {
+    expect(parseTouchPreference('touch')).toBe('touch');
+    expect(parseTouchPreference('desktop')).toBe('desktop');
+    expect(parseTouchPreference('auto')).toBe('auto');
+    expect(parseTouchPreference('unknown')).toBe('auto');
+
+    const tracker = new TouchGestureTracker();
+
+    // 1. Clean touch tap with minor finger jitter (<= 14px)
+    expect(tracker.onPointerDown(1, 100, 100, 'touch')).toEqual({ isMultiTouch: false, isFirstPointer: true });
+    expect(tracker.onPointerMove(1, 108, 106).movedBeyondTap).toBe(false);
+    expect(tracker.onPointerUp(1, 108, 106)).toBe('tap');
+
+    // 2. Single-finger pan drag (> 14px) never fires tap
+    tracker.onPointerDown(2, 200, 200, 'touch');
+    expect(tracker.onPointerMove(2, 240, 210).movedBeyondTap).toBe(true);
+    expect(tracker.onPointerUp(2, 240, 210)).toBe('drag');
+
+    // 3. Two-finger pinch-zoom suppresses tap on BOTH finger releases even if finger 1 barely moved
+    expect(tracker.onPointerDown(3, 300, 300, 'touch').isMultiTouch).toBe(false);
+    expect(tracker.onPointerDown(4, 380, 300, 'touch').isMultiTouch).toBe(true);
+    expect(tracker.onPointerUp(4, 420, 300)).toBe('pinch');
+    expect(tracker.onPointerUp(3, 300, 300)).toBe('pinch');
+
+    // 4. Long-press consumed suppresses trailing pointerup tap
+    tracker.onPointerDown(5, 150, 150, 'touch');
+    tracker.markLongPressConsumed();
+    expect(tracker.onPointerUp(5, 151, 151)).toBe('longpress-consumed');
+
+    // 5. Pointercancel cleans up active pointers cleanly
+    tracker.onPointerDown(6, 50, 50, 'touch');
+    tracker.onPointerCancel(6);
+    expect(tracker.activeCount).toBe(0);
+    expect(tracker.onPointerUp(6, 50, 50)).toBe('ignore');
   });
 });

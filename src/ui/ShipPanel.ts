@@ -5,6 +5,7 @@ import type { ShipSummary, TradeRouteConfig, WarehouseInfo } from '../shared/typ
 export interface ShipPanelCallbacks {
   onSelectShip: (shipId: number | null) => void;
   onFocusShip: (shipId: number) => void;
+  onCommandShip?: (shipId: number) => void;
   onSelectSettlement: (islandId: number) => void;
   onBuildShip: (unitTypeId: number) => void;
   onRepairShip: (shipId: number) => void;
@@ -32,6 +33,9 @@ const TRADE_RESOURCES: readonly { id: number; label: string }[] = [
 
 export class ShipPanel {
   private readonly panelEl = document.getElementById('ship-panel');
+  private readonly hudToggleBtn = document.getElementById('btn-ships') as HTMLButtonElement | null;
+  private readonly closeBtn = document.getElementById('btn-ship-panel-close') as HTMLButtonElement | null;
+  private readonly commandBtn = document.getElementById('btn-command-ship') as HTMLButtonElement | null;
   private readonly settlementSel = document.getElementById('settlement-select') as HTMLSelectElement | null;
   private readonly shipSel = document.getElementById('ship-select') as HTMLSelectElement | null;
   private readonly shipHpEl = document.getElementById('ship-hp');
@@ -59,9 +63,58 @@ export class ShipPanel {
   private ships: ShipSummary[] = [];
   private warehouses: WarehouseInfo[] = [];
   private callbacks: ShipPanelCallbacks | null = null;
+  private collapsible = false;
+  private drawerOpen = false;
+  private hasData = false;
+
+  setCollapsible(collapsible: boolean): void {
+    this.collapsible = collapsible;
+    if (collapsible) {
+      this.drawerOpen = false;
+    }
+    this.syncVisibility();
+  }
+
+  setVisible(open: boolean): void {
+    this.drawerOpen = open;
+    this.syncVisibility();
+  }
+
+  isVisible(): boolean {
+    if (!this.hasData) return false;
+    return this.collapsible ? this.drawerOpen : true;
+  }
+
+  toggleVisible(): boolean {
+    this.setVisible(!this.drawerOpen);
+    return this.drawerOpen;
+  }
+
+  private syncVisibility(): void {
+    const showPanel = this.hasData && (!this.collapsible || this.drawerOpen);
+    if (this.panelEl) {
+      this.panelEl.style.display = showPanel ? 'flex' : 'none';
+    }
+    if (this.hudToggleBtn) {
+      this.hudToggleBtn.classList.toggle('active', showPanel);
+      this.hudToggleBtn.textContent =
+        this.ships.length > 0 ? `⛵ Flotte (${this.ships.length})` : '⛵ Flotte';
+    }
+  }
 
   bind(callbacks: ShipPanelCallbacks): void {
     this.callbacks = callbacks;
+    if (this.closeBtn) {
+      this.closeBtn.onclick = () => this.setVisible(false);
+    }
+    if (this.commandBtn) {
+      this.commandBtn.onclick = () => {
+        if (this.selectedShipId !== null) {
+          this.callbacks?.onCommandShip?.(this.selectedShipId);
+          if (this.collapsible) this.setVisible(false);
+        }
+      };
+    }
     for (const sel of [this.resSel, this.kontorResSel]) {
       if (!sel) continue;
       sel.replaceChildren();
@@ -147,9 +200,8 @@ export class ShipPanel {
       this.selectedShipId = ships[0].id;
     }
 
-    if (this.panelEl) {
-      this.panelEl.style.display = ships.length > 0 || warehouses.length > 0 ? 'flex' : 'none';
-    }
+    this.hasData = ships.length > 0 || warehouses.length > 0;
+    this.syncVisibility();
 
     if (this.settlementSel) {
       this.settlementSel.replaceChildren();
@@ -263,8 +315,11 @@ export class ShipPanel {
       if (this.shipStateEl) this.shipStateEl.textContent = 'Kein Schiff gewählt';
       if (this.shipCargoEl) this.shipCargoEl.textContent = '-';
       if (this.repairShipBtn) this.repairShipBtn.style.display = 'none';
+      if (this.commandBtn) this.commandBtn.style.display = 'none';
       return;
     }
+
+    if (this.commandBtn) this.commandBtn.style.display = 'block';
 
     if (this.shipHpEl) {
       const kindLabel = ship.unitTypeId === UNITS.FRIGATE ? 'Kriegsschiff' : 'Handelsschiff';
@@ -284,6 +339,7 @@ export class ShipPanel {
       }
     }
 
+    const isTouchUi = typeof document !== 'undefined' && document.documentElement.classList.contains('touch-ui');
     const stateLabel = ship.repairing
       ? `🔧 In Werftreparatur (${Math.round((ship.repairProgress ?? 0) * 100)}%)`
       : ship.state === 'SAILING'
@@ -292,7 +348,9 @@ export class ShipPanel {
           ? 'Verlädt am Kontor'
           : ship.tradeRoute?.enabled
             ? 'Handelsroute aktiv'
-            : 'Vor Anker (Rechtsklick: Segeln)';
+            : isTouchUi
+              ? 'Vor Anker (Tippe Ziel oder Schiff)'
+              : 'Vor Anker (Rechtsklick: Segeln)';
     if (this.shipStateEl) this.shipStateEl.textContent = stateLabel;
 
     if (this.shipCargoEl) {

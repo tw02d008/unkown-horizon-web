@@ -51,6 +51,13 @@ import { ScenarioPanel } from './ui/ScenarioPanel';
 import { ShipPanel } from './ui/ShipPanel';
 import { StartOverlay } from './ui/StartOverlay';
 import { StatsPanel } from './ui/StatsPanel';
+import {
+  detectTouchDevice,
+  TOUCH_LONG_PRESS_MS,
+  TouchActionBar,
+  TouchGestureTracker,
+  type TouchUiPreference,
+} from './ui/TouchController';
 
 const WORLD_SEED = 1602;
 const ATLAS_CATEGORIES = [
@@ -95,6 +102,8 @@ async function bootstrap(): Promise<void> {
   const shipPanel = new ShipPanel();
   const minimap = new Minimap();
   const startOverlay = new StartOverlay();
+  const touchActionBar = new TouchActionBar();
+  const gestureTracker = new TouchGestureTracker();
   const audio = new AudioEngine();
   const container = document.getElementById('app');
   if (!container) throw new Error('#app container not found');
@@ -213,6 +222,122 @@ async function bootstrap(): Promise<void> {
   const pendingSaveModes = new Map<number, 'idb' | 'download'>();
   const camCenterGrid: IsoPoint = { x: 0, y: 0 };
 
+  let touchUiPref: TouchUiPreference = 'auto';
+  const detectedTouchDevice = detectTouchDevice();
+  let lastPointerWasTouch = detectedTouchDevice;
+  let isTouchUiActive = detectedTouchDevice;
+  let touchRoadDrawMode = true;
+  let touchShipCommandId: number | null = null;
+  let longPressTimer: number | null = null;
+
+  const clearLongPressTimer = (): void => {
+    if (longPressTimer !== null) {
+      window.clearTimeout(longPressTimer);
+      longPressTimer = null;
+    }
+  };
+
+  const updateCameraDragPolicy = (): void => {
+    const tool = buildMenu.getActiveTool();
+    if (tool.kind === 'none') {
+      camera.setDragEnabled(true);
+    } else if (isTouchUiActive) {
+      if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL) {
+        camera.setDragEnabled(!touchRoadDrawMode);
+      } else {
+        // On touch/iPad, allow 1-finger pan & 2-finger pinch while positioning building/demolish previews
+        camera.setDragEnabled(true);
+      }
+    } else {
+      camera.setDragEnabled(false);
+    }
+  };
+
+  const syncTouchActionBar = (): void => {
+    if (!isTouchUiActive) {
+      touchActionBar.render({ kind: 'hidden' });
+      return;
+    }
+    const tool = buildMenu.getActiveTool();
+    if (tool.kind === 'build') {
+      if (tool.buildingId === BUILDINGS.TRAIL) {
+        touchActionBar.render({ kind: 'road', drawMode: touchRoadDrawMode });
+        return;
+      }
+      const info = buildMenu.getBuildingInfoForTouch(tool.buildingId);
+      const hasTarget = hoverGrid !== null && worldMirror !== null;
+      const valid =
+        hasTarget && hoverGrid && worldMirror
+          ? worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation).valid
+          : false;
+      touchActionBar.render({
+        kind: 'build',
+        title: info.title,
+        subtitle: info.subtitle,
+        hasTarget,
+        valid,
+      });
+      return;
+    }
+    if (tool.kind === 'demolish') {
+      const bid = hoverGrid && worldMirror ? worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y) : 0;
+      const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
+      const targetLabel = b ? getGermanBuildingName(b.buildingId, rawGameData) : '';
+      touchActionBar.render({
+        kind: 'demolish',
+        hasTarget: Boolean(b),
+        targetLabel,
+      });
+      return;
+    }
+    if (tool.kind === 'pathTest') {
+      touchActionBar.render({ kind: 'pathTest', hasStart: pathTestStart !== null });
+      return;
+    }
+    if (selectedGroundUnitId !== null) {
+      const soldier = currentGroundUnits.find((u) => u.id === selectedGroundUnitId);
+      if (soldier) {
+        touchActionBar.render({
+          kind: 'unit',
+          unitKind: 'soldier',
+          name: `${soldier.name} (${soldier.hp}/${soldier.maxHp} TP)`,
+          hint: 'Tippe auf Land zum Marschieren oder auf Feinde zum Angreifen',
+        });
+        return;
+      }
+      selectedGroundUnitId = null;
+    }
+    if (touchShipCommandId !== null) {
+      const ship = currentShips.find((s) => s.id === touchShipCommandId && s.ownerId === FACTIONS.PLAYER);
+      if (ship) {
+        touchActionBar.render({
+          kind: 'unit',
+          unitKind: 'ship',
+          name: `${ship.name} (${ship.hp}/${ship.maxHp} TP)`,
+          hint: 'Tippe auf Wasser zum Segeln oder auf Feinde zum Angreifen',
+        });
+        return;
+      }
+      touchShipCommandId = null;
+    }
+    touchActionBar.render({ kind: 'hidden' });
+  };
+
+  const syncTouchUiMode = (): void => {
+    const nextTouch =
+      touchUiPref === 'touch' ? true : touchUiPref === 'desktop' ? false : detectedTouchDevice || lastPointerWasTouch;
+    const changed = nextTouch !== isTouchUiActive;
+    isTouchUiActive = nextTouch;
+    document.documentElement.classList.toggle('touch-ui', isTouchUiActive);
+    const shouldCollapseShip = isTouchUiActive || window.innerWidth <= 1180;
+    shipPanel.setCollapsible(shouldCollapseShip);
+    if (changed) {
+      updateCameraDragPolicy();
+      refreshShipPanel();
+      syncTouchActionBar();
+    }
+  };
+
   const applySpeed = (speed: number): void => {
     hud.setActiveSpeedButton(speed);
     if (speed <= 0) {
@@ -224,6 +349,13 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const closeAllLeftPanels = (): void => {
+    diplomacyPanel.setVisible(false);
+    statsPanel.setVisible(false);
+    scenarioPanel.setVisible(false);
+    eventLogPanel.setVisible(false);
+  };
+
   const toggleLeftPanel = (target: 'diplomacy' | 'stats' | 'scenario' | 'eventlog'): void => {
     const nextDiplo = target === 'diplomacy' ? !diplomacyPanel.isVisible() : false;
     const nextStats = target === 'stats' ? !statsPanel.isVisible() : false;
@@ -233,6 +365,9 @@ async function bootstrap(): Promise<void> {
     statsPanel.setVisible(nextStats);
     scenarioPanel.setVisible(nextScen);
     eventLogPanel.setVisible(nextLog);
+    if ((nextDiplo || nextStats || nextScen || nextLog) && (isTouchUiActive || window.innerWidth <= 1180)) {
+      shipPanel.setVisible(false);
+    }
     audio.playUiSfx('flippage');
   };
 
@@ -265,16 +400,19 @@ async function bootstrap(): Promise<void> {
     const tool = buildMenu.getActiveTool();
     if (!worldMirror || !hoverGrid || tool.kind === 'none') {
       buildPreview.clearHover();
+      syncTouchActionBar();
       return;
     }
     const camRot = camera.getRotation();
     if (tool.kind === 'demolish') {
       const targetId = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
       buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, targetId > 0, camRot);
+      syncTouchActionBar();
       return;
     }
     if (tool.kind === 'pathTest') {
       buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, worldMirror.grid.isRoad(hoverGrid.x, hoverGrid.y), camRot);
+      syncTouchActionBar();
       return;
     }
     if (tool.buildingId === BUILDINGS.TRAIL && roadDragStart) {
@@ -286,6 +424,7 @@ async function bootstrap(): Promise<void> {
         camRot === 45 || camRot === 225,
       );
       buildPreview.showRoadLine(line.tiles, line.valid, camRot);
+      syncTouchActionBar();
       return;
     }
     const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
@@ -304,13 +443,59 @@ async function bootstrap(): Promise<void> {
       },
       camRot,
     );
+    syncTouchActionBar();
+  };
+
+  const confirmTouchBuild = (): void => {
+    const tool = buildMenu.getActiveTool();
+    if (tool.kind !== 'build' || tool.buildingId === BUILDINGS.TRAIL || !hoverGrid || !worldMirror) return;
+    const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
+    if (!check.valid) {
+      audio.playUiSfx('invalid');
+      resourceBar.showMessage('Bauplatz ungültig — tippe eine freie Stelle auf der Karte an.', true);
+      return;
+    }
+    worker.postMessage({
+      type: 'PLACE_BUILDING',
+      buildingId: tool.buildingId,
+      x: hoverGrid.x,
+      y: hoverGrid.y,
+      rotation: buildRotation,
+    } satisfies MainToSimMessage);
+    refreshHoverPreview();
+  };
+
+  const confirmTouchDemolish = (): void => {
+    const tool = buildMenu.getActiveTool();
+    if (tool.kind !== 'demolish' || !hoverGrid || !worldMirror) return;
+    const bid = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
+    if (bid <= 0) {
+      audio.playUiSfx('invalid');
+      return;
+    }
+    worker.postMessage({ type: 'DEMOLISH', x: hoverGrid.x, y: hoverGrid.y } satisfies MainToSimMessage);
+    hoverGrid = null;
+    refreshHoverPreview();
   };
 
   const setTool = (tool: ActiveTool): void => {
     buildMenu.setActiveTool(tool);
     roadDragStart = null;
     pathTestStart = null;
-    camera.setDragEnabled(tool.kind === 'none');
+    if (tool.kind !== 'none') {
+      touchShipCommandId = null;
+      selectedGroundUnitId = null;
+    }
+    if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL) {
+      touchRoadDrawMode = true;
+    }
+    if (isTouchUiActive && tool.kind === 'build' && tool.buildingId !== BUILDINGS.TRAIL) {
+      camera.getCenterGrid(camCenterGrid);
+      hoverGrid = { x: Math.round(camCenterGrid.x), y: Math.round(camCenterGrid.y) };
+    } else if (isTouchUiActive && tool.kind === 'demolish') {
+      hoverGrid = null;
+    }
+    updateCameraDragPolicy();
     territoryOverlay.setEmphasized(tool.kind === 'build');
     if (tool.kind !== 'pathTest') {
       lastPathResult = null;
@@ -333,6 +518,7 @@ async function bootstrap(): Promise<void> {
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
+    touchShipCommandId = null;
     shipPanel.setSelectedShipId(null);
     setTool({ kind: 'none' });
 
@@ -457,6 +643,18 @@ async function bootstrap(): Promise<void> {
     },
     onRotateLeft: () => camera.rotateBy(-1),
     onRotateRight: () => camera.rotateBy(1),
+    onZoomIn: () => {
+      camera.zoomBy(1.25);
+      audio.playUiSfx('click');
+    },
+    onZoomOut: () => {
+      camera.zoomBy(0.8);
+      audio.playUiSfx('click');
+    },
+    onTouchUiPrefChange: (pref) => {
+      touchUiPref = pref;
+      syncTouchUiMode();
+    },
     onSpeedChange: (speed) => applySpeed(speed),
     onQualityChange: (quality) => {
       waterLayer.setQuality(quality);
@@ -502,6 +700,51 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  syncTouchUiMode();
+  window.addEventListener('resize', () => {
+    shipPanel.setCollapsible(isTouchUiActive || window.innerWidth <= 1180);
+  });
+
+  touchActionBar.bind({
+    onConfirmBuild: () => {
+      audio.unlock();
+      confirmTouchBuild();
+    },
+    onRotateBuild: () => {
+      audio.playUiSfx('click');
+      buildRotation = stepCameraRotation(buildRotation, 1);
+      refreshHoverPreview();
+    },
+    onToggleRoadMode: () => {
+      audio.playUiSfx('click');
+      touchRoadDrawMode = !touchRoadDrawMode;
+      roadDragStart = null;
+      updateCameraDragPolicy();
+      refreshHoverPreview();
+    },
+    onConfirmDemolish: () => {
+      audio.unlock();
+      confirmTouchDemolish();
+    },
+    onCancelTool: () => {
+      audio.playUiSfx('click');
+      setTool({ kind: 'none' });
+    },
+    onFocusSelectedUnit: () => {
+      const sid = touchShipCommandId ?? shipPanel.getSelectedShipId();
+      if (sid !== null) {
+        const s = currentShips.find((item) => item.id === sid);
+        if (s) camera.centerOnGrid(s.x, s.y);
+      }
+    },
+    onDeselectUnit: () => {
+      audio.playUiSfx('click');
+      selectedGroundUnitId = null;
+      touchShipCommandId = null;
+      syncTouchActionBar();
+    },
+  });
+
   buildMenu.bind(
     {
       onSelectTool: (tool) => {
@@ -535,6 +778,19 @@ async function bootstrap(): Promise<void> {
     onFocusShip: (shipId) => {
       const s = currentShips.find((item) => item.id === shipId);
       if (s) camera.centerOnGrid(s.x, s.y);
+    },
+    onCommandShip: (shipId) => {
+      audio.unlock();
+      audio.playUiSfx('ships_bell');
+      selectedGroundUnitId = null;
+      touchShipCommandId = shipId;
+      setTool({ kind: 'none' });
+      const s = currentShips.find((item) => item.id === shipId);
+      if (s) {
+        camera.centerOnGrid(s.x, s.y);
+        resourceBar.showMessage(`${s.name} bereit — tippe auf Wasser zum Segeln oder auf Feinde zum Angreifen.`);
+      }
+      syncTouchActionBar();
     },
     onSelectSettlement: (islandId) => {
       worker.postMessage({ type: 'SELECT_SETTLEMENT', islandId } satisfies MainToSimMessage);
@@ -626,6 +882,25 @@ async function bootstrap(): Promise<void> {
   if (btnScenarioEl) btnScenarioEl.onclick = () => toggleLeftPanel('scenario');
   const btnEventLogEl = document.getElementById('btn-eventlog');
   if (btnEventLogEl) btnEventLogEl.onclick = () => toggleLeftPanel('eventlog');
+  const btnShipsEl = document.getElementById('btn-ships');
+  if (btnShipsEl) {
+    btnShipsEl.onclick = () => {
+      const opened = shipPanel.toggleVisible();
+      if (opened && (isTouchUiActive || window.innerWidth <= 1180)) {
+        closeAllLeftPanels();
+      }
+      audio.playUiSfx('flippage');
+    };
+  }
+  for (const closeId of ['btn-close-stats', 'btn-close-eventlog', 'btn-close-scenario', 'btn-close-diplomacy']) {
+    const el = document.getElementById(closeId);
+    if (el) {
+      el.onclick = () => {
+        closeAllLeftPanels();
+        audio.playUiSfx('click');
+      };
+    }
+  }
   const btnTerritoryEl = document.getElementById('btn-territory');
   const toggleTerritoryBorders = (): void => {
     const next = !territoryOverlay.isVisible();
@@ -645,119 +920,172 @@ async function bootstrap(): Promise<void> {
     refreshHoverPreview();
   });
 
-  app.canvas.addEventListener('pointermove', (e: PointerEvent) => {
-    const rect = app.canvas.getBoundingClientRect();
-    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
-    if (!hoverGrid || hoverGrid.x !== tempGrid.x || hoverGrid.y !== tempGrid.y) {
-      hoverGrid = { x: tempGrid.x, y: tempGrid.y };
-      refreshHoverPreview();
-    }
-  });
-
-  app.canvas.addEventListener('pointerdown', (e: PointerEvent) => {
-    audio.unlock();
-    const rect = app.canvas.getBoundingClientRect();
-    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
-    const gx = tempGrid.x;
-    const gy = tempGrid.y;
+  const executeSecondaryCommandAt = (
+    gx: number,
+    gy: number,
+    clientX: number,
+    clientY: number,
+    showVisualRipple: boolean,
+  ): void => {
     const tool = buildMenu.getActiveTool();
-
-    if (e.button === 2) {
-      if (tool.kind !== 'none') {
-        setTool({ kind: 'none' });
+    if (tool.kind !== 'none') {
+      setTool({ kind: 'none' });
+      if (showVisualRipple) touchActionBar.showRipple(clientX, clientY, 'cancel');
+      return;
+    }
+    if (selectedGroundUnitId !== null) {
+      const enemyUnit = currentGroundUnits.find(
+        (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.1,
+      );
+      if (enemyUnit) {
+        worker.postMessage({
+          type: 'ATTACK_GROUND_TARGET',
+          attackerUnitId: selectedGroundUnitId,
+          targetUnitId: enemyUnit.id,
+        } satisfies MainToSimMessage);
+        if (showVisualRipple) touchActionBar.showRipple(clientX, clientY, 'command');
         return;
       }
-      if (selectedGroundUnitId !== null) {
-        const enemyUnit = currentGroundUnits.find(
-          (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 1.8,
-        );
-        if (enemyUnit) {
-          worker.postMessage({
-            type: 'ATTACK_GROUND_TARGET',
-            attackerUnitId: selectedGroundUnitId,
-            targetUnitId: enemyUnit.id,
-          } satisfies MainToSimMessage);
-          return;
-        }
+      const bid = worldMirror ? worldMirror.grid.getBuildingIdAt(gx, gy) : 0;
+      const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
+      const hostileBuilding =
+        b &&
+        b.ownerId > 0 &&
+        b.ownerId !== FACTIONS.PLAYER &&
+        (b.maxHp ?? 0) > 0 &&
+        currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war');
+      if (hostileBuilding && b) {
+        worker.postMessage({
+          type: 'ATTACK_GROUND_TARGET',
+          attackerUnitId: selectedGroundUnitId,
+          targetBuildingId: b.id,
+        } satisfies MainToSimMessage);
+      } else {
+        worker.postMessage({
+          type: 'MOVE_GROUND_UNIT',
+          unitId: selectedGroundUnitId,
+          targetX: gx,
+          targetY: gy,
+        } satisfies MainToSimMessage);
+      }
+      if (showVisualRipple) touchActionBar.showRipple(clientX, clientY, 'command');
+      return;
+    }
+    const shipId = touchShipCommandId ?? shipPanel.getSelectedShipId();
+    if (shipId !== null) {
+      const enemyTarget = currentShips.find(
+        (s) => s.ownerId !== FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.8,
+      );
+      if (enemyTarget) {
+        worker.postMessage({ type: 'ATTACK_SHIP', attackerShipId: shipId, targetShipId: enemyTarget.id } satisfies MainToSimMessage);
+      } else {
         const bid = worldMirror ? worldMirror.grid.getBuildingIdAt(gx, gy) : 0;
         const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
-        const hostileBuilding =
+        const isHostile =
           b &&
           b.ownerId > 0 &&
           b.ownerId !== FACTIONS.PLAYER &&
           (b.maxHp ?? 0) > 0 &&
-          currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war');
-        if (hostileBuilding && b) {
-          worker.postMessage({
-            type: 'ATTACK_GROUND_TARGET',
-            attackerUnitId: selectedGroundUnitId,
-            targetBuildingId: b.id,
-          } satisfies MainToSimMessage);
+          (b.ownerId === FACTIONS.PIRATES ||
+            currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
+        if (isHostile && b) {
+          worker.postMessage({ type: 'ATTACK_BUILDING', attackerShipId: shipId, targetBuildingId: b.id } satisfies MainToSimMessage);
         } else {
-          worker.postMessage({
-            type: 'MOVE_GROUND_UNIT',
-            unitId: selectedGroundUnitId,
-            targetX: gx,
-            targetY: gy,
-          } satisfies MainToSimMessage);
-        }
-        return;
-      }
-      const shipId = shipPanel.getSelectedShipId();
-      if (shipId !== null) {
-        const enemyTarget = currentShips.find(
-          (s) => s.ownerId !== FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.5,
-        );
-        if (enemyTarget) {
-          worker.postMessage({ type: 'ATTACK_SHIP', attackerShipId: shipId, targetShipId: enemyTarget.id } satisfies MainToSimMessage);
-        } else {
-          const bid = worldMirror ? worldMirror.grid.getBuildingIdAt(gx, gy) : 0;
-          const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
-          const isHostile =
-            b &&
-            b.ownerId > 0 &&
-            b.ownerId !== FACTIONS.PLAYER &&
-            (b.maxHp ?? 0) > 0 &&
-            (b.ownerId === FACTIONS.PIRATES ||
-              currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
-          if (isHostile && b) {
-            worker.postMessage({ type: 'ATTACK_BUILDING', attackerShipId: shipId, targetBuildingId: b.id } satisfies MainToSimMessage);
-          } else {
-            worker.postMessage({ type: 'MOVE_SHIP', shipId, targetX: gx, targetY: gy } satisfies MainToSimMessage);
-          }
+          worker.postMessage({ type: 'MOVE_SHIP', shipId, targetX: gx, targetY: gy } satisfies MainToSimMessage);
         }
       }
-      return;
+      if (showVisualRipple) touchActionBar.showRipple(clientX, clientY, 'command');
     }
-    if (e.button !== 0 || !worldMirror) return;
+  };
+
+  const handlePrimaryMapTap = (
+    gx: number,
+    gy: number,
+    clientX: number,
+    clientY: number,
+    isTouchInteraction: boolean,
+  ): void => {
+    if (!worldMirror) return;
+    const tool = buildMenu.getActiveTool();
 
     if (tool.kind === 'none') {
+      const soldierHitRadius = isTouchInteraction ? 2.0 : 1.25;
+      const shipHitRadius = isTouchInteraction ? 2.8 : 2.2;
+
       const clickedSoldier = currentGroundUnits.find(
-        (u) => u.ownerId === FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 1.25,
+        (u) => u.ownerId === FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= soldierHitRadius,
       );
       if (clickedSoldier) {
         selectedGroundUnitId = clickedSoldier.id;
+        touchShipCommandId = null;
         shipPanel.setSelectedShipId(null);
         inspectedBuildingId = null;
         statsPanel.showInspector(null);
         audio.playUiSfx('click');
-        resourceBar.showMessage(`${clickedSoldier.name} (${clickedSoldier.hp}/${clickedSoldier.maxHp} TP) — Rechtsklick zum Marschieren/Angreifen.`);
+        resourceBar.showMessage(
+          isTouchInteraction
+            ? `${clickedSoldier.name} (${clickedSoldier.hp}/${clickedSoldier.maxHp} TP) — tippe auf Land/Feind zum Befehlen.`
+            : `${clickedSoldier.name} (${clickedSoldier.hp}/${clickedSoldier.maxHp} TP) — Rechtsklick zum Marschieren/Angreifen.`,
+        );
+        syncTouchActionBar();
         return;
       }
+
       const clickedShip = currentShips.find(
-        (s) => s.ownerId === FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.2,
+        (s) => s.ownerId === FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= shipHitRadius,
       );
       if (clickedShip) {
         selectedGroundUnitId = null;
         shipPanel.setSelectedShipId(clickedShip.id);
+        touchShipCommandId = isTouchInteraction ? clickedShip.id : null;
         inspectedBuildingId = null;
         statsPanel.showInspector(null);
         audio.playUiSfx('ships_bell');
-        resourceBar.showMessage(`${clickedShip.name} ausgewählt (Rechtsklick auf Wasser: Segeln).`);
+        resourceBar.showMessage(
+          isTouchInteraction
+            ? `${clickedShip.name} gewählt — tippe auf Wasser zum Segeln oder auf Feinde zum Angreifen.`
+            : `${clickedShip.name} ausgewählt (Rechtsklick auf Wasser: Segeln).`,
+        );
+        syncTouchActionBar();
         return;
       }
+
       const bId = worldMirror.grid.getBuildingIdAt(gx, gy);
       const b = bId > 0 ? worldMirror.buildings.get(bId) : undefined;
+      const isHostileBuilding =
+        b &&
+        b.ownerId > 0 &&
+        b.ownerId !== FACTIONS.PLAYER &&
+        (b.maxHp ?? 0) > 0 &&
+        (b.ownerId === FACTIONS.PIRATES ||
+          currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
+
+      // On touch, tapping a valid target while a soldier or ship is actively selected issues a direct command
+      if (isTouchInteraction && selectedGroundUnitId !== null) {
+        const enemyUnit = currentGroundUnits.find(
+          (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.2,
+        );
+        if (enemyUnit || isHostileBuilding || !b || b.buildingId === BUILDINGS.TRAIL) {
+          executeSecondaryCommandAt(gx, gy, clientX, clientY, true);
+          return;
+        }
+        selectedGroundUnitId = null;
+        syncTouchActionBar();
+      }
+
+      if (isTouchInteraction && touchShipCommandId !== null) {
+        const enemyShip = currentShips.find(
+          (s) => s.ownerId !== FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.8,
+        );
+        const isWaterTile = !worldMirror.grid.isConstructible(gx, gy) || worldMirror.grid.isCoastline(gx, gy);
+        if (enemyShip || isHostileBuilding || (isWaterTile && !b)) {
+          executeSecondaryCommandAt(gx, gy, clientX, clientY, true);
+          return;
+        }
+        touchShipCommandId = null;
+        syncTouchActionBar();
+      }
+
       if (b && b.buildingId !== BUILDINGS.TRAIL) {
         inspectedBuildingId = b.id;
         worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: b.id } satisfies MainToSimMessage);
@@ -773,41 +1101,173 @@ async function bootstrap(): Promise<void> {
     }
 
     if (tool.kind === 'build') {
-      if (tool.buildingId === BUILDINGS.TRAIL) {
-        roadDragStart = { x: gx, y: gy };
+      if (tool.buildingId === BUILDINGS.TRAIL) return;
+      if (isTouchInteraction) {
+        const sameTile = hoverGrid !== null && hoverGrid.x === gx && hoverGrid.y === gy;
         hoverGrid = { x: gx, y: gy };
-        refreshHoverPreview();
+        const check = worldMirror.validatePreview(tool.buildingId, gx, gy, buildRotation);
+        if (sameTile && check.valid) {
+          confirmTouchBuild();
+          touchActionBar.showRipple(clientX, clientY, 'build');
+        } else {
+          refreshHoverPreview();
+          audio.playUiSfx('click');
+        }
       } else {
         worker.postMessage({ type: 'PLACE_BUILDING', buildingId: tool.buildingId, x: gx, y: gy, rotation: buildRotation } satisfies MainToSimMessage);
       }
     } else if (tool.kind === 'demolish') {
-      worker.postMessage({ type: 'DEMOLISH', x: gx, y: gy } satisfies MainToSimMessage);
+      if (isTouchInteraction) {
+        const sameTile = hoverGrid !== null && hoverGrid.x === gx && hoverGrid.y === gy;
+        const bid = worldMirror.grid.getBuildingIdAt(gx, gy);
+        if (sameTile && bid > 0) {
+          confirmTouchDemolish();
+          touchActionBar.showRipple(clientX, clientY, 'cancel');
+        } else {
+          hoverGrid = { x: gx, y: gy };
+          refreshHoverPreview();
+          audio.playUiSfx('click');
+        }
+      } else {
+        worker.postMessage({ type: 'DEMOLISH', x: gx, y: gy } satisfies MainToSimMessage);
+      }
     } else if (tool.kind === 'pathTest') {
       if (!pathTestStart) {
         pathTestStart = { x: gx, y: gy };
-        resourceBar.showMessage(`Startpunkt (${gx}, ${gy}) gewählt — Zielstraße anklicken.`);
+        resourceBar.showMessage(`Startpunkt (${gx}, ${gy}) gewählt — Zielstraße antippen.`);
       } else {
         worker.postMessage({ type: 'FIND_ROAD_PATH', startX: pathTestStart.x, startY: pathTestStart.y, endX: gx, endY: gy } satisfies MainToSimMessage);
         pathTestStart = null;
       }
+      syncTouchActionBar();
+    }
+  };
+
+  app.canvas.addEventListener('pointermove', (e: PointerEvent) => {
+    const isTouch = e.pointerType !== 'mouse';
+    const moveInfo = gestureTracker.onPointerMove(e.pointerId, e.clientX, e.clientY);
+    if (moveInfo.movedBeyondTap || moveInfo.activeCount > 1) {
+      clearLongPressTimer();
+    }
+    if (isTouch && moveInfo.activeCount > 1) {
+      if (roadDragStart) {
+        roadDragStart = null;
+        refreshHoverPreview();
+      }
+      return;
+    }
+    // On touch, only live-track hoverGrid while actively drawing a road line (otherwise preserve tapped 2-step preview)
+    const tool = buildMenu.getActiveTool();
+    if (isTouch && !(tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && roadDragStart)) {
+      return;
+    }
+    const rect = app.canvas.getBoundingClientRect();
+    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
+    if (!hoverGrid || hoverGrid.x !== tempGrid.x || hoverGrid.y !== tempGrid.y) {
+      hoverGrid = { x: tempGrid.x, y: tempGrid.y };
+      refreshHoverPreview();
+    }
+  });
+
+  app.canvas.addEventListener('pointerdown', (e: PointerEvent) => {
+    audio.unlock();
+    const isTouch = e.pointerType !== 'mouse';
+    if (isTouch !== lastPointerWasTouch) {
+      lastPointerWasTouch = isTouch;
+      syncTouchUiMode();
+    }
+
+    const rect = app.canvas.getBoundingClientRect();
+    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
+    const gx = tempGrid.x;
+    const gy = tempGrid.y;
+    const tool = buildMenu.getActiveTool();
+
+    if (!isTouch && e.button === 2) {
+      executeSecondaryCommandAt(gx, gy, e.clientX, e.clientY, false);
+      return;
+    }
+    if (!isTouch && e.button !== 0) return;
+
+    const downState = gestureTracker.onPointerDown(e.pointerId, e.clientX, e.clientY, e.pointerType);
+
+    if (downState.isMultiTouch) {
+      clearLongPressTimer();
+      if (roadDragStart) {
+        roadDragStart = null;
+        refreshHoverPreview();
+      }
+      return;
+    }
+
+    // Start road drag immediately on primary down when in draw mode
+    if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && (!isTouch || touchRoadDrawMode)) {
+      roadDragStart = { x: gx, y: gy };
+      hoverGrid = { x: gx, y: gy };
+      refreshHoverPreview();
+      return;
+    }
+
+    // On touch, arm a 450ms long-press as secondary (right-click) command
+    if (isTouch && downState.isFirstPointer) {
+      clearLongPressTimer();
+      const pressClientX = e.clientX;
+      const pressClientY = e.clientY;
+      const pressGx = gx;
+      const pressGy = gy;
+      longPressTimer = window.setTimeout(() => {
+        longPressTimer = null;
+        if (gestureTracker.activeCount !== 1 || gestureTracker.isMultiTouch) return;
+        gestureTracker.markLongPressConsumed();
+        executeSecondaryCommandAt(pressGx, pressGy, pressClientX, pressClientY, true);
+      }, TOUCH_LONG_PRESS_MS);
+    }
+
+    // Preserve instant desktop mouse click for non-panning tools (build/demolish/pathTest)
+    if (!isTouch && tool.kind !== 'none') {
+      handlePrimaryMapTap(gx, gy, e.clientX, e.clientY, false);
     }
   });
 
   app.canvas.addEventListener('pointerup', (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    const isTouch = e.pointerType !== 'mouse';
+    if (!isTouch && e.button !== 0) return;
+    clearLongPressTimer();
+
+    const gesture = gestureTracker.onPointerUp(e.pointerId, e.clientX, e.clientY);
     const tool = buildMenu.getActiveTool();
+    const rect = app.canvas.getBoundingClientRect();
+    camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
+
     if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && roadDragStart) {
-      const rect = app.canvas.getBoundingClientRect();
-      camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
-      const camRot = camera.getRotation();
-      worker.postMessage({
-        type: 'PLACE_ROAD_LINE',
-        startX: roadDragStart.x,
-        startY: roadDragStart.y,
-        endX: tempGrid.x,
-        endY: tempGrid.y,
-        clockwise: camRot === 45 || camRot === 225,
-      } satisfies MainToSimMessage);
+      if (gesture !== 'pinch') {
+        const camRot = camera.getRotation();
+        worker.postMessage({
+          type: 'PLACE_ROAD_LINE',
+          startX: roadDragStart.x,
+          startY: roadDragStart.y,
+          endX: tempGrid.x,
+          endY: tempGrid.y,
+          clockwise: camRot === 45 || camRot === 225,
+        } satisfies MainToSimMessage);
+      }
+      roadDragStart = null;
+      refreshHoverPreview();
+      return;
+    }
+
+    if (gesture !== 'tap') return;
+
+    // On desktop, non-'none' tools already triggered on pointerdown; 'none' fires on clean tap (no accidental inspect on drag)
+    if (!isTouch && tool.kind !== 'none') return;
+
+    handlePrimaryMapTap(tempGrid.x, tempGrid.y, e.clientX, e.clientY, isTouch || isTouchUiActive);
+  });
+
+  app.canvas.addEventListener('pointercancel', (e: PointerEvent) => {
+    clearLongPressTimer();
+    gestureTracker.onPointerCancel(e.pointerId);
+    if (roadDragStart) {
       roadDragStart = null;
       refreshHoverPreview();
     }
@@ -836,12 +1296,12 @@ async function bootstrap(): Promise<void> {
       }
       setTool({ kind: 'none' });
       selectedGroundUnitId = null;
-      diplomacyPanel.setVisible(false);
-      statsPanel.setVisible(false);
-      scenarioPanel.setVisible(false);
-      eventLogPanel.setVisible(false);
+      touchShipCommandId = null;
+      closeAllLeftPanels();
+      if (isTouchUiActive || window.innerWidth <= 1180) shipPanel.setVisible(false);
       inspectedBuildingId = null;
       statsPanel.showInspector(null);
+      syncTouchActionBar();
     } else if (e.code === 'KeyR' && !e.repeat) {
       buildRotation = stepCameraRotation(buildRotation, 1);
       refreshHoverPreview();

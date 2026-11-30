@@ -30,10 +30,19 @@ export class AudioEngine {
   }
 
   unlock(): void {
-    if (this.unlocked) return;
-    if (typeof window === 'undefined' || typeof AudioContext === 'undefined') return;
+    if (this.unlocked) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const AudioCtx =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
     try {
-      const ctx = new AudioContext();
+      const ctx = new AudioCtx();
       const master = ctx.createGain();
       const sfx = ctx.createGain();
       const music = ctx.createGain();

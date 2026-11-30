@@ -131,6 +131,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
 export class BuildMenu {
   private readonly root = document.getElementById('build-menu');
   private readonly tooltipEl = document.getElementById('context-tooltip');
+  private readonly reopenBtn = document.getElementById('btn-build-reopen') as HTMLButtonElement | null;
   private readonly buttons = new Map<string, HTMLButtonElement>();
   private readonly tabButtons = new Map<string, HTMLButtonElement>();
   private itemsRow: HTMLDivElement | null = null;
@@ -144,6 +145,9 @@ export class BuildMenu {
   bind(callbacks: BuildMenuCallbacks, gameData?: GameData): void {
     this.callbacks = callbacks;
     this.gameData = gameData ?? null;
+    if (this.reopenBtn) {
+      this.reopenBtn.onclick = () => this.setVisible(true);
+    }
     if (!this.root) return;
     this.root.replaceChildren();
     this.buttons.clear();
@@ -169,15 +173,26 @@ export class BuildMenu {
     rotBtn.id = 'tool-rotate';
     rotBtn.type = 'button';
     rotBtn.className = 'build-tab-btn';
-    rotBtn.textContent = '↻ Drehen (R)';
+    rotBtn.textContent = '↻ Drehen';
+    rotBtn.title = 'Gebäude drehen (R)';
     rotBtn.onclick = () => this.callbacks?.onRotateBuilding();
     tabsRow.appendChild(rotBtn);
+
+    const collapseBtn = document.createElement('button');
+    collapseBtn.id = 'btn-build-collapse';
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'build-tab-btn';
+    collapseBtn.textContent = '▾ Einklappen';
+    collapseBtn.title = 'Baumenü ein-/ausblenden (B)';
+    collapseBtn.onclick = () => this.setVisible(false);
+    tabsRow.appendChild(collapseBtn);
 
     this.itemsRow = document.createElement('div');
     this.itemsRow.className = 'build-items-row';
     this.root.append(tabsRow, this.itemsRow);
     this.syncTabLockLabels();
     this.renderTabItems();
+    this.setVisible(this.visible);
   }
 
   setUnlockedTier(tier: number): void {
@@ -200,12 +215,53 @@ export class BuildMenu {
     this.syncButtonActiveStates();
   }
 
-  toggleVisible(): boolean {
-    this.visible = !this.visible;
+  setVisible(next: boolean): void {
+    this.visible = next;
     if (this.root) {
       this.root.style.display = this.visible ? 'flex' : 'none';
     }
+    if (this.reopenBtn) {
+      this.reopenBtn.style.display = this.visible ? 'none' : 'inline-flex';
+    }
+    if (!this.visible && this.tooltipEl) {
+      this.tooltipEl.style.display = 'none';
+    }
+  }
+
+  toggleVisible(): boolean {
+    this.setVisible(!this.visible);
     return this.visible;
+  }
+
+  /** Returns compact title + detail subtitle for touch action bar display. */
+  getBuildingInfoForTouch(buildingId: number): { title: string; subtitle: string } {
+    let label = `Gebäude #${buildingId}`;
+    let costHint = '';
+    for (const tab of MENU_TABS) {
+      for (const item of tab.items) {
+        if (item.tool.kind === 'build' && item.tool.buildingId === buildingId) {
+          label = item.label;
+          costHint = item.costHint;
+          break;
+        }
+      }
+    }
+    const parts: string[] = [];
+    if (costHint) parts.push(costHint);
+    if (this.gameData) {
+      const bDef = this.gameData.buildings[buildingId];
+      if (bDef && bDef.cost > 0) parts.push(`${bDef.cost * 2} G/Min`);
+      const transport = getBuildingTransportHint(buildingId, this.gameData);
+      if (transport) parts.push(transport);
+      else {
+        const desc = getGermanBuildingTooltip(buildingId, this.gameData);
+        if (desc) parts.push(desc);
+      }
+    }
+    return {
+      title: label,
+      subtitle: parts.join(' · ') || 'Tippe auf die Karte zum Positionieren',
+    };
   }
 
   private syncTabLockLabels(): void {
@@ -257,8 +313,8 @@ export class BuildMenu {
       btn.title = isLocked
         ? `Gesperrt: benötigt ${getTierNameDe(reqTier)} (Stufe ${reqTier})`
         : `${def.label} (${def.costHint})`;
-      btn.onpointerenter = () => {
-        if (!this.tooltipEl) return;
+      btn.onpointerenter = (ev: PointerEvent) => {
+        if (ev.pointerType !== 'mouse' || !this.tooltipEl) return;
         let detail = `${def.label} — ${def.costHint}`;
         if (def.tool.kind === 'build' && this.gameData) {
           const bDef = this.gameData.buildings[def.tool.buildingId];

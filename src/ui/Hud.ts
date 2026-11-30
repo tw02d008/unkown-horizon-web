@@ -1,6 +1,11 @@
 import type { CameraRotation } from '../shared/constants';
 import type { MapIndexEntry } from '../shared/types';
 import type { GraphicsQuality } from '../render/layers/WaterLayer';
+import {
+  parseTouchPreference,
+  TOUCH_PREF_STORAGE_KEY,
+  type TouchUiPreference,
+} from './TouchController';
 
 const QUALITY_STORAGE_KEY = 'uh_graphics_quality';
 
@@ -13,6 +18,9 @@ export interface HudCallbacks {
   onSelectMap: (mapId: string) => void;
   onRotateLeft: () => void;
   onRotateRight: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onTouchUiPrefChange?: (pref: TouchUiPreference) => void;
   onSpeedChange: (speed: number) => void;
   onQualityChange: (quality: GraphicsQuality) => void;
   onSaveIndexedDb: () => void;
@@ -27,8 +35,11 @@ export class Hud {
   private readonly cameraEl = document.getElementById('hud-camera');
   private readonly mapSelectEl: HTMLSelectElement | null;
   private readonly qualitySelectEl: HTMLSelectElement | null;
+  private readonly touchModeSelectEl: HTMLSelectElement | null;
   private readonly btnLeft: HTMLButtonElement | null;
   private readonly btnRight: HTMLButtonElement | null;
+  private readonly btnZoomIn: HTMLButtonElement | null;
+  private readonly btnZoomOut: HTMLButtonElement | null;
   private readonly btnSaveIdb: HTMLButtonElement | null;
   private readonly btnLoadIdb: HTMLButtonElement | null;
   private readonly btnExportJson: HTMLButtonElement | null;
@@ -42,10 +53,16 @@ export class Hud {
     this.mapSelectEl = sel instanceof HTMLSelectElement ? sel : null;
     const qSel = document.getElementById('graphics-quality');
     this.qualitySelectEl = qSel instanceof HTMLSelectElement ? qSel : null;
+    const tSel = document.getElementById('touch-ui-mode');
+    this.touchModeSelectEl = tSel instanceof HTMLSelectElement ? tSel : null;
     const left = document.getElementById('btn-rotate-left');
     this.btnLeft = left instanceof HTMLButtonElement ? left : null;
     const right = document.getElementById('btn-rotate-right');
     this.btnRight = right instanceof HTMLButtonElement ? right : null;
+    const zIn = document.getElementById('btn-zoom-in');
+    this.btnZoomIn = zIn instanceof HTMLButtonElement ? zIn : null;
+    const zOut = document.getElementById('btn-zoom-out');
+    this.btnZoomOut = zOut instanceof HTMLButtonElement ? zOut : null;
     const saveIdb = document.getElementById('btn-save-idb');
     this.btnSaveIdb = saveIdb instanceof HTMLButtonElement ? saveIdb : null;
     const loadIdb = document.getElementById('btn-load-idb');
@@ -75,6 +92,7 @@ export class Hud {
         new ResizeObserver(syncHudBottom).observe(hudEl);
       }
       window.addEventListener('resize', syncHudBottom);
+      window.addEventListener('orientationchange', () => window.setTimeout(syncHudBottom, 220));
     }
   }
 
@@ -105,11 +123,29 @@ export class Hud {
       };
     }
 
+    if (this.touchModeSelectEl) {
+      const savedTouch = parseTouchPreference(localStorage.getItem(TOUCH_PREF_STORAGE_KEY));
+      this.touchModeSelectEl.value = savedTouch;
+      callbacks.onTouchUiPrefChange?.(savedTouch);
+      this.touchModeSelectEl.onchange = () => {
+        if (!this.touchModeSelectEl) return;
+        const nextPref = parseTouchPreference(this.touchModeSelectEl.value);
+        localStorage.setItem(TOUCH_PREF_STORAGE_KEY, nextPref);
+        callbacks.onTouchUiPrefChange?.(nextPref);
+      };
+    }
+
     if (this.btnLeft) {
       this.btnLeft.onclick = () => callbacks.onRotateLeft();
     }
     if (this.btnRight) {
       this.btnRight.onclick = () => callbacks.onRotateRight();
+    }
+    if (this.btnZoomIn) {
+      this.btnZoomIn.onclick = () => callbacks.onZoomIn?.();
+    }
+    if (this.btnZoomOut) {
+      this.btnZoomOut.onclick = () => callbacks.onZoomOut?.();
     }
 
     for (const btn of this.speedButtons) {

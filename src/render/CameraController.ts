@@ -9,6 +9,7 @@ import { gridToScreen, screenToGrid, stepCameraRotation, type IsoPoint } from '.
  */
 export class CameraController {
   readonly viewport: Viewport;
+  private readonly app: Application;
   private rotation: CameraRotation = 45;
   private readonly keysDown = new Set<string>();
   private readonly tempGrid: IsoPoint = { x: 0, y: 0 };
@@ -16,10 +17,14 @@ export class CameraController {
   private readonly onKeyDownBound: (e: KeyboardEvent) => void;
   private readonly onKeyUpBound: (e: KeyboardEvent) => void;
   private readonly onResizeBound: () => void;
+  private readonly onOrientationBound: () => void;
   private readonly onWindowWheelBound: (e: WheelEvent) => void;
+  private readonly onPreventGestureBound: (e: Event) => void;
+  private orientationTimer: number | null = null;
   private onRotateCallback?: (rotation: CameraRotation) => void;
 
   constructor(app: Application, worldRoot: Container) {
+    this.app = app;
     this.viewport = new Viewport({
       screenWidth: window.innerWidth,
       screenHeight: window.innerHeight,
@@ -34,7 +39,7 @@ export class CameraController {
     this.viewport.addChild(worldRoot);
     this.viewport
       .drag()
-      .pinch()
+      .pinch({ percent: 1 })
       .wheel({ smooth: 5, trackpadPinch: true })
       .decelerate({ friction: 0.9 })
       .clampZoom({ minScale: 0.25 / ASSET_SCALE, maxScale: 2.0 });
@@ -43,9 +48,18 @@ export class CameraController {
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
     this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
     this.onResizeBound = () => {
-      const w = Math.round(window.visualViewport?.width ?? window.innerWidth);
-      const h = Math.round(window.visualViewport?.height ?? window.innerHeight);
+      const w = Math.max(1, Math.round(window.visualViewport?.width ?? window.innerWidth));
+      const h = Math.max(1, Math.round(window.visualViewport?.height ?? window.innerHeight));
+      this.app.renderer.resize(w, h);
       this.viewport.resize(w, h);
+    };
+    this.onOrientationBound = () => {
+      this.onResizeBound();
+      if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
+      this.orientationTimer = window.setTimeout(() => {
+        this.orientationTimer = null;
+        this.onResizeBound();
+      }, 220);
     };
     this.onWindowWheelBound = (e: WheelEvent) => {
       // Prevent Chrome trackpad pinch / Ctrl+Wheel from zooming the browser Visual Viewport over the fixed HUD
@@ -53,12 +67,20 @@ export class CameraController {
         e.preventDefault();
       }
     };
+    this.onPreventGestureBound = (e: Event) => {
+      // Prevent iPadOS Safari native page pinch-zoom from overriding pixi-viewport pinch
+      e.preventDefault();
+    };
 
     window.addEventListener('keydown', this.onKeyDownBound);
     window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('orientationchange', this.onOrientationBound);
     window.addEventListener('wheel', this.onWindowWheelBound, { passive: false });
     window.visualViewport?.addEventListener('resize', this.onResizeBound);
+    app.canvas.addEventListener('gesturestart', this.onPreventGestureBound, { passive: false });
+    app.canvas.addEventListener('gesturechange', this.onPreventGestureBound, { passive: false });
+    app.canvas.addEventListener('gestureend', this.onPreventGestureBound, { passive: false });
   }
 
   setOnRotate(cb: (rotation: CameraRotation) => void): void {
@@ -78,6 +100,12 @@ export class CameraController {
   }
 
   getZoom(): number {
+    return this.viewport.scaled;
+  }
+
+  zoomBy(factor: number): number {
+    const next = Math.max(0.25 / ASSET_SCALE, Math.min(2.0, this.viewport.scaled * factor));
+    this.viewport.setZoom(next, true);
     return this.viewport.scaled;
   }
 
@@ -144,11 +172,16 @@ export class CameraController {
   }
 
   destroy(): void {
+    if (this.orientationTimer !== null) window.clearTimeout(this.orientationTimer);
     window.removeEventListener('keydown', this.onKeyDownBound);
     window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('orientationchange', this.onOrientationBound);
     window.removeEventListener('wheel', this.onWindowWheelBound);
     window.visualViewport?.removeEventListener('resize', this.onResizeBound);
+    this.app.canvas.removeEventListener('gesturestart', this.onPreventGestureBound);
+    this.app.canvas.removeEventListener('gesturechange', this.onPreventGestureBound);
+    this.app.canvas.removeEventListener('gestureend', this.onPreventGestureBound);
     this.viewport.destroy();
   }
 }

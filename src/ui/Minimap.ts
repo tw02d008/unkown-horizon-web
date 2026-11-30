@@ -10,6 +10,8 @@ export interface MinimapCallbacks {
  * buildings, ships, fires, and current camera viewport center with click/drag navigation.
  */
 export class Minimap {
+  private readonly boxEl = document.getElementById('minimap-box');
+  private readonly toggleBtn = document.getElementById('btn-minimap-toggle') as HTMLButtonElement | null;
   private readonly canvas = document.getElementById('minimap-canvas') as HTMLCanvasElement | null;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly baseCanvas: HTMLCanvasElement | null;
@@ -22,6 +24,8 @@ export class Minimap {
   private camCenterY = 0;
   private callbacks: MinimapCallbacks | null = null;
   private dragging = false;
+  private activePointerId: number | null = null;
+  private collapsed = false;
 
   constructor() {
     this.ctx = this.canvas?.getContext('2d') ?? null;
@@ -36,13 +40,31 @@ export class Minimap {
     }
   }
 
+  setCollapsed(collapsed: boolean): void {
+    this.collapsed = collapsed;
+    this.boxEl?.classList.toggle('collapsed', collapsed);
+    if (this.toggleBtn) {
+      this.toggleBtn.textContent = collapsed ? '🧭 Karte' : '▾';
+      this.toggleBtn.title = collapsed ? 'Taktikkarte einblenden' : 'Taktikkarte einklappen';
+    }
+    if (!collapsed) this.render();
+  }
+
+  isCollapsed(): boolean {
+    return this.collapsed;
+  }
+
   bind(callbacks: MinimapCallbacks): void {
     this.callbacks = callbacks;
+    if (this.toggleBtn) {
+      this.toggleBtn.onclick = () => this.setCollapsed(!this.collapsed);
+    }
     if (!this.canvas) return;
 
     const handlePointer = (e: PointerEvent): void => {
       if (!this.map || !this.canvas) return;
       const rect = this.canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
       const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
       const gx = this.map.bounds.minX + nx * this.map.bounds.width;
@@ -50,19 +72,33 @@ export class Minimap {
       this.callbacks?.onNavigateGrid(gx, gy);
     };
 
+    const endDrag = (e: PointerEvent): void => {
+      if (this.activePointerId !== null && e.pointerId !== this.activePointerId) return;
+      this.dragging = false;
+      this.activePointerId = null;
+    };
+
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.stopPropagation();
+      e.preventDefault();
       this.dragging = true;
+      this.activePointerId = e.pointerId;
+      try {
+        this.canvas?.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic events
+      }
       handlePointer(e);
     });
     this.canvas.addEventListener('pointermove', (e) => {
-      if (!this.dragging) return;
+      if (!this.dragging || (this.activePointerId !== null && e.pointerId !== this.activePointerId)) return;
+      e.preventDefault();
       handlePointer(e);
     });
-    window.addEventListener('pointerup', () => {
-      this.dragging = false;
-    });
+    this.canvas.addEventListener('pointerup', endDrag);
+    this.canvas.addEventListener('pointercancel', endDrag);
+    window.addEventListener('pointerup', endDrag);
   }
 
   setMap(map: MapData): void {
