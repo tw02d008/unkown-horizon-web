@@ -75,7 +75,13 @@ export class WorldGrid {
 
   isRoad(x: number, y: number): boolean {
     if (!this.inBounds(x, y)) return false;
-    return (this.roadMask[this.indexOf(x, y)] ?? 0) === 1;
+    return (this.roadMask[this.indexOf(x, y)] ?? 0) > 0;
+  }
+
+  getRoadTier(x: number, y: number): 0 | 1 | 2 {
+    if (!this.inBounds(x, y)) return 0;
+    const v = this.roadMask[this.indexOf(x, y)] ?? 0;
+    return v >= 2 ? 2 : v === 1 ? 1 : 0;
   }
 
   isConstructible(x: number, y: number): boolean {
@@ -109,8 +115,9 @@ export class WorldGrid {
     w: number,
     h: number,
     instanceId: number,
-    isRoad = false,
+    isRoad: boolean | number = false,
   ): void {
+    const roadVal = typeof isRoad === 'number' ? isRoad : isRoad ? 1 : 0;
     for (let dy = 0; dy < h; dy++) {
       for (let dx = 0; dx < w; dx++) {
         const tx = x + dx;
@@ -118,7 +125,7 @@ export class WorldGrid {
         if (!this.inBounds(tx, ty)) continue;
         const idx = this.indexOf(tx, ty);
         this.buildingAt[idx] = instanceId;
-        this.roadMask[idx] = isRoad ? 1 : 0;
+        this.roadMask[idx] = roadVal;
       }
     }
   }

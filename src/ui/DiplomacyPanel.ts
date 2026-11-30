@@ -1,7 +1,13 @@
-import type { DiplomacyEntry, DiplomaticEvent, DiplomaticStance } from '../shared/types';
+import type {
+  DiplomacyEntry,
+  DiplomaticEvent,
+  DiplomaticProposal,
+  DiplomaticStance,
+} from '../shared/types';
 
 export interface DiplomacyPanelCallbacks {
   onAction: (factionId: number, action: 'war' | 'neutral' | 'trade' | 'alliance' | 'tribute') => void;
+  onRespondProposal?: (proposalId: number, accept: boolean) => void;
 }
 
 const STANCE_LABELS: Record<DiplomaticStance, string> = {
@@ -11,8 +17,16 @@ const STANCE_LABELS: Record<DiplomaticStance, string> = {
   alliance: 'Allianz',
 };
 
+const PROPOSAL_TITLES: Record<DiplomaticProposal['kind'], string> = {
+  trade: '🤝 Handelsvertrag-Angebot',
+  alliance: '🛡️ Bündnis-Angebot',
+  peace: '🕊️ Friedensangebot',
+  tribute_demand: '⚠️ Tributforderung',
+};
+
 export class DiplomacyPanel {
   private readonly panelEl = document.getElementById('diplomacy-panel');
+  private readonly proposalsEl = document.getElementById('diplomacy-proposals');
   private readonly listEl = document.getElementById('diplomacy-list');
   private readonly eventsEl = document.getElementById('diplomacy-events');
   private readonly toggleBtn = document.getElementById('btn-diplomacy') as HTMLButtonElement | null;
@@ -20,6 +34,7 @@ export class DiplomacyPanel {
   private callbacks: DiplomacyPanelCallbacks | null = null;
   private lastEntries: DiplomacyEntry[] = [];
   private lastEvents: DiplomaticEvent[] = [];
+  private lastProposals: DiplomaticProposal[] = [];
 
   bind(callbacks: DiplomacyPanelCallbacks): void {
     this.callbacks = callbacks;
@@ -43,15 +58,67 @@ export class DiplomacyPanel {
     return this.visible;
   }
 
-  update(entries: readonly DiplomacyEntry[], events: readonly DiplomaticEvent[]): void {
+  update(
+    entries: readonly DiplomacyEntry[],
+    events: readonly DiplomaticEvent[],
+    proposals: readonly DiplomaticProposal[] = [],
+  ): void {
     this.lastEntries = [...entries];
     this.lastEvents = [...events];
+    this.lastProposals = [...proposals];
+    if (this.toggleBtn) {
+      this.toggleBtn.textContent =
+        proposals.length > 0 ? `⚖ Diplomatie (${proposals.length})` : '⚖ Diplomatie';
+      this.toggleBtn.classList.toggle('has-alert', proposals.length > 0);
+    }
     if (this.visible) {
       this.render();
     }
   }
 
   private render(): void {
+    if (this.proposalsEl) {
+      this.proposalsEl.replaceChildren();
+      if (this.lastProposals.length > 0) {
+        this.proposalsEl.style.display = 'flex';
+        for (const p of this.lastProposals) {
+          const card = document.createElement('div');
+          card.className = `diplo-proposal-card ${p.kind === 'tribute_demand' ? 'is-demand' : ''}`;
+
+          const hdr = document.createElement('div');
+          hdr.className = 'ship-row';
+          const title = document.createElement('strong');
+          title.textContent = `${PROPOSAL_TITLES[p.kind]} · ${p.fromFactionName}`;
+          hdr.appendChild(title);
+
+          const msg = document.createElement('div');
+          msg.className = 'diplo-meta';
+          msg.textContent = p.message;
+
+          const row = document.createElement('div');
+          row.className = 'diplo-actions';
+
+          const acceptBtn = document.createElement('button');
+          acceptBtn.type = 'button';
+          acceptBtn.className = 'diplo-accept-btn';
+          acceptBtn.textContent = p.goldAmount > 0 ? `✓ Annehmen (-${p.goldAmount} G)` : '✓ Annehmen';
+          acceptBtn.onclick = () => this.callbacks?.onRespondProposal?.(p.id, true);
+
+          const rejectBtn = document.createElement('button');
+          rejectBtn.type = 'button';
+          rejectBtn.className = 'diplo-reject-btn';
+          rejectBtn.textContent = '✕ Ablehnen';
+          rejectBtn.onclick = () => this.callbacks?.onRespondProposal?.(p.id, false);
+
+          row.append(acceptBtn, rejectBtn);
+          card.append(hdr, msg, row);
+          this.proposalsEl.appendChild(card);
+        }
+      } else {
+        this.proposalsEl.style.display = 'none';
+      }
+    }
+
     if (this.listEl) {
       this.listEl.replaceChildren();
       for (const f of this.lastEntries) {
@@ -62,7 +129,13 @@ export class DiplomacyPanel {
         header.className = 'ship-row';
 
         const name = document.createElement('strong');
-        name.textContent = f.name;
+        const persTag =
+          f.personality === 'martial'
+            ? ' ⚔'
+            : f.personality === 'mercantile'
+              ? ' ⚖'
+              : '';
+        name.textContent = `${f.name}${persTag}`;
 
         const badge = document.createElement('span');
         badge.className = `diplo-badge diplo-${f.stanceWithPlayer}`;
@@ -73,7 +146,8 @@ export class DiplomacyPanel {
         const stats = document.createElement('div');
         stats.className = 'diplo-meta';
         if (f.kind === 'ai') {
-          stats.textContent = `Ruf: ${f.reputation} · Inseln: ${f.islands} · Einw: ${f.inhabitants} · Gold: ${f.gold}`;
+          const persLabel = f.personality === 'martial' ? 'Expansiv' : 'Händler';
+          stats.textContent = `${persLabel} · Ruf: ${f.reputation} · Inseln: ${f.islands} · Einw: ${f.inhabitants} · Gold: ${f.gold}`;
         } else {
           stats.textContent = `Ruf: ${f.reputation}`;
         }
@@ -95,7 +169,7 @@ export class DiplomacyPanel {
           actions.appendChild(btn);
         };
 
-        addActionBtn('Tribut (250G)', 'tribute', false);
+        addActionBtn('Geschenk (250G)', 'tribute', false);
         addActionBtn('Frieden', 'neutral', f.stanceWithPlayer === 'neutral');
         if (f.kind !== 'pirate') {
           addActionBtn('Handel', 'trade', f.stanceWithPlayer === 'trade');

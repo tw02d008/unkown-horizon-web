@@ -38,12 +38,25 @@ export interface EconomyBuilding {
   pickupSamples: number;
   recentActiveTicks: number;
   recentTotalTicks: number;
+  // Finite resource deposit & tree regrowth fields
+  depositRemaining?: number;
+  depositMax?: number;
+  woodRemaining?: number;
+  regrowTicksLeft?: number;
+}
+
+export function getDefaultDepositCapacity(buildingId: number): number {
+  if (buildingId === BUILDINGS.CLAY_PIT) return 120;
+  if (buildingId === BUILDINGS.MINE) return 160;
+  if (buildingId === BUILDINGS.STONE_PIT) return 120;
+  return 0;
 }
 
 export interface EconomyStepOptions {
   readonly taxRate?: number;
   readonly upgradesLocked?: boolean;
   readonly consumptionMultiplier?: number;
+  readonly onDepositDepleted?: (eb: EconomyBuilding) => void;
 }
 
 export function getTaxHappinessModifier(taxRate: number): number {
@@ -163,6 +176,7 @@ export function createEconomyBuilding(
   instance: BuildingInstanceData,
   def: BuildingDef,
   gameData: GameData,
+  enableFiniteDeposits = false,
 ): EconomyBuilding {
   const baseStorage = def.storage;
   const storageDef =
@@ -192,6 +206,7 @@ export function createEconomyBuilding(
     storage.add(RES.STONE_DEPOSIT, 1000);
   }
   const initHappiness = gameData.balance.values['happiness_init_value'] ?? 50;
+  const depCap = enableFiniteDeposits ? getDefaultDepositCapacity(bid) : 0;
   return {
     instance,
     def,
@@ -225,6 +240,8 @@ export function createEconomyBuilding(
     pickupSamples: 0,
     recentActiveTicks: 0,
     recentTotalTicks: 0,
+    ...(depCap > 0 ? { depositMax: depCap, depositRemaining: depCap } : {}),
+    ...(bid === BUILDINGS.TREE ? { woodRemaining: 3, regrowTicksLeft: 0 } : {}),
   };
 }
 
@@ -277,6 +294,7 @@ function stepProductionBuilding(
   settlement: SettlementInventory,
   gameData: GameData,
   updatedOut: BuildingInstanceData[],
+  onDepositDepleted?: (eb: EconomyBuilding) => void,
 ): boolean {
   const bid = eb.instance.buildingId;
   const lines = eb.def.productionLines;
@@ -293,6 +311,18 @@ function stepProductionBuilding(
     eb.outputWaitTicks++;
   } else {
     eb.outputWaitTicks = 0;
+  }
+
+  // Stop production when finite deposit is exhausted
+  if (eb.depositMax !== undefined && (eb.depositRemaining ?? 0) <= 0) {
+    if (eb.producing || eb.instance.action !== 'idle') {
+      eb.producing = false;
+      eb.progressTicks = 0;
+      eb.instance.action = 'idle';
+      updatedOut.push({ ...eb.instance });
+      return true;
+    }
+    return false;
   }
 
   // Rolling 2-minute utilization interval
@@ -359,9 +389,21 @@ function stepProductionBuilding(
   if (eb.progressTicks >= eb.totalTicks) {
     const line = lines[eb.activeLineIndex] ?? lines[0];
     if (line) {
+      let totalProduced = 0;
       for (let i = 0; i < line.produces.length; i++) {
         const pair = line.produces[i];
-        if (pair) eb.storage.add(pair[0], pair[1]);
+        if (pair) {
+          eb.storage.add(pair[0], pair[1]);
+          totalProduced += pair[1];
+        }
+      }
+      if (eb.depositMax !== undefined && eb.depositRemaining !== undefined && totalProduced > 0) {
+        const prev = eb.depositRemaining;
+        eb.depositRemaining = Math.max(0, prev - totalProduced);
+        if (prev > 0 && eb.depositRemaining <= 0) {
+          onDepositDepleted?.(eb);
+        }
+        changed = true;
       }
     }
     eb.activeLineIndex = (eb.activeLineIndex + 1) % lines.length;
@@ -610,7 +652,19 @@ export function stepEconomyBuildings(
     const bid = eb.instance.buildingId;
 
     if (bid === BUILDINGS.TREE) {
-      if (eb.storage.get(RES.TREES) < 1) {
+      if (eb.regrowTicksLeft !== undefined && eb.regrowTicksLeft > 0) {
+        eb.regrowTicksLeft--;
+        if (eb.regrowTicksLeft <= 0) {
+          eb.regrowTicksLeft = 0;
+          eb.woodRemaining = 3;
+          eb.instance.regrowing = false;
+          if (eb.storage.get(RES.TREES) < 1) {
+            eb.storage.add(RES.TREES, 1);
+          }
+          updatedOut.push({ ...eb.instance });
+          changed = true;
+        }
+      } else if (eb.storage.get(RES.TREES) < 1) {
         eb.progressTicks++;
         if (eb.progressTicks >= 120 * TICK_RATE) {
           eb.storage.add(RES.TREES, 1);
@@ -656,7 +710,7 @@ export function stepEconomyBuildings(
     }
 
     if (!SERVICE_BUILDINGS.has(bid)) {
-      if (stepProductionBuilding(eb, settlement, gameData, updatedOut)) {
+      if (stepProductionBuilding(eb, settlement, gameData, updatedOut, options?.onDepositDepleted)) {
         changed = true;
       }
     }

@@ -38,6 +38,7 @@ export class ShipEntity {
   tradeRoute: TradeRouteConfig | null = null;
   routeStopIndex = 0;
   tradeWaitTicks = 0;
+  tradeWaitRetries = 0;
   patrolWaypoints: Array<[number, number]> = [];
   patrolIndex = 0;
   raidCooldown = 0;
@@ -124,6 +125,14 @@ export class ShipEntity {
     return sum;
   }
 
+  getCargo(resId: number): number {
+    return this.cargo.get(resId) ?? 0;
+  }
+
+  getFreeCargoSpace(): number {
+    return Math.max(0, this.capacity - this.getTotalCargo());
+  }
+
   addCargo(resId: number, amount: number): number {
     if (amount <= 0) return 0;
     const free = Math.max(0, this.capacity - this.getTotalCargo());
@@ -165,7 +174,13 @@ export class ShipEntity {
       state: this.state,
       cargo: cargoObj,
       tradeRoute: this.tradeRoute
-        ? { enabled: this.tradeRoute.enabled, stops: this.tradeRoute.stops.map((s) => ({ ...s })) }
+        ? {
+            enabled: this.tradeRoute.enabled,
+            stops: this.tradeRoute.stops.map((s) => ({
+              ...s,
+              ...(s.orders ? { orders: s.orders.map((o) => ({ ...o })) } : {}),
+            })),
+          }
         : null,
       ...(this.repairing ? { repairing: true, repairProgress } : {}),
       ...(this.troopCapacity > 0

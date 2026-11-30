@@ -287,6 +287,8 @@ export class MapRenderer {
     const sprite = new Sprite();
     if (b.ownerId === FACTIONS.AI_OPPONENT) {
       sprite.tint = 0xd8b4fe;
+    } else if (b.ownerId === FACTIONS.AI_OPPONENT_2) {
+      sprite.tint = 0xfdba74;
     }
     const record: RenderedEntity = {
       id: b.id,
@@ -457,12 +459,24 @@ export class MapRenderer {
         const prog = Math.max(0, Math.min(1, b.constructionProgress ?? 0));
         ent.sprite.alpha = 0.48 + prog * 0.44;
         ent.sprite.tint = 0xfde68a;
+        ent.sprite.scale.set(1, 1);
+      } else if (b.regrowing) {
+        ent.sprite.alpha = 0.68;
+        ent.sprite.tint = 0xbef264;
+        ent.sprite.scale.set(0.55, 0.55);
       } else if (b.paused) {
         ent.sprite.alpha = 0.84;
         ent.sprite.tint = 0x94a3b8;
+        ent.sprite.scale.set(1, 1);
       } else {
         ent.sprite.alpha = 1;
-        ent.sprite.tint = b.ownerId === FACTIONS.AI_OPPONENT ? 0xd8b4fe : 0xffffff;
+        ent.sprite.scale.set(1, 1);
+        ent.sprite.tint =
+          b.ownerId === FACTIONS.AI_OPPONENT
+            ? 0xd8b4fe
+            : b.ownerId === FACTIONS.AI_OPPONENT_2
+              ? 0xfdba74
+              : 0xffffff;
       }
     }
 

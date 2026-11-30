@@ -14,6 +14,7 @@ export interface StatsPanelCallbacks {
   onFocusLocation: (x: number, y: number) => void;
   onCloseInspector: () => void;
   onRepairBuilding?: (buildingInstanceId: number) => void;
+  onUpgradeBuilding?: (buildingInstanceId: number) => void;
   onRecruitSoldier?: (barracksId: number) => void;
   onTogglePauseBuilding?: (buildingInstanceId: number) => void;
   onSetTaxRate?: (taxRate: number) => void;
@@ -518,6 +519,28 @@ export class StatsPanel {
         this.inspectorEl.appendChild(rec);
       }
 
+      if (pd.depositMax !== undefined && pd.depositMax > 0) {
+        const rem = Math.max(0, pd.depositRemaining ?? 0);
+        const pct = Math.round((rem / pd.depositMax) * 100);
+        const depWrap = document.createElement('div');
+        depWrap.className = 'insp-slots-list';
+        const row = document.createElement('div');
+        row.className = 'insp-slot-row';
+        const lbl = document.createElement('span');
+        lbl.textContent = '⛏ Vorkommen';
+        const bar = document.createElement('div');
+        bar.className = 'mini-progress-track';
+        const fill = document.createElement('div');
+        fill.className = `mini-progress-fill${pct <= 20 ? ' warn' : ''}`;
+        fill.style.width = `${pct}%`;
+        bar.appendChild(fill);
+        const cnt = document.createElement('strong');
+        cnt.textContent = `${rem}/${pd.depositMax}`;
+        row.append(lbl, bar, cnt);
+        depWrap.appendChild(row);
+        this.inspectorEl.appendChild(depWrap);
+      }
+
       if (pd.slots.length > 0) {
         const slotsWrap = document.createElement('div');
         slotsWrap.className = 'insp-slots-list';
@@ -608,6 +631,13 @@ export class StatsPanel {
         ),
       );
       this.inspectorEl.appendChild(kpiGrid);
+
+      if (info.islandFertilities && info.islandFertilities.length > 0) {
+        const fertLine = document.createElement('div');
+        fertLine.className = 'insp-range-pill kind-harvest';
+        fertLine.textContent = `🌱 Fruchtbarkeit: ${info.islandFertilities.join(', ')}`;
+        this.inspectorEl.appendChild(fertLine);
+      }
 
       if (hi.cartTasks && hi.cartTasks.length > 0) {
         const tasksBox = document.createElement('div');
@@ -708,6 +738,30 @@ export class StatsPanel {
 
     const actions = document.createElement('div');
     actions.className = 'insp-actions';
+
+    if (info.upgradeInfo && info.ownerId === FACTIONS.PLAYER && !info.underConstruction) {
+      const up = info.upgradeInfo;
+      const costText = Object.entries(up.costs)
+        .filter(([, amt]) => amt > 0)
+        .map(([k, amt]) => `${amt} ${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}`)
+        .join(', ');
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.id = 'btn-upgrade-building';
+      upBtn.className = up.canAfford ? 'insp-btn success' : 'insp-btn';
+      upBtn.disabled = !up.canAfford;
+      upBtn.textContent = `⬆ ${up.label} (${up.benefitText})`;
+      upBtn.title = `Kosten: ${costText}`;
+      upBtn.onclick = () => this.callbacks?.onUpgradeBuilding?.(info.id);
+      actions.appendChild(upBtn);
+
+      const costLine = document.createElement('div');
+      costLine.className = 'diplo-meta';
+      costLine.style.width = '100%';
+      costLine.textContent = `Ausbaukosten: ${costText}`;
+      actions.appendChild(costLine);
+    }
+
     if (info.ownerId === FACTIONS.PLAYER && info.canPause && !info.underConstruction) {
       const pauseBtn = document.createElement('button');
       pauseBtn.type = 'button';

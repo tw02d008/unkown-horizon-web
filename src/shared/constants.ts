@@ -24,7 +24,12 @@ export const FACTIONS = {
   AI_OPPONENT: 2,
   FREE_TRADER: 3,
   PIRATES: 4,
+  AI_OPPONENT_2: 5,
 } as const;
+
+export function isAiFaction(ownerId: number): boolean {
+  return ownerId === FACTIONS.AI_OPPONENT || ownerId === FACTIONS.AI_OPPONENT_2;
+}
 
 export const TIER = {
   NATURE: 0,

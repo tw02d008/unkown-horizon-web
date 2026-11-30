@@ -1,12 +1,19 @@
 import { BUILDINGS, FACTIONS, RES, TICK_RATE, TIER } from '../../shared/constants';
 import { getGermanBuildingName, getGermanResourceName } from '../../shared/deNames';
-import { getBuildingRadiusInfo } from '../../shared/progression';
+import {
+  FERTILITY_LABELS_DE,
+  getBuildingRadiusInfo,
+  getBuildingUpgradeSpec,
+  getHubExtraMarketCarts,
+  type FertilityKey,
+} from '../../shared/progression';
 import type {
   ArmyStance,
   BottleneckWarning,
   BuildingInspectorInfo,
   BuildingInstanceData,
   BuildingSlotEntry,
+  BuildingUpgradeInfo,
   DifficultyLevel,
   EconomyStats,
   GameData,
@@ -18,6 +25,7 @@ import type {
   ServiceInspectorDetails,
   WaitingProducerInfo,
 } from '../../shared/types';
+import { hasResourcesForCosts } from '../world/BuildValidator';
 import type { WorldGrid } from '../world/Grid';
 import { distanceBetweenBuildings, findAvailableOutputResource } from './CollectorHelpers';
 import type { CollectorManager } from './CollectorManager';
@@ -426,6 +434,7 @@ export interface InspectorOptions {
   readonly storageLimit?: number;
   readonly upkeepMultiplier?: number;
   readonly collectors?: CollectorManager;
+  readonly islandFertilities?: readonly FertilityKey[];
 }
 
 export function buildInspectorInfo(
@@ -628,18 +637,22 @@ export function buildInspectorInfo(
         waitingProducers++;
       }
     }
-    const marketCarts = cartSummary?.total ?? (inst.buildingId === BUILDINGS.WAREHOUSE ? 3 : 2);
+    const baseCarts =
+      (inst.buildingId === BUILDINGS.WAREHOUSE ? 3 : 2) +
+      getHubExtraMarketCarts(inst.buildingId, inst.level);
+    const marketCarts = cartSummary?.total ?? baseCarts;
     const storageLimit = inspectorOptions?.storageLimit;
     const limitSuffix =
       storageLimit !== undefined && Number.isFinite(storageLimit)
         ? ` · Lagerlimit: ${storageLimit}/Ware`
         : '';
+    const levelLabel = inst.level > 0 ? ` (Stufe ${inst.level + 1})` : '';
     const note =
       inst.buildingId === BUILDINGS.MAIN_SQUARE
-        ? `Verteilzentrum mit ${marketCarts} Marktkarren · Gemeinsames Insellager${limitSuffix}.`
+        ? `Verteilzentrum${levelLabel} mit ${marketCarts} Marktkarren · Gemeinsames Insellager${limitSuffix}.`
         : inst.buildingId === BUILDINGS.WAREHOUSE
-          ? `Insel-Kontor mit ${marketCarts} Marktkarren · Gemeinsames Insellager & Seehandel${limitSuffix}.`
-          : `Lagerzelt mit ${marketCarts} Marktkarren · Gemeinsames Insellager (+30 Limit)${limitSuffix}.`;
+          ? `Insel-Kontor${levelLabel} mit ${marketCarts} Marktkarren · Gemeinsames Insellager & Seehandel${limitSuffix}.`
+          : `Lagerzelt${levelLabel} mit ${marketCarts} Marktkarren · Gemeinsames Insellager${limitSuffix}.`;
     hubInfo = {
       marketCarts,
       ...(cartSummary ? { busyCarts: cartSummary.busy, cartTasks: cartSummary.tasks } : {}),
@@ -693,7 +706,10 @@ export function buildInspectorInfo(
     let status: ProductionInspectorDetails['status'] = 'idle';
     let statusLabel = 'Bereit';
     let missingResId: number | undefined;
-    if (eb.paused) {
+    if (eb.depositMax !== undefined && (eb.depositRemaining ?? 0) <= 0) {
+      status = 'depleted';
+      statusLabel = '⛏ Vorkommen erschöpft — abreißen oder neue Lagerstätte erschließen!';
+    } else if (eb.paused) {
       status = 'paused';
       statusLabel = 'Pausiert (spart Unterhalt)';
     } else if (needsRoad && !hasRoad) {
@@ -782,6 +798,9 @@ export function buildInspectorInfo(
       ...(missingResId !== undefined ? { missingResId } : {}),
       slots,
       recipeText,
+      ...(eb.depositMax !== undefined
+        ? { depositRemaining: eb.depositRemaining ?? 0, depositMax: eb.depositMax }
+        : {}),
     };
   }
 
@@ -832,6 +851,25 @@ export function buildInspectorInfo(
     };
   }
 
+  let upgradeInfo: BuildingUpgradeInfo | undefined;
+  if (inst.ownerId === FACTIONS.PLAYER && !eb?.underConstruction) {
+    const spec = getBuildingUpgradeSpec(inst.buildingId, inst.level);
+    if (spec) {
+      upgradeInfo = {
+        nextLevel: spec.nextLevel,
+        label: spec.label,
+        costs: { ...spec.costs },
+        benefitText: spec.benefitText,
+        canAfford: settlementStock ? hasResourcesForCosts(settlementStock, spec.costs) : false,
+      };
+    }
+  }
+
+  const islandFertilities =
+    hubInfo && inspectorOptions?.islandFertilities
+      ? inspectorOptions.islandFertilities.map((k) => FERTILITY_LABELS_DE[k] ?? k)
+      : undefined;
+
   const canPause =
     inst.ownerId === FACTIONS.PLAYER &&
     !eb?.underConstruction &&
@@ -867,5 +905,7 @@ export function buildInspectorInfo(
     ...(hubInfo ? { hubInfo } : {}),
     ...(productionDetails ? { productionDetails } : {}),
     ...(serviceDetails ? { serviceDetails } : {}),
+    ...(upgradeInfo ? { upgradeInfo } : {}),
+    ...(islandFertilities && islandFertilities.length > 0 ? { islandFertilities } : {}),
   };
 }

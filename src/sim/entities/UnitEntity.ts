@@ -62,7 +62,13 @@ export class CollectorUnit {
     this.capacity = capacity;
   }
 
-  assignOutboundPath(targetBuildingId: number, path: Array<[number, number]>, carryRes = 0, carryAmt = 0): void {
+  assignOutboundPath(
+    targetBuildingId: number,
+    path: Array<[number, number]>,
+    carryRes = 0,
+    carryAmt = 0,
+    getRoadTier?: (x: number, y: number) => number,
+  ): void {
     this.targetBuildingId = targetBuildingId;
     this.path = path;
     this.pathIndex = 0;
@@ -70,7 +76,7 @@ export class CollectorUnit {
     this.carryAmount = carryAmt;
     this.state = 'MOVE_TO_TARGET';
     this.actionCode = UNIT_ACTION_CODE.MOVE;
-    this.beginNextSegment();
+    this.beginNextSegment(getRoadTier);
   }
 
   startReturnHome(workTicks = 16): void {
@@ -79,7 +85,7 @@ export class CollectorUnit {
     this.workTicksLeft = workTicks;
   }
 
-  advanceMovement(): 'MOVING' | 'ARRIVED_TARGET' | 'ARRIVED_HOME' {
+  advanceMovement(getRoadTier?: (x: number, y: number) => number): 'MOVING' | 'ARRIVED_TARGET' | 'ARRIVED_HOME' {
     if (this.path.length === 0 || this.pathIndex >= this.path.length) {
       return this.state === 'MOVE_TO_TARGET' ? 'ARRIVED_TARGET' : 'ARRIVED_HOME';
     }
@@ -97,17 +103,17 @@ export class CollectorUnit {
         this.actionCode = UNIT_ACTION_CODE.IDLE;
         return this.state === 'MOVE_TO_TARGET' ? 'ARRIVED_TARGET' : 'ARRIVED_HOME';
       }
-      this.beginNextSegment();
+      this.beginNextSegment(getRoadTier);
     }
     return 'MOVING';
   }
 
-  flipToReturnPath(): void {
+  flipToReturnPath(getRoadTier?: (x: number, y: number) => number): void {
     this.path.reverse();
     this.pathIndex = 0;
     this.state = 'MOVE_HOME';
     this.actionCode = UNIT_ACTION_CODE.MOVE;
-    this.beginNextSegment();
+    this.beginNextSegment(getRoadTier);
   }
 
   resetIdle(homeX: number, homeY: number, waitTicks = 16): void {
@@ -138,7 +144,7 @@ export class CollectorUnit {
     out[offset + 6] = this.carryAmount > 0 ? 1 : 0;
   }
 
-  private beginNextSegment(): void {
+  private beginNextSegment(getRoadTier?: (x: number, y: number) => number): void {
     if (this.pathIndex === 0 && this.path.length > 0) {
       const first = this.path[0];
       if (first) {
@@ -157,7 +163,12 @@ export class CollectorUnit {
     const dx = this.stepToX - this.stepFromX;
     const dy = this.stepToY - this.stepFromY;
     this.facingDeg = deltaToWorldFacingDeg(dx, dy, this.facingDeg);
-    this.stepDuration = dx !== 0 && dy !== 0 ? 17 : 12;
+    const onGravel =
+      getRoadTier !== undefined &&
+      (getRoadTier(Math.round(this.stepToX), Math.round(this.stepToY)) >= 2 ||
+        getRoadTier(Math.round(this.stepFromX), Math.round(this.stepFromY)) >= 2);
+    const isDiag = dx !== 0 && dy !== 0;
+    this.stepDuration = onGravel ? (isDiag ? 11 : 8) : isDiag ? 17 : 12;
     this.stepProgress = 0;
   }
 

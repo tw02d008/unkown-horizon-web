@@ -1,5 +1,6 @@
 import { BUILDINGS, FACTIONS, RES, TICK_RATE, UNITS } from '../../shared/constants';
 import { getGermanBuildingName, getGermanResourceName } from '../../shared/deNames';
+import { getHubExtraMarketCarts } from '../../shared/progression';
 import type { BuildingDef, BuildingInstanceData, GameData, SavedCollectorState } from '../../shared/types';
 import type { EconomyBuilding } from '../economy/Production';
 import type { SettlementInventory } from '../economy/Storage';
@@ -24,6 +25,7 @@ const STORAGE_HUB_IDS = new Set<number>([
 ]);
 
 const MAX_PICKUP_SAMPLES = 40;
+const TREE_REGROW_TICKS = 45 * TICK_RATE;
 
 export class CollectorManager {
   readonly units = new Map<number, CollectorUnit>();
@@ -35,11 +37,12 @@ export class CollectorManager {
   onBuildingAdded(inst: BuildingInstanceData, def?: BuildingDef): void {
     const cx = Math.floor(inst.x + inst.sizeX * 0.5);
     const cy = Math.floor(inst.y + inst.sizeY * 0.5);
+    const extraCarts = getHubExtraMarketCarts(inst.buildingId, inst.level);
 
     if (inst.buildingId === BUILDINGS.WAREHOUSE) {
-      for (let i = 0; i < 3; i++) this.spawnUnit(UNITS.STORAGE_COLLECTOR, inst.id, cx, cy, 8);
+      for (let i = 0; i < 3 + extraCarts; i++) this.spawnUnit(UNITS.STORAGE_COLLECTOR, inst.id, cx, cy, 8);
     } else if (inst.buildingId === BUILDINGS.STORAGE || inst.buildingId === BUILDINGS.MAIN_SQUARE) {
-      for (let i = 0; i < 2; i++) this.spawnUnit(UNITS.STORAGE_COLLECTOR, inst.id, cx, cy, 8);
+      for (let i = 0; i < 2 + extraCarts; i++) this.spawnUnit(UNITS.STORAGE_COLLECTOR, inst.id, cx, cy, 8);
     } else if (inst.buildingId === BUILDINGS.LUMBERJACK) {
       this.spawnUnit(UNITS.LUMBERJACK_COLLECTOR, inst.id, cx, cy, 1);
     } else if (inst.buildingId === BUILDINGS.RESIDENTIAL) {
@@ -58,6 +61,14 @@ export class CollectorManager {
       for (let i = 0; i < rescueCols; i++) {
         this.spawnUnit(UNITS.DISASTER_RECOVERY_COLLECTOR, inst.id, cx, cy, 1);
       }
+    }
+  }
+
+  addMarketCartsForHub(inst: BuildingInstanceData, count: number): void {
+    const cx = Math.floor(inst.x + inst.sizeX * 0.5);
+    const cy = Math.floor(inst.y + inst.sizeY * 0.5);
+    for (let i = 0; i < count; i++) {
+      this.spawnUnit(UNITS.STORAGE_COLLECTOR, inst.id, cx, cy, 8);
     }
   }
 
@@ -106,8 +117,11 @@ export class CollectorManager {
     pathfinder: RoadPathfinder,
     econBuildings: ReadonlyMap<number, EconomyBuilding>,
     settlement: SettlementInventory,
+    enableTreeRegrowth = false,
+    updatedOut?: BuildingInstanceData[],
   ): boolean {
     let changed = false;
+    const getRoadTier = (x: number, y: number): number => grid.getRoadTier(x, y);
 
     for (const unit of this.units.values()) {
       const home = econBuildings.get(unit.homeBuildingId);
@@ -125,15 +139,15 @@ export class CollectorManager {
       if (unit.state === 'WORK_AT_TARGET') {
         unit.workTicksLeft--;
         if (unit.workTicksLeft <= 0) {
-          if (this.finishWorkAtTarget(unit, home, econBuildings, settlement)) {
+          if (this.finishWorkAtTarget(unit, home, econBuildings, settlement, enableTreeRegrowth, updatedOut)) {
             changed = true;
           }
-          unit.flipToReturnPath();
+          unit.flipToReturnPath(getRoadTier);
         }
         continue;
       }
 
-      const moveResult = unit.advanceMovement();
+      const moveResult = unit.advanceMovement(getRoadTier);
       if (moveResult === 'ARRIVED_TARGET') {
         const workDuration = unit.unitTypeId === UNITS.LUMBERJACK_COLLECTOR || unit.unitTypeId === UNITS.DISASTER_RECOVERY_COLLECTOR ? 16 : 8;
         unit.startReturnHome(workDuration);
@@ -223,6 +237,7 @@ export class CollectorManager {
 
     for (const candidate of econBuildings.values()) {
       if (candidate.instance.buildingId !== BUILDINGS.TREE) continue;
+      if (candidate.regrowTicksLeft !== undefined && candidate.regrowTicksLeft > 0) continue;
       if (candidate.storage.get(RES.TREES) < 1) continue;
       if (this.reservedTargets.has(candidate.instance.id)) continue;
       const dist = distanceBetweenBuildings(home.instance, candidate.instance);
@@ -327,7 +342,7 @@ export class CollectorManager {
     }
     unit.requestedResId = bestResId;
     this.reservedTargets.add(bestProducer.instance.id);
-    unit.assignOutboundPath(bestProducer.instance.id, bestPath);
+    unit.assignOutboundPath(bestProducer.instance.id, bestPath, 0, 0, (x, y) => grid.getRoadTier(x, y));
   }
 
   private dispatchCompanyInputCollector(
@@ -349,7 +364,7 @@ export class CollectorManager {
       return;
     }
     unit.requestedResId = neededRes;
-    unit.assignOutboundPath(hub.hub.instance.id, hub.path);
+    unit.assignOutboundPath(hub.hub.instance.id, hub.path, 0, 0, (x, y) => grid.getRoadTier(x, y));
   }
 
   private dispatchSettlerCollector(
@@ -371,7 +386,7 @@ export class CollectorManager {
       return;
     }
     unit.requestedResId = neededRes;
-    unit.assignOutboundPath(hub.hub.instance.id, hub.path);
+    unit.assignOutboundPath(hub.hub.instance.id, hub.path, 0, 0, (x, y) => grid.getRoadTier(x, y));
   }
 
   private dispatchDisasterRecovery(
@@ -421,7 +436,7 @@ export class CollectorManager {
     const path = roadPath ?? buildStraightGridPath(hx, hy, tx, ty);
 
     this.reservedTargets.add(bestTarget.instance.id);
-    unit.assignOutboundPath(bestTarget.instance.id, path);
+    unit.assignOutboundPath(bestTarget.instance.id, path, 0, 0, (x, y) => grid.getRoadTier(x, y));
   }
 
   private findNearestRoadHub(
@@ -454,6 +469,8 @@ export class CollectorManager {
     home: EconomyBuilding,
     econBuildings: ReadonlyMap<number, EconomyBuilding>,
     settlement: SettlementInventory,
+    enableTreeRegrowth = false,
+    updatedOut?: BuildingInstanceData[],
   ): boolean {
     const target = econBuildings.get(unit.targetBuildingId);
     if (!target) return false;
@@ -462,6 +479,19 @@ export class CollectorManager {
       const taken = target.storage.remove(RES.TREES, 1);
       unit.carryResource = RES.TREES;
       unit.carryAmount = taken;
+      if (enableTreeRegrowth && taken > 0 && target.instance.buildingId === BUILDINGS.TREE) {
+        const rem = (target.woodRemaining ?? 3) - 1;
+        if (rem <= 0) {
+          target.woodRemaining = 0;
+          target.regrowTicksLeft = TREE_REGROW_TICKS;
+          target.instance.regrowing = true;
+          updatedOut?.push({ ...target.instance });
+          return true;
+        } else {
+          target.woodRemaining = rem;
+          target.storage.add(RES.TREES, 1);
+        }
+      }
       return false;
     }
     if (unit.unitTypeId === UNITS.FIELD_COLLECTOR) {

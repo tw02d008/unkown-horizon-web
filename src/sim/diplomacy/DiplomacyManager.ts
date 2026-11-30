@@ -1,6 +1,8 @@
 import { FACTIONS } from '../../shared/constants';
 import type {
   DiplomaticEvent,
+  DiplomaticProposal,
+  DiplomaticProposalKind,
   DiplomaticRelationRecord,
   DiplomaticStance,
   EventSeverity,
@@ -12,11 +14,13 @@ export interface FactionInfo {
   readonly id: number;
   readonly name: string;
   readonly kind: FactionKind;
+  readonly personality?: 'mercantile' | 'martial';
 }
 
 export const WORLD_FACTIONS: readonly FactionInfo[] = [
   { id: FACTIONS.PLAYER, name: 'Spieler', kind: 'human' },
-  { id: FACTIONS.AI_OPPONENT, name: 'Vasco da Gama', kind: 'ai' },
+  { id: FACTIONS.AI_OPPONENT, name: 'Vasco da Gama', kind: 'ai', personality: 'mercantile' },
+  { id: FACTIONS.AI_OPPONENT_2, name: 'Admiral Barbarossa', kind: 'ai', personality: 'martial' },
   { id: FACTIONS.FREE_TRADER, name: 'Freihändler', kind: 'trader' },
   { id: FACTIONS.PIRATES, name: 'Schwarze Korsaren', kind: 'pirate' },
 ];
@@ -34,11 +38,13 @@ function makePairKey(a: number, b: number): string {
 
 /**
  * Symmetrical faction diplomacy matrix handling War, Neutrality, Trade Treaties,
- * Alliances, Reputation, and deterministic event logging.
+ * Alliances, Reputation, interactive AI proposals, and deterministic event logging.
  */
 export class DiplomacyManager {
   private readonly relations = new Map<string, DiplomaticRelationRecord>();
   private readonly eventLog: DiplomaticEvent[] = [];
+  private readonly proposals: DiplomaticProposal[] = [];
+  private nextProposalId = 1;
 
   constructor() {
     this.resetDefaults();
@@ -47,11 +53,17 @@ export class DiplomacyManager {
   resetDefaults(): void {
     this.relations.clear();
     this.eventLog.length = 0;
+    this.proposals.length = 0;
+    this.nextProposalId = 1;
     this.setRelation(FACTIONS.PLAYER, FACTIONS.AI_OPPONENT, 'neutral', 50);
+    this.setRelation(FACTIONS.PLAYER, FACTIONS.AI_OPPONENT_2, 'neutral', 40);
     this.setRelation(FACTIONS.PLAYER, FACTIONS.FREE_TRADER, 'trade', 75);
     this.setRelation(FACTIONS.PLAYER, FACTIONS.PIRATES, 'war', 15);
+    this.setRelation(FACTIONS.AI_OPPONENT, FACTIONS.AI_OPPONENT_2, 'neutral', 45);
     this.setRelation(FACTIONS.AI_OPPONENT, FACTIONS.FREE_TRADER, 'trade', 70);
     this.setRelation(FACTIONS.AI_OPPONENT, FACTIONS.PIRATES, 'war', 15);
+    this.setRelation(FACTIONS.AI_OPPONENT_2, FACTIONS.FREE_TRADER, 'trade', 60);
+    this.setRelation(FACTIONS.AI_OPPONENT_2, FACTIONS.PIRATES, 'war', 10);
     this.setRelation(FACTIONS.FREE_TRADER, FACTIONS.PIRATES, 'neutral', 40);
   }
 
@@ -92,6 +104,10 @@ export class DiplomacyManager {
     return st === 'trade' || st === 'alliance' || st === 'neutral';
   }
 
+  areAllies(a: number, b: number): boolean {
+    return a === b || this.getStance(a, b) === 'alliance';
+  }
+
   areEnemies(a: number, b: number): boolean {
     return this.getStance(a, b) === 'war';
   }
@@ -124,6 +140,60 @@ export class DiplomacyManager {
     return false;
   }
 
+  hasPendingProposalFrom(factionId: number): boolean {
+    return this.proposals.some((p) => p.fromFactionId === factionId);
+  }
+
+  pushProposal(
+    fromFactionId: number,
+    kind: DiplomaticProposalKind,
+    goldAmount: number,
+    message: string,
+    createdTick: number,
+    durationTicks = 16 * 120,
+  ): DiplomaticProposal {
+    const name = WORLD_FACTIONS.find((f) => f.id === fromFactionId)?.name ?? `Partei ${fromFactionId}`;
+    const proposal: DiplomaticProposal = {
+      id: this.nextProposalId++,
+      fromFactionId,
+      fromFactionName: name,
+      kind,
+      goldAmount,
+      message,
+      createdTick,
+      expiresTick: createdTick + durationTicks,
+    };
+    this.proposals.push(proposal);
+    if (this.proposals.length > 6) {
+      this.proposals.shift();
+    }
+    this.pushEvent(createdTick, `📜 ${name}: ${message}`, { kind: kind === 'tribute_demand' ? 'warn' : 'info' });
+    return proposal;
+  }
+
+  getProposals(): DiplomaticProposal[] {
+    return this.proposals.map((p) => ({ ...p }));
+  }
+
+  consumeProposal(proposalId: number): DiplomaticProposal | null {
+    const idx = this.proposals.findIndex((p) => p.id === proposalId);
+    if (idx < 0) return null;
+    const [removed] = this.proposals.splice(idx, 1);
+    return removed ?? null;
+  }
+
+  expireProposals(tick: number): boolean {
+    let changed = false;
+    for (let i = this.proposals.length - 1; i >= 0; i--) {
+      const p = this.proposals[i];
+      if (p && tick >= p.expiresTick) {
+        this.proposals.splice(i, 1);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   pushEvent(
     tick: number,
     text: string,
@@ -150,7 +220,11 @@ export class DiplomacyManager {
     for (const rel of this.relations.values()) {
       out.push({ ...rel });
     }
-    return { relations: out };
+    return {
+      relations: out,
+      proposals: this.proposals.map((p) => ({ ...p })),
+      nextProposalId: this.nextProposalId,
+    };
   }
 
   restoreState(saved?: SavedDiplomacyState): void {
@@ -160,6 +234,14 @@ export class DiplomacyManager {
       const r = saved.relations[i];
       if (!r) continue;
       this.setRelation(r.factionA, r.factionB, r.stance, r.reputation);
+    }
+    if (saved.proposals) {
+      for (const p of saved.proposals) {
+        this.proposals.push({ ...p });
+      }
+    }
+    if (saved.nextProposalId && saved.nextProposalId > this.nextProposalId) {
+      this.nextProposalId = saved.nextProposalId;
     }
   }
 }

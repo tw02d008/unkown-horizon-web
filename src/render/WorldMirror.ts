@@ -1,4 +1,5 @@
 import { BUILDINGS } from '../shared/constants';
+import type { FertilityKey } from '../shared/progression';
 import type { BuildingInstanceData, GameData, MapData, ShipSummary } from '../shared/types';
 import { RoadPathfinder } from '../sim/pathfinding/AStar';
 import {
@@ -10,6 +11,12 @@ import { WorldGrid } from '../sim/world/Grid';
 
 const HUMAN_PLAYER_ID = 1;
 
+function roadTierForBuilding(buildingId: number): 0 | 1 | 2 {
+  if (buildingId === BUILDINGS.GRAVEL_PATH) return 2;
+  if (buildingId === BUILDINGS.TRAIL) return 1;
+  return 0;
+}
+
 /**
  * Lightweight main-thread mirror of grid occupancy, settlements, ships, and resources
  * synchronized from Worker snapshots for zero-latency 60 FPS build previews.
@@ -20,6 +27,7 @@ export class WorldMirror {
   readonly buildings = new Map<number, BuildingInstanceData>();
   readonly settledIslands = new Set<number>();
   readonly islandOwners = new Map<number, number>();
+  readonly islandFertilities = new Map<number, Set<FertilityKey>>();
   ships: ShipSummary[] = [];
   resources: Record<number, number> = {};
   private readonly pathfinder = new RoadPathfinder();
@@ -29,10 +37,22 @@ export class WorldMirror {
     this.gameData = gameData;
   }
 
+  setIslandFertilities(fertMap?: Record<number, string[]>): void {
+    if (!fertMap) return;
+    this.islandFertilities.clear();
+    for (const [k, list] of Object.entries(fertMap)) {
+      const iid = Number(k);
+      if (Number.isFinite(iid)) {
+        this.islandFertilities.set(iid, new Set(list as FertilityKey[]));
+      }
+    }
+  }
+
   applyReady(
     buildings: readonly BuildingInstanceData[],
     resources: Record<number, number>,
     ships: ShipSummary[],
+    islandFertilities?: Record<number, string[]>,
   ): void {
     this.buildings.clear();
     this.settledIslands.clear();
@@ -42,12 +62,13 @@ export class WorldMirror {
     this.grid.settlementOwner.fill(-1);
     this.resources = { ...resources };
     this.ships = ships;
+    this.setIslandFertilities(islandFertilities);
 
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
       if (!b) continue;
       this.buildings.set(b.id, b);
-      this.grid.setBuildingFootprint(b.x, b.y, b.sizeX, b.sizeY, b.id, b.buildingId === BUILDINGS.TRAIL);
+      this.grid.setBuildingFootprint(b.x, b.y, b.sizeX, b.sizeY, b.id, roadTierForBuilding(b.buildingId));
       if (b.buildingId === BUILDINGS.WAREHOUSE) {
         const islandId = this.grid.getIslandId(b.x, b.y);
         if (islandId >= 0) {
@@ -138,7 +159,7 @@ export class WorldMirror {
       const b = added[i];
       if (!b) continue;
       this.buildings.set(b.id, b);
-      this.grid.setBuildingFootprint(b.x, b.y, b.sizeX, b.sizeY, b.id, b.buildingId === BUILDINGS.TRAIL);
+      this.grid.setBuildingFootprint(b.x, b.y, b.sizeX, b.sizeY, b.id, roadTierForBuilding(b.buildingId));
       if (b.buildingId === BUILDINGS.WAREHOUSE) {
         const islandId = this.grid.getIslandId(b.x, b.y);
         if (islandId >= 0) {
@@ -186,6 +207,7 @@ export class WorldMirror {
         const cy = y + sy * 0.5 - 0.5;
         return this.ships.some((s) => s.ownerId === HUMAN_PLAYER_ID && Math.hypot(s.x - cx, s.y - cy) <= 8);
       },
+      this.islandFertilities.size > 0 ? this.islandFertilities : undefined,
     );
   }
 
@@ -195,8 +217,11 @@ export class WorldMirror {
     endX: number,
     endY: number,
     clockwise: boolean,
+    roadBuildingId: number = BUILDINGS.TRAIL,
   ): { tiles: Array<[number, number]>; valid: boolean } {
-    const trailDef = this.gameData.buildings[BUILDINGS.TRAIL];
+    const chosenRoadId = roadBuildingId === BUILDINGS.GRAVEL_PATH ? BUILDINGS.GRAVEL_PATH : BUILDINGS.TRAIL;
+    const targetTier = chosenRoadId === BUILDINGS.GRAVEL_PATH ? 2 : 1;
+    const roadDef = this.gameData.buildings[chosenRoadId];
     const path = this.pathfinder.findRoadLine(
       this.grid,
       startX,
@@ -211,7 +236,7 @@ export class WorldMirror {
           this.resources,
           this.settledIslands,
           HUMAN_PLAYER_ID,
-          BUILDINGS.TRAIL,
+          chosenRoadId,
           x,
           y,
           45,
@@ -224,10 +249,10 @@ export class WorldMirror {
     }
     let newCount = 0;
     for (const [tx, ty] of path) {
-      if (!this.grid.isRoad(tx, ty)) newCount++;
+      if (this.grid.getRoadTier(tx, ty) < targetTier) newCount++;
     }
     const affordable =
-      !trailDef || newCount === 0 || hasResourcesForCosts(this.resources, trailDef.buildingCosts, newCount);
+      !roadDef || newCount === 0 || hasResourcesForCosts(this.resources, roadDef.buildingCosts, newCount);
     return { tiles: path, valid: affordable };
   }
 }

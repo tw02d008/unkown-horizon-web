@@ -81,6 +81,7 @@ export function spawnNeutralActors(
   waterPathfinder: WaterPathfinder,
   allocateShipId: () => number,
   ships: Map<number, ShipEntity>,
+  enablePirates = true,
 ): void {
   const ring = buildPerimeterWaypoints(grid, waterPathfinder, mapData);
   if (ring.length === 0) return;
@@ -102,7 +103,7 @@ export function spawnNeutralActors(
   }
 
   const pirateStart = ring[Math.min(2, ring.length - 1)];
-  if (pirateStart) {
+  if (enablePirates && pirateStart) {
     const pirate = new ShipEntity(
       allocateShipId(),
       'Korsar Krake',

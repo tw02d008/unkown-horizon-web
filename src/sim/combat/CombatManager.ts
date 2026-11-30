@@ -1,4 +1,4 @@
-import { BUILDINGS, FACTIONS, RES, UNIT_ACTION_CODE, UNITS } from '../../shared/constants';
+import { BUILDINGS, FACTIONS, isAiFaction, RES, UNIT_ACTION_CODE, UNITS } from '../../shared/constants';
 import type {
   BuildingInstanceData,
   FlotsamView,
@@ -266,7 +266,7 @@ export class CombatManager {
 
       let collected = false;
       for (const ship of ctx.ships.values()) {
-        if (ship.ownerId !== FACTIONS.PLAYER && ship.ownerId !== FACTIONS.AI_OPPONENT) continue;
+        if (ship.ownerId !== FACTIONS.PLAYER && !isAiFaction(ship.ownerId)) continue;
         if (Math.hypot(ship.x - f.x, ship.y - f.y) <= 2.2) {
           this.collectFlotsam(ship, f, ctx);
           this.flotsam.splice(i, 1);
@@ -505,7 +505,7 @@ export class CombatManager {
     let changed = false;
     for (const ship of ctx.ships.values()) {
       if (ship.hp >= ship.maxHp || ship.state === 'SAILING') continue;
-      if (ship.ownerId !== FACTIONS.PLAYER && ship.ownerId !== FACTIONS.AI_OPPONENT) continue;
+      if (ship.ownerId !== FACTIONS.PLAYER && !isAiFaction(ship.ownerId)) continue;
       for (const b of ctx.buildings.values()) {
         if (b.buildingId !== BUILDINGS.BOAT_BUILDER || b.ownerId !== ship.ownerId) continue;
         const bx = b.x + b.sizeX * 0.5 - 0.5;

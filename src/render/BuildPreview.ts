@@ -145,7 +145,14 @@ export class BuildPreview {
       }
       gridToScreen(sx, sy, camRotation, this.tempPt);
       const ratio = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
-      const fillCol = s.ownerId === FACTIONS.PIRATES ? 0xef4444 : s.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : 0x22c55e;
+      const fillCol =
+        s.ownerId === FACTIONS.PIRATES
+          ? 0xef4444
+          : s.ownerId === FACTIONS.AI_OPPONENT
+            ? 0xc084fc
+            : s.ownerId === FACTIONS.AI_OPPONENT_2
+              ? 0xfb923c
+              : 0x22c55e;
       this.drawHpBar(this.tempPt.x, this.tempPt.y - 44 * ASSET_SCALE, 32 * ASSET_SCALE, ratio, fillCol);
       const embarked = s.embarkedCount ?? 0;
       if (embarked > 0) {
@@ -172,7 +179,14 @@ export class BuildPreview {
         if (!b.maxHp || b.maxHp <= 0 || b.hp === undefined || b.hp >= b.maxHp) continue;
         footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
         const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));
-        const fillCol = b.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : b.ownerId === FACTIONS.PLAYER ? 0x22c55e : 0xf59e0b;
+        const fillCol =
+          b.ownerId === FACTIONS.AI_OPPONENT
+            ? 0xc084fc
+            : b.ownerId === FACTIONS.AI_OPPONENT_2
+              ? 0xfb923c
+              : b.ownerId === FACTIONS.PLAYER
+                ? 0x22c55e
+                : 0xf59e0b;
         this.drawHpBar(this.tempPt.x, this.tempPt.y - 38 * ASSET_SCALE, 36 * ASSET_SCALE, ratio, fillCol);
       }
     }

@@ -43,6 +43,7 @@ export interface SerializableWorldView {
   readonly disasters: DisasterManager;
   readonly diplomacy: DiplomacyManager;
   readonly aiOpponent: AiOpponent;
+  readonly aiOpponents?: ReadonlyArray<{ ai: AiOpponent; wallet: PlayerWallet }>;
   readonly combat: CombatManager;
   readonly scenario: ScenarioEngine;
   readonly unlockedTier?: number;
@@ -53,6 +54,10 @@ export interface SerializableWorldView {
   readonly armyStance?: import('../../shared/types').ArmyStance;
   readonly enableConstructionSites?: boolean;
   readonly enforceStorageLimits?: boolean;
+  readonly enforceFertilities?: boolean;
+  readonly enableFiniteDeposits?: boolean;
+  readonly enableTreeRegrowth?: boolean;
+  readonly matchSettings?: import('../../shared/types').MatchSettings;
   readonly upkeepTickCounter?: number;
 }
 
@@ -112,6 +117,13 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
             buildTotalTicks: eb.buildTotalTicks,
           }
         : {}),
+      ...(eb.depositMax !== undefined
+        ? { depositRemaining: eb.depositRemaining ?? 0, depositMax: eb.depositMax }
+        : {}),
+      ...(eb.woodRemaining !== undefined ? { woodRemaining: eb.woodRemaining } : {}),
+      ...(eb.regrowTicksLeft !== undefined && eb.regrowTicksLeft > 0
+        ? { regrowTicksLeft: eb.regrowTicksLeft }
+        : {}),
     });
   }
 
@@ -124,6 +136,10 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
   for (const [islandId, ownerId] of view.settlementOwners) {
     settlementOwners.push({ islandId, ownerId });
   }
+
+  const aiStates = view.aiOpponents
+    ? view.aiOpponents.map((entry) => entry.ai.exportState(entry.wallet.gold))
+    : [view.aiOpponent.exportState(view.aiWallet.gold)];
 
   return {
     version: 1,
@@ -153,6 +169,7 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
     plagueCheckCounter: view.disasters.plagueCheckCounter,
     diplomacy: view.diplomacy.exportState(),
     aiState: view.aiOpponent.exportState(view.aiWallet.gold),
+    aiStates,
     projectiles: view.combat.exportProjectiles(),
     flotsam: view.combat.exportFlotsam(),
     towerCooldowns: view.combat.exportTowerCooldowns(),
@@ -173,6 +190,10 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
     ...(view.armyStance !== undefined ? { armyStance: view.armyStance } : {}),
     ...(view.enableConstructionSites !== undefined ? { enableConstructionSites: view.enableConstructionSites } : {}),
     ...(view.enforceStorageLimits !== undefined ? { enforceStorageLimits: view.enforceStorageLimits } : {}),
+    ...(view.enforceFertilities !== undefined ? { enforceFertilities: view.enforceFertilities } : {}),
+    ...(view.enableFiniteDeposits !== undefined ? { enableFiniteDeposits: view.enableFiniteDeposits } : {}),
+    ...(view.enableTreeRegrowth !== undefined ? { enableTreeRegrowth: view.enableTreeRegrowth } : {}),
+    ...(view.matchSettings ? { matchSettings: { ...view.matchSettings } } : {}),
     ...(view.upkeepTickCounter !== undefined ? { upkeepTickCounter: view.upkeepTickCounter } : {}),
   };
 }
@@ -221,6 +242,17 @@ export function restoreSavedEconBuildings(
     eb.underConstruction = saved.underConstruction ?? false;
     eb.buildTicksLeft = saved.buildTicksLeft ?? 0;
     eb.buildTotalTicks = saved.buildTotalTicks ?? 0;
+    if (saved.depositMax !== undefined) {
+      eb.depositMax = saved.depositMax;
+      eb.depositRemaining = saved.depositRemaining ?? 0;
+    }
+    if (saved.woodRemaining !== undefined) {
+      eb.woodRemaining = saved.woodRemaining;
+    }
+    if (saved.regrowTicksLeft !== undefined) {
+      eb.regrowTicksLeft = saved.regrowTicksLeft;
+      inst.regrowing = saved.regrowTicksLeft > 0;
+    }
     econBuildings.set(inst.id, eb);
   }
 }

@@ -162,6 +162,22 @@ export interface AtlasManifest {
 
 export type DifficultyLevel = 'relaxed' | 'normal' | 'hard';
 export type ArmyStance = 'defend' | 'attack' | 'hold';
+export type RandomMapSize = 'small' | 'medium' | 'large';
+export type StartResourcesPreset = 'scarce' | 'standard' | 'abundant';
+
+export interface RandomMapConfig {
+  readonly seed: number;
+  readonly size: RandomMapSize;
+  readonly islandCount?: number;
+}
+
+export interface MatchSettings {
+  readonly aiCount: 0 | 1 | 2;
+  readonly enablePirates: boolean;
+  readonly enableDisasters: boolean;
+  readonly startResources: StartResourcesPreset;
+  readonly randomMapConfig?: RandomMapConfig;
+}
 
 export interface EmbarkedSoldierData {
   readonly id: number;
@@ -188,6 +204,7 @@ export interface BuildingInstanceData {
   underConstruction?: boolean;
   constructionProgress?: number;
   paused?: boolean;
+  regrowing?: boolean;
 }
 
 export interface WarehouseTradeOffer {
@@ -202,6 +219,7 @@ export interface WarehouseInfo {
   readonly name: string;
   readonly x: number;
   readonly y: number;
+  readonly level?: number;
   tradeOffers?: Record<number, WarehouseTradeOffer>;
 }
 
@@ -224,6 +242,20 @@ export interface DiplomacyEntry {
   readonly gold: number;
   readonly inhabitants: number;
   readonly islands: number;
+  readonly personality?: 'mercantile' | 'martial';
+}
+
+export type DiplomaticProposalKind = 'trade' | 'alliance' | 'peace' | 'tribute_demand';
+
+export interface DiplomaticProposal {
+  readonly id: number;
+  readonly fromFactionId: number;
+  readonly fromFactionName: string;
+  readonly kind: DiplomaticProposalKind;
+  readonly goldAmount: number;
+  readonly message: string;
+  readonly createdTick: number;
+  readonly expiresTick: number;
 }
 
 export type EventSeverity = 'info' | 'warn' | 'danger' | 'success';
@@ -237,14 +269,26 @@ export interface DiplomaticEvent {
 }
 
 export interface SavedAiState {
+  factionId?: number;
+  personality?: 'mercantile' | 'martial';
   gold: number;
   decisionCooldown: number;
   targetIslandId: number;
   lastBuildTick: number;
+  lastOfferTick?: number;
+  lastShipBuildTick?: number;
 }
 
 export interface SavedDiplomacyState {
   relations: DiplomaticRelationRecord[];
+  proposals?: DiplomaticProposal[];
+  nextProposalId?: number;
+}
+
+export interface TradeRouteResourceOrder {
+  resourceId: number;
+  mode: 'load' | 'unload';
+  amount: number;
 }
 
 export interface TradeRouteStop {
@@ -252,6 +296,8 @@ export interface TradeRouteStop {
   resourceId: number;
   mode: 'load' | 'unload';
   amount: number;
+  orders?: TradeRouteResourceOrder[];
+  waitUntilFull?: boolean;
 }
 
 export interface TradeRouteConfig {
@@ -529,7 +575,7 @@ export interface BuildingSlotEntry {
 }
 
 export interface ProductionInspectorDetails {
-  readonly status: 'producing' | 'waiting_input' | 'storage_full' | 'no_road' | 'paused' | 'idle';
+  readonly status: 'producing' | 'waiting_input' | 'storage_full' | 'no_road' | 'paused' | 'depleted' | 'idle';
   readonly statusLabel: string;
   readonly cycleSeconds: number;
   readonly remainingSeconds: number;
@@ -544,6 +590,16 @@ export interface ProductionInspectorDetails {
   readonly missingResId?: number;
   readonly slots: BuildingSlotEntry[];
   readonly recipeText: string;
+  readonly depositRemaining?: number;
+  readonly depositMax?: number;
+}
+
+export interface BuildingUpgradeInfo {
+  readonly nextLevel: number;
+  readonly label: string;
+  readonly costs: Record<number, number>;
+  readonly benefitText: string;
+  readonly canAfford: boolean;
 }
 
 export interface ServiceInspectorDetails {
@@ -590,6 +646,8 @@ export interface BuildingInspectorInfo {
   readonly hubInfo?: StorageHubInspectorInfo;
   readonly productionDetails?: ProductionInspectorDetails;
   readonly serviceDetails?: ServiceInspectorDetails;
+  readonly upgradeInfo?: BuildingUpgradeInfo;
+  readonly islandFertilities?: string[];
 }
 
 export interface SoundEventCue {
@@ -640,6 +698,10 @@ export interface SavedEconBuildingState {
   underConstruction?: boolean;
   buildTicksLeft?: number;
   buildTotalTicks?: number;
+  depositRemaining?: number;
+  depositMax?: number;
+  woodRemaining?: number;
+  regrowTicksLeft?: number;
 }
 
 export interface SavedCollectorState {
@@ -731,6 +793,7 @@ export interface SaveGameSnapshot {
   plagueCheckCounter?: number;
   diplomacy?: SavedDiplomacyState;
   aiState?: SavedAiState;
+  aiStates?: SavedAiState[];
   settlementOwners?: Array<{ islandId: number; ownerId: number }>;
   projectiles?: SavedProjectileState[];
   flotsam?: SavedFlotsamState[];
@@ -748,6 +811,10 @@ export interface SaveGameSnapshot {
   armyStance?: ArmyStance;
   enableConstructionSites?: boolean;
   enforceStorageLimits?: boolean;
+  enforceFertilities?: boolean;
+  enableFiniteDeposits?: boolean;
+  enableTreeRegrowth?: boolean;
+  matchSettings?: MatchSettings;
   upkeepTickCounter?: number;
 }
 
@@ -763,6 +830,7 @@ export type BuildRejectionReason =
   | 'BLOCKED'
   | 'INSUFFICIENT_RESOURCES'
   | 'TIER_LOCKED'
+  | 'INFERTILE_ISLAND'
   | 'UNKNOWN_BUILDING'
   | 'NOT_TEARABLE';
 
@@ -777,11 +845,24 @@ export type MainToSimMessage =
       difficulty?: DifficultyLevel;
       enableConstructionSites?: boolean;
       enforceStorageLimits?: boolean;
+      enforceFertilities?: boolean;
+      enableFiniteDeposits?: boolean;
+      enableTreeRegrowth?: boolean;
+      matchSettings?: MatchSettings;
     }
   | { type: 'SET_SCENARIO'; scenario: ScenarioDef | null }
   | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
   | { type: 'PLACE_BUILDING'; buildingId: number; x: number; y: number; rotation: number }
-  | { type: 'PLACE_ROAD_LINE'; startX: number; startY: number; endX: number; endY: number; clockwise: boolean }
+  | {
+      type: 'PLACE_ROAD_LINE';
+      startX: number;
+      startY: number;
+      endX: number;
+      endY: number;
+      clockwise: boolean;
+      roadBuildingId?: number;
+    }
+  | { type: 'UPGRADE_BUILDING'; buildingInstanceId: number }
   | { type: 'DEMOLISH'; x: number; y: number }
   | { type: 'FIND_ROAD_PATH'; startX: number; startY: number; endX: number; endY: number }
   | { type: 'MOVE_SHIP'; shipId: number; targetX: number; targetY: number }
@@ -826,6 +907,11 @@ export type MainToSimMessage =
       type: 'SET_DIPLOMACY';
       factionId: number;
       action: 'war' | 'neutral' | 'trade' | 'alliance' | 'tribute';
+    }
+  | {
+      type: 'RESPOND_DIPLOMACY_PROPOSAL';
+      proposalId: number;
+      accept: boolean;
     };
 
 export type SimToMainMessage =
@@ -847,6 +933,8 @@ export type SimToMainMessage =
       settlementCount: number;
       diplomacy: DiplomacyEntry[];
       diplomaticEvents: DiplomaticEvent[];
+      diplomaticProposals?: DiplomaticProposal[];
+      islandFertilities?: Record<number, string[]>;
       projectiles: ProjectileView[];
       flotsam: FlotsamView[];
       economyStats: EconomyStats;
@@ -875,6 +963,8 @@ export type SimToMainMessage =
       groundUnits?: GroundUnitSummary[];
       diplomacy: DiplomacyEntry[];
       diplomaticEvents: DiplomaticEvent[];
+      diplomaticProposals?: DiplomaticProposal[];
+      islandFertilities?: Record<number, string[]>;
       projectiles: ProjectileView[];
       flotsam: FlotsamView[];
       economyStats: EconomyStats;

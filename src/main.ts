@@ -12,6 +12,7 @@ import {
   isScenarioIndex,
 } from './shared/guards';
 import { getBuildingRadiusInfo, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
+import { generateRandomMap } from './shared/RandomMapGenerator';
 import type {
   ActiveFireInfo,
   DifficultyLevel,
@@ -22,6 +23,7 @@ import type {
   MainToSimMessage,
   MapData,
   MapIndexEntry,
+  MatchSettings,
   ProjectileView,
   SaveGameSnapshot,
   ScenarioDef,
@@ -48,10 +50,19 @@ import { Hud } from './ui/Hud';
 import { LoadingOverlay } from './ui/LoadingOverlay';
 import { Minimap } from './ui/Minimap';
 import { ResourceBar } from './ui/ResourceBar';
-import { downloadSnapshotJson, loadFromIndexedDb, parseImportedSnapshot, saveToIndexedDb } from './ui/SaveStorage';
+import {
+  deleteSaveSlot,
+  downloadSnapshotJson,
+  listSaveSlots,
+  loadFromIndexedDb,
+  parseImportedSnapshot,
+  saveAutoSlot,
+  saveNamedSlot,
+  saveToIndexedDb,
+} from './ui/SaveStorage';
 import { ScenarioPanel } from './ui/ScenarioPanel';
 import { ShipPanel } from './ui/ShipPanel';
-import { StartOverlay } from './ui/StartOverlay';
+import { RANDOM_MAP_ID, StartOverlay } from './ui/StartOverlay';
 import { StatsPanel } from './ui/StatsPanel';
 import {
   detectTouchDevice,
@@ -62,6 +73,11 @@ import {
 } from './ui/TouchController';
 
 const WORLD_SEED = 1602;
+const AUTO_SAVE_INTERVAL_TICKS = 16 * 180; // every 3 minutes of gameplay
+
+function isRoadBuildingId(buildingId: number): boolean {
+  return buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH;
+}
 const ATLAS_CATEGORIES = [
   'base',
   'terrain',
@@ -224,8 +240,16 @@ async function bootstrap(): Promise<void> {
   let activeScenario: ScenarioDef | null = null;
   let activeScenarioId = 'freeplay';
   let activeDifficulty: DifficultyLevel = 'normal';
+  let activeMatchSettings: MatchSettings = {
+    aiCount: 1,
+    enablePirates: true,
+    enableDisasters: true,
+    startResources: 'standard',
+  };
+  let currentIslandFertilities: Record<number, string[]> = {};
+  let lastAutoSaveTick = 0;
   let nextSaveReqId = 1;
-  const pendingSaveModes = new Map<number, 'idb' | 'download'>();
+  const pendingSaveModes = new Map<number, { kind: 'idb' | 'download' | 'named' | 'auto'; name?: string }>();
   const camCenterGrid: IsoPoint = { x: 0, y: 0 };
 
   let touchUiPref: TouchUiPreference = 'auto';
@@ -248,7 +272,7 @@ async function bootstrap(): Promise<void> {
     if (tool.kind === 'none') {
       camera.setDragEnabled(true);
     } else if (isTouchUiActive) {
-      if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL) {
+      if (tool.kind === 'build' && isRoadBuildingId(tool.buildingId)) {
         camera.setDragEnabled(!touchRoadDrawMode);
       } else {
         // On touch/iPad, allow 1-finger pan & 2-finger pinch while positioning building/demolish previews
@@ -266,7 +290,7 @@ async function bootstrap(): Promise<void> {
     }
     const tool = buildMenu.getActiveTool();
     if (tool.kind === 'build') {
-      if (tool.buildingId === BUILDINGS.TRAIL) {
+      if (isRoadBuildingId(tool.buildingId)) {
         touchActionBar.render({ kind: 'road', drawMode: touchRoadDrawMode });
         return;
       }
@@ -419,6 +443,8 @@ async function bootstrap(): Promise<void> {
       hasBoatBuilderOnActiveIsland(),
       currentGroundUnits,
       lastEconomyStats?.armyStance ?? 'defend',
+      currentDiplomacy,
+      currentIslandFertilities,
     );
   };
 
@@ -429,7 +455,7 @@ async function bootstrap(): Promise<void> {
     }
     const camRot = camera.getRotation();
     const tool = buildMenu.getActiveTool();
-    if (tool.kind === 'build' && tool.buildingId !== BUILDINGS.TRAIL) {
+    if (tool.kind === 'build' && !isRoadBuildingId(tool.buildingId)) {
       const rInfo = getBuildingRadiusInfo(tool.buildingId, rawGameData);
       if (rInfo) {
         const siblings = collectSameTypeRangeCircles(
@@ -526,13 +552,14 @@ async function bootstrap(): Promise<void> {
       syncTouchActionBar();
       return;
     }
-    if (tool.buildingId === BUILDINGS.TRAIL && roadDragStart) {
+    if (isRoadBuildingId(tool.buildingId) && roadDragStart) {
       const line = worldMirror.previewRoadLine(
         roadDragStart.x,
         roadDragStart.y,
         hoverGrid.x,
         hoverGrid.y,
         camRot === 45 || camRot === 225,
+        tool.buildingId,
       );
       buildPreview.showRoadLine(line.tiles, line.valid, camRot);
       syncTouchActionBar();
@@ -559,7 +586,7 @@ async function bootstrap(): Promise<void> {
 
   const confirmTouchBuild = (): void => {
     const tool = buildMenu.getActiveTool();
-    if (tool.kind !== 'build' || tool.buildingId === BUILDINGS.TRAIL || !hoverGrid || !worldMirror) return;
+    if (tool.kind !== 'build' || isRoadBuildingId(tool.buildingId) || !hoverGrid || !worldMirror) return;
     const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
     if (!check.valid) {
       audio.playUiSfx('invalid');
@@ -601,10 +628,10 @@ async function bootstrap(): Promise<void> {
       inspectedBuildingId = null;
       statsPanel.showInspector(null);
     }
-    if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL) {
+    if (tool.kind === 'build' && isRoadBuildingId(tool.buildingId)) {
       touchRoadDrawMode = true;
     }
-    if (isTouchUiActive && tool.kind === 'build' && tool.buildingId !== BUILDINGS.TRAIL) {
+    if (isTouchUiActive && tool.kind === 'build' && !isRoadBuildingId(tool.buildingId)) {
       camera.getCenterGrid(camCenterGrid);
       hoverGrid = { x: Math.round(camCenterGrid.x), y: Math.round(camCenterGrid.y) };
     } else if (isTouchUiActive && tool.kind === 'demolish') {
@@ -619,14 +646,9 @@ async function bootstrap(): Promise<void> {
     refreshHoverPreview();
   };
 
-  const openMap = async (entry: MapIndexEntry): Promise<void> => {
-    hud.setStatus(`Lade Karte "${entry.name}"...`);
-    if (!initialBootCompleted) {
-      loadingOverlay.pushLog(`⬇ Karte: ${entry.name} (${entry.file})`);
-      loadingOverlay.setProgress(89, `Lade Karte "${entry.name}"…`, `${entry.width}×${entry.height} Kacheln`);
-    }
-    const mapData = await loadMapByEntry(entry);
+  const startLoadedMapData = (mapData: MapData, seed: number): void => {
     currentMap = mapData;
+    lastAutoSaveTick = 0;
     worldMirror = new WorldMirror(mapData, rawGameData);
     territoryOverlay.clear();
     eventLogPanel.reset();
@@ -644,7 +666,7 @@ async function bootstrap(): Promise<void> {
     waterLayer.setMap(mapData);
     atmosphereLayer.setMapBounds(mapData, camera.getRotation());
     minimap.setMap(mapData);
-    startOverlay.syncSelections(entry.id, activeScenarioId, activeDifficulty);
+    startOverlay.syncSelections(mapData.id, activeScenarioId, activeDifficulty, activeMatchSettings);
     inspectedBuildingId = null;
     statsPanel.showInspector(null);
     buildPreview.clearRangeOverlays();
@@ -652,11 +674,11 @@ async function bootstrap(): Promise<void> {
       loadingOverlay.setStage('map', 'done');
       loadingOverlay.setStage('sim', 'active');
       loadingOverlay.setProgress(95, 'Starte Simulations-Worker…', 'Erzeuge Welt, Natur & Startflotte');
-      loadingOverlay.pushLog(`✓ Karte "${entry.name}" geladen (${mapData.tiles.length} Kacheln)`);
+      loadingOverlay.pushLog(`✓ Karte "${mapData.name}" geladen (${mapData.tiles.length} Kacheln)`);
     }
     worker.postMessage({
       type: 'INIT',
-      seed: WORLD_SEED,
+      seed,
       mapData,
       gameData: rawGameData,
       scenario: activeScenario,
@@ -664,23 +686,62 @@ async function bootstrap(): Promise<void> {
       difficulty: activeDifficulty,
       enableConstructionSites: true,
       enforceStorageLimits: true,
+      enforceFertilities: true,
+      enableFiniteDeposits: true,
+      enableTreeRegrowth: true,
+      matchSettings: activeMatchSettings,
     } satisfies MainToSimMessage);
+  };
+
+  const openMap = async (entry: MapIndexEntry): Promise<void> => {
+    hud.setStatus(`Lade Karte "${entry.name}"...`);
+    if (!initialBootCompleted) {
+      loadingOverlay.pushLog(`⬇ Karte: ${entry.name} (${entry.file})`);
+      loadingOverlay.setProgress(89, `Lade Karte "${entry.name}"…`, `${entry.width}×${entry.height} Kacheln`);
+    }
+    const mapData = await loadMapByEntry(entry);
+    startLoadedMapData(mapData, WORLD_SEED);
+  };
+
+  const openRandomMap = (settings: MatchSettings): void => {
+    const cfg = settings.randomMapConfig ?? { seed: 4242, size: 'medium' as const };
+    hud.setStatus(`Generiere Zufallsarchipel #${cfg.seed}...`);
+    const mapData = generateRandomMap(cfg);
+    startLoadedMapData(mapData, cfg.seed);
+    resourceBar.showMessage(`🎲 ${mapData.name} (${mapData.islands.length} Inseln) erzeugt!`);
   };
 
   const initialEntry = rawMapIndex.find((m) => m.id === 'development') ?? rawMapIndex[0];
   if (!initialEntry) throw new Error('No converted maps found in maps/index.json');
 
+  const refreshSaveSlotsUI = async (): Promise<void> => {
+    const slots = await listSaveSlots().catch(() => []);
+    startOverlay.renderSaveSlots(slots);
+  };
+
   const importSnapshotIntoWorker = async (snapshot: SaveGameSnapshot, label: string): Promise<void> => {
-    const entry = rawMapIndex.find((m) => m.id === snapshot.mapId);
-    if (!entry) {
-      resourceBar.showMessage(`Karte "${snapshot.mapId}" nicht gefunden.`, true);
-      return;
+    let mapData: MapData | null = null;
+    if (snapshot.matchSettings?.randomMapConfig) {
+      mapData = generateRandomMap(snapshot.matchSettings.randomMapConfig);
+    } else if (snapshot.mapId.startsWith('random-')) {
+      const parts = snapshot.mapId.split('-');
+      const parsedSeed = Number.parseInt(parts[1] ?? String(snapshot.seed), 10) || snapshot.seed;
+      const parsedSize = parts[2] === 'small' || parts[2] === 'large' ? parts[2] : 'medium';
+      mapData = generateRandomMap({ seed: parsedSeed, size: parsedSize });
+    } else {
+      const entry = rawMapIndex.find((m) => m.id === snapshot.mapId);
+      if (!entry) {
+        resourceBar.showMessage(`Karte "${snapshot.mapId}" nicht gefunden.`, true);
+        return;
+      }
+      mapData = currentMap?.id === entry.id ? currentMap : await loadMapByEntry(entry);
+      hud.setSelectedMap(entry.id);
     }
     if (snapshot.difficulty) activeDifficulty = snapshot.difficulty;
-    const mapData = currentMap?.id === entry.id ? currentMap : await loadMapByEntry(entry);
+    if (snapshot.matchSettings) activeMatchSettings = { ...snapshot.matchSettings };
     currentMap = mapData;
-    hud.setSelectedMap(entry.id);
-    startOverlay.syncSelections(entry.id, activeScenarioId, activeDifficulty);
+    lastAutoSaveTick = snapshot.tick;
+    startOverlay.syncSelections(mapData.id, activeScenarioId, activeDifficulty, activeMatchSettings);
     worldMirror = new WorldMirror(mapData, rawGameData);
     territoryOverlay.clear();
     viewSync.clear();
@@ -705,7 +766,7 @@ async function bootstrap(): Promise<void> {
     activeScenarioId = scenarioId;
     if (scenarioId === 'freeplay') {
       activeScenario = null;
-      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty);
+      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty, activeMatchSettings);
       worker.postMessage({ type: 'SET_SCENARIO', scenario: null } satisfies MainToSimMessage);
       return;
     }
@@ -714,7 +775,7 @@ async function bootstrap(): Promise<void> {
     const raw = await fetchJson(`./${entry.file}`);
     if (!isScenarioDef(raw)) return;
     activeScenario = raw;
-    startOverlay.syncSelections(raw.mapId, activeScenarioId, activeDifficulty);
+    startOverlay.syncSelections(raw.mapId, activeScenarioId, activeDifficulty, activeMatchSettings);
     if (currentMap?.id !== raw.mapId) {
       const targetMap = rawMapIndex.find((m) => m.id === raw.mapId);
       if (targetMap) {
@@ -726,7 +787,8 @@ async function bootstrap(): Promise<void> {
     worker.postMessage({ type: 'SET_SCENARIO', scenario: raw } satisfies MainToSimMessage);
   };
 
-  const hasQuickSave = (await loadFromIndexedDb().catch(() => null)) !== null;
+  const initialSlots = await listSaveSlots().catch(() => []);
+  const hasQuickSave = initialSlots.length > 0;
 
   minimap.bind({
     onNavigateGrid: (gx, gy) => {
@@ -735,14 +797,22 @@ async function bootstrap(): Promise<void> {
   });
 
   startOverlay.bind(rawMapIndex, rawScenarioIndex, initialEntry.id, hasQuickSave, {
-    onStartOrResume: async (mapId, scenarioId, difficulty) => {
+    onStartOrResume: async (mapId, scenarioId, difficulty, matchSettings) => {
       audio.unlock();
       audio.playUiSfx('click');
-      const diffChanged = difficulty !== activeDifficulty;
+      const settingsChanged =
+        difficulty !== activeDifficulty ||
+        JSON.stringify(matchSettings) !== JSON.stringify(activeMatchSettings);
       activeDifficulty = difficulty;
+      activeMatchSettings = matchSettings;
       const prevMapId = currentMap?.id;
+
       if (scenarioId !== activeScenarioId) {
         await selectScenarioById(scenarioId);
+      }
+      if (scenarioId === 'freeplay' && mapId === RANDOM_MAP_ID) {
+        openRandomMap(matchSettings);
+        return;
       }
       if (scenarioId === 'freeplay' && mapId !== currentMap?.id) {
         const target = rawMapIndex.find((m) => m.id === mapId);
@@ -752,23 +822,62 @@ async function bootstrap(): Promise<void> {
           return;
         }
       }
-      if (diffChanged && currentMap?.id === prevMapId) {
-        const target = rawMapIndex.find((m) => m.id === (currentMap?.id ?? mapId)) ?? initialEntry;
-        await openMap(target);
+      if (settingsChanged && currentMap?.id === prevMapId) {
+        if (mapId === RANDOM_MAP_ID || currentMap?.id.startsWith('random-')) {
+          openRandomMap(matchSettings);
+        } else {
+          const target = rawMapIndex.find((m) => m.id === (currentMap?.id ?? mapId)) ?? initialEntry;
+          await openMap(target);
+        }
       }
     },
-    onLoadSaved: () => {
+    onLoadSaved: (slotId) => {
       audio.unlock();
-      loadFromIndexedDb()
+      const loadPromise = slotId
+        ? loadFromIndexedDb(slotId)
+        : listSaveSlots().then((slots) => (slots[0] ? loadFromIndexedDb(slots[0].slotId) : loadFromIndexedDb()));
+      loadPromise
         .then((snap) => {
-          if (!snap) return;
-          return importSnapshotIntoWorker(snap, 'Spielstand aus IndexedDB');
+          if (!snap) {
+            resourceBar.showMessage('Kein Spielstand gefunden.', true);
+            return;
+          }
+          return importSnapshotIntoWorker(snap, slotId ? `Spielstand "${slotId}"` : 'Letzter Spielstand');
         })
         .catch((err: unknown) => {
           resourceBar.showMessage(err instanceof Error ? err.message : 'Fehler beim Laden.', true);
         });
     },
+    onSaveNamed: (name) => {
+      if (!currentMap) return;
+      const requestId = nextSaveReqId++;
+      pendingSaveModes.set(requestId, { kind: 'named', name });
+      worker.postMessage({ type: 'EXPORT_SAVE', requestId, mapId: currentMap.id } satisfies MainToSimMessage);
+    },
+    onDeleteSave: (slotId) => {
+      deleteSaveSlot(slotId)
+        .then(() => {
+          resourceBar.showMessage('Spielstand gelöscht.');
+          return refreshSaveSlotsUI();
+        })
+        .catch((err: unknown) => {
+          resourceBar.showMessage(err instanceof Error ? err.message : 'Löschen fehlgeschlagen.', true);
+        });
+    },
+    onExportSaveSlot: (slotId) => {
+      loadFromIndexedDb(slotId)
+        .then((snap) => {
+          if (!snap) return;
+          downloadSnapshotJson(snap, slotId);
+          resourceBar.showMessage(`Spielstand "${slotId}" als JSON exportiert.`);
+        })
+        .catch(() => {});
+    },
+    onOpenMenu: () => {
+      void refreshSaveSlotsUI();
+    },
   });
+  startOverlay.renderSaveSlots(initialSlots);
 
   hud.bind(rawMapIndex, initialEntry.id, {
     onSelectMap: (mapId) => {
@@ -798,7 +907,7 @@ async function bootstrap(): Promise<void> {
     onSaveIndexedDb: () => {
       if (!currentMap) return;
       const requestId = nextSaveReqId++;
-      pendingSaveModes.set(requestId, 'idb');
+      pendingSaveModes.set(requestId, { kind: 'idb' });
       worker.postMessage({ type: 'EXPORT_SAVE', requestId, mapId: currentMap.id } satisfies MainToSimMessage);
     },
     onLoadIndexedDb: () => {
@@ -809,7 +918,7 @@ async function bootstrap(): Promise<void> {
             return;
           }
           startOverlay.hide();
-          return importSnapshotIntoWorker(snap, 'Spielstand aus IndexedDB');
+          return importSnapshotIntoWorker(snap, 'Schnellspeicherung');
         })
         .catch((err: unknown) => {
           resourceBar.showMessage(err instanceof Error ? err.message : 'Fehler beim Laden.', true);
@@ -818,7 +927,7 @@ async function bootstrap(): Promise<void> {
     onExportJson: () => {
       if (!currentMap) return;
       const requestId = nextSaveReqId++;
-      pendingSaveModes.set(requestId, 'download');
+      pendingSaveModes.set(requestId, { kind: 'download' });
       worker.postMessage({ type: 'EXPORT_SAVE', requestId, mapId: currentMap.id } satisfies MainToSimMessage);
     },
     onImportJson: (jsonText) => {
@@ -1026,6 +1135,14 @@ async function bootstrap(): Promise<void> {
       audio.playUiSfx('click');
       worker.postMessage({ type: 'SET_DIPLOMACY', factionId, action } satisfies MainToSimMessage);
     },
+    onRespondProposal: (proposalId, accept) => {
+      audio.playUiSfx('click');
+      worker.postMessage({
+        type: 'RESPOND_DIPLOMACY_PROPOSAL',
+        proposalId,
+        accept,
+      } satisfies MainToSimMessage);
+    },
   });
 
   statsPanel.bind(
@@ -1047,6 +1164,10 @@ async function bootstrap(): Promise<void> {
       onRepairBuilding: (buildingInstanceId) => {
         audio.playUiSfx('build');
         worker.postMessage({ type: 'REPAIR_BUILDING', buildingInstanceId } satisfies MainToSimMessage);
+      },
+      onUpgradeBuilding: (buildingInstanceId) => {
+        audio.playUiSfx('build');
+        worker.postMessage({ type: 'UPGRADE_BUILDING', buildingInstanceId } satisfies MainToSimMessage);
       },
       onRecruitSoldier: (barracksId) => {
         audio.playUiSfx('click');
@@ -1381,7 +1502,7 @@ async function bootstrap(): Promise<void> {
         syncTouchActionBar();
       }
 
-      if (b && b.buildingId !== BUILDINGS.TRAIL) {
+      if (b && (!isRoadBuildingId(b.buildingId) || (b.buildingId === BUILDINGS.TRAIL && b.ownerId === FACTIONS.PLAYER))) {
         inspectedBuildingId = b.id;
         selectedShipInspectorId = null;
         selectedGroundUnitId = null;
@@ -1404,7 +1525,7 @@ async function bootstrap(): Promise<void> {
     }
 
     if (tool.kind === 'build') {
-      if (tool.buildingId === BUILDINGS.TRAIL) return;
+      if (isRoadBuildingId(tool.buildingId)) return;
       if (isTouchInteraction) {
         const sameTile = hoverGrid !== null && hoverGrid.x === gx && hoverGrid.y === gy;
         hoverGrid = { x: gx, y: gy };
@@ -1461,7 +1582,7 @@ async function bootstrap(): Promise<void> {
     }
     // On touch, only live-track hoverGrid while actively drawing a road line (otherwise preserve tapped 2-step preview)
     const tool = buildMenu.getActiveTool();
-    if (isTouch && !(tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && roadDragStart)) {
+    if (isTouch && !(tool.kind === 'build' && isRoadBuildingId(tool.buildingId) && roadDragStart)) {
       return;
     }
     const rect = app.canvas.getBoundingClientRect();
@@ -1504,7 +1625,7 @@ async function bootstrap(): Promise<void> {
     }
 
     // Start road drag immediately on primary down when in draw mode
-    if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && (!isTouch || touchRoadDrawMode)) {
+    if (tool.kind === 'build' && isRoadBuildingId(tool.buildingId) && (!isTouch || touchRoadDrawMode)) {
       roadDragStart = { x: gx, y: gy };
       hoverGrid = { x: gx, y: gy };
       refreshHoverPreview();
@@ -1542,7 +1663,7 @@ async function bootstrap(): Promise<void> {
     const rect = app.canvas.getBoundingClientRect();
     camera.screenClientToGrid(e.clientX - rect.left, e.clientY - rect.top, tempGrid);
 
-    if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL && roadDragStart) {
+    if (tool.kind === 'build' && isRoadBuildingId(tool.buildingId) && roadDragStart) {
       if (gesture !== 'pinch') {
         const camRot = camera.getRotation();
         worker.postMessage({
@@ -1552,6 +1673,7 @@ async function bootstrap(): Promise<void> {
           endX: tempGrid.x,
           endY: tempGrid.y,
           clockwise: camRot === 45 || camRot === 225,
+          roadBuildingId: tool.buildingId,
         } satisfies MainToSimMessage);
       }
       roadDragStart = null;
@@ -1665,8 +1787,9 @@ async function bootstrap(): Promise<void> {
       lastEconomyStats = msg.economyStats;
       if (msg.economyStats.difficulty) activeDifficulty = msg.economyStats.difficulty;
       buildMenu.setUnlockedTier(unlockedTier);
+      if (msg.islandFertilities) currentIslandFertilities = msg.islandFertilities;
       if (currentMap && worldMirror) {
-        worldMirror.applyReady(msg.buildings, msg.resources, msg.ships);
+        worldMirror.applyReady(msg.buildings, msg.resources, msg.ships, msg.islandFertilities);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
         territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
         atmosphereLayer.syncLightSources(worldMirror.buildings, activeFires, camera.getRotation());
@@ -1680,12 +1803,12 @@ async function bootstrap(): Promise<void> {
         msg.economyStats.storageLimit,
       );
       currentDiplomacy = msg.diplomacy;
-      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
+      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents, msg.diplomaticProposals ?? []);
       eventLogPanel.update(msg.diplomaticEvents);
       statsPanel.update(msg.economyStats, msg.tierCounts);
       scenarioPanel.update(msg.scenarioProgress);
       activeScenarioId = msg.scenarioProgress.scenarioId;
-      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty);
+      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty, activeMatchSettings);
       if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
       refreshShipPanel();
       refreshRangeOverlays();
@@ -1707,6 +1830,18 @@ async function bootstrap(): Promise<void> {
       if (inspectedBuildingId !== null && msg.tick % 16 === 0) {
         worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: inspectedBuildingId } satisfies MainToSimMessage);
       }
+      // Periodic 3-minute Auto-Save once the player has founded a settlement
+      if (
+        !isPausedState &&
+        currentMap &&
+        msg.tick - lastAutoSaveTick >= AUTO_SAVE_INTERVAL_TICKS &&
+        currentWarehouses.some((w) => w.ownerId === FACTIONS.PLAYER)
+      ) {
+        lastAutoSaveTick = msg.tick;
+        const requestId = nextSaveReqId++;
+        pendingSaveModes.set(requestId, { kind: 'auto' });
+        worker.postMessage({ type: 'EXPORT_SAVE', requestId, mapId: currentMap.id } satisfies MainToSimMessage);
+      }
       updateHudStatus();
     } else if (msg.type === 'STATE_DIFF') {
       lastSimTick = msg.tick;
@@ -1720,6 +1855,10 @@ async function bootstrap(): Promise<void> {
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
       lastEconomyStats = msg.economyStats;
+      if (msg.islandFertilities) {
+        currentIslandFertilities = msg.islandFertilities;
+        worldMirror?.setIslandFertilities(msg.islandFertilities);
+      }
       if (msg.economyStats.difficulty) activeDifficulty = msg.economyStats.difficulty;
       const nextUnlockedTier = msg.unlockedTier ?? unlockedTier;
       if (nextUnlockedTier !== unlockedTier) {
@@ -1757,7 +1896,7 @@ async function bootstrap(): Promise<void> {
         msg.economyStats.storageLimit,
       );
       currentDiplomacy = msg.diplomacy;
-      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
+      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents, msg.diplomaticProposals ?? []);
       const newDangers = eventLogPanel.update(msg.diplomaticEvents);
       if (newDangers.length > 0) {
         const latestDanger = newDangers[newDangers.length - 1];
@@ -1788,6 +1927,9 @@ async function bootstrap(): Promise<void> {
       refreshHoverPreview();
       updateHudStatus();
     } else if (msg.type === 'BUILDING_INSPECTED') {
+      if (msg.building && inspectedBuildingId !== null && msg.building.id !== inspectedBuildingId) {
+        inspectedBuildingId = msg.building.id;
+      }
       statsPanel.showInspector(msg.building);
     } else if (msg.type === 'ACTION_NOTICE') {
       if (msg.isError) audio.playUiSfx('invalid');
@@ -1803,20 +1945,38 @@ async function bootstrap(): Promise<void> {
         !msg.path,
       );
     } else if (msg.type === 'SAVE_EXPORTED') {
-      const mode = pendingSaveModes.get(msg.requestId);
+      const saveReq = pendingSaveModes.get(msg.requestId);
       pendingSaveModes.delete(msg.requestId);
-      if (mode === 'download') {
+      const mapName = currentMap?.name ?? msg.snapshot.mapId;
+      const inhabitants = lastEconomyStats?.population?.totalInhabitants ?? 0;
+      if (saveReq?.kind === 'download') {
         downloadSnapshotJson(msg.snapshot);
         resourceBar.showMessage(`Spielstand als JSON exportiert (Tick ${msg.snapshot.tick}).`);
-      } else if (mode === 'idb') {
-        saveToIndexedDb(msg.snapshot)
+      } else if (saveReq?.kind === 'idb') {
+        saveToIndexedDb(msg.snapshot, 'quicksave', { name: 'Schnellspeicherung', mapName, inhabitants })
           .then(() => {
-            startOverlay.setHasQuickSave(true);
-            resourceBar.showMessage(`Spielstand in IndexedDB gespeichert (Tick ${msg.snapshot.tick}).`);
+            resourceBar.showMessage(`⚡ Schnellspeicherung aktualisiert (Tick ${msg.snapshot.tick}).`);
+            return refreshSaveSlotsUI();
           })
           .catch((err: unknown) => {
             resourceBar.showMessage(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.', true);
           });
+      } else if (saveReq?.kind === 'named') {
+        saveNamedSlot(saveReq.name ?? '', msg.snapshot, { mapName, inhabitants })
+          .then((meta) => {
+            resourceBar.showMessage(`💾 Spielstand "${meta.name}" gespeichert.`);
+            return refreshSaveSlotsUI();
+          })
+          .catch((err: unknown) => {
+            resourceBar.showMessage(err instanceof Error ? err.message : 'Speichern fehlgeschlagen.', true);
+          });
+      } else if (saveReq?.kind === 'auto') {
+        saveAutoSlot(msg.snapshot, { mapName, inhabitants })
+          .then((meta) => {
+            resourceBar.showMessage(`🔄 ${meta.name} automatisch gesichert.`);
+            if (startOverlay.isVisible()) return refreshSaveSlotsUI();
+          })
+          .catch(() => {});
       }
     } else if (msg.type === 'LOAD_FAILED') {
       resourceBar.showMessage(`Laden fehlgeschlagen: ${msg.reason}`, true);

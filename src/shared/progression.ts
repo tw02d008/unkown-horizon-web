@@ -444,3 +444,240 @@ export function getBuildingTransportHint(buildingId: number, gameData?: GameData
   }
   return null;
 }
+
+export type FertilityKey =
+  | 'potatoes'
+  | 'sugarcane'
+  | 'tobacco'
+  | 'spices'
+  | 'herbs'
+  | 'corn'
+  | 'hops'
+  | 'grapes'
+  | 'cocoa';
+
+export const ALL_FERTILITIES: readonly FertilityKey[] = [
+  'potatoes',
+  'sugarcane',
+  'tobacco',
+  'spices',
+  'herbs',
+  'corn',
+  'hops',
+  'grapes',
+  'cocoa',
+];
+
+export const FERTILITY_LABELS_DE: Record<FertilityKey, string> = {
+  potatoes: 'Kartoffeln',
+  sugarcane: 'Zuckerrohr',
+  tobacco: 'Tabak',
+  spices: 'Gewürze',
+  herbs: 'Heilkräuter',
+  corn: 'Getreide',
+  hops: 'Hopfen',
+  grapes: 'Wein',
+  cocoa: 'Kakao',
+};
+
+export const BUILDING_REQUIRED_FERTILITY: Record<number, FertilityKey> = {
+  [BUILDINGS.POTATO_FIELD]: 'potatoes',
+  [BUILDINGS.SUGARCANE_FIELD]: 'sugarcane',
+  [BUILDINGS.TOBACCO_FIELD]: 'tobacco',
+  [BUILDINGS.SPICE_FIELD]: 'spices',
+  [BUILDINGS.HERBARY]: 'herbs',
+  [BUILDINGS.CORN_FIELD]: 'corn',
+  [BUILDINGS.HOP_FIELD]: 'hops',
+  [BUILDINGS.VINEYARD]: 'grapes',
+  [BUILDINGS.COCOA_FIELD]: 'cocoa',
+};
+
+export function getRequiredFertilityForBuilding(buildingId: number): FertilityKey | null {
+  return BUILDING_REQUIRED_FERTILITY[buildingId] ?? null;
+}
+
+function deterministicHash(seed: number, salt: number): number {
+  let h = (Math.imul(seed | 0, 1597334677) ^ Math.imul(salt | 0, 3812015801)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 3266489917) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/**
+ * Deterministically assigns crop fertilities per island so multi-island maps encourage
+ * colonization & inter-island trade while guaranteeing every crop exists on the map.
+ * Single-island maps receive all fertilities so no scenario or map can soft-lock.
+ */
+export function computeIslandFertilities(
+  islandIds: readonly number[],
+  seed: number,
+  grantAll = false,
+): Record<number, FertilityKey[]> {
+  const result: Record<number, FertilityKey[]> = {};
+  if (islandIds.length === 0) return result;
+  if (grantAll || islandIds.length <= 1) {
+    for (const id of islandIds) {
+      result[id] = [...ALL_FERTILITIES];
+    }
+    return result;
+  }
+
+  // Starting island always gets early staples (potatoes + sugarcane) + 2 rotating mid crops
+  const midAndLate: FertilityKey[] = ['tobacco', 'spices', 'herbs', 'corn', 'hops', 'grapes', 'cocoa'];
+  const startId = islandIds[0]!;
+  const startSet = new Set<FertilityKey>(['potatoes', 'sugarcane']);
+  const startPick1 = midAndLate[deterministicHash(seed, startId * 17 + 3) % 3]!; // tobacco/spices/herbs
+  const startPick2 = midAndLate[3 + (deterministicHash(seed, startId * 31 + 7) % 4)]!; // corn/hops/grapes/cocoa
+  startSet.add(startPick1);
+  startSet.add(startPick2);
+  result[startId] = [...startSet];
+
+  // Remaining islands divide remaining fertilities cleanly while also getting staples
+  const missing = ALL_FERTILITIES.filter((f) => !startSet.has(f));
+  const otherIds = islandIds.slice(1);
+  const perIslandSets = new Map<number, Set<FertilityKey>>();
+  for (const id of otherIds) {
+    const s = new Set<FertilityKey>();
+    // Every expansion island gets 1 early staple + assigned unique fertilities
+    const staple: FertilityKey = deterministicHash(seed, id * 13 + 5) % 2 === 0 ? 'potatoes' : 'sugarcane';
+    s.add(staple);
+    perIslandSets.set(id, s);
+  }
+
+  // Round-robin all missing fertilities across expansion islands so 100% of crops exist on the map
+  for (let i = 0; i < missing.length; i++) {
+    const fert = missing[i]!;
+    const targetId = otherIds[i % otherIds.length]!;
+    perIslandSets.get(targetId)!.add(fert);
+  }
+
+  // Top up each expansion island to 4 fertilities for rich variety
+  for (const id of otherIds) {
+    const s = perIslandSets.get(id)!;
+    let attempt = 0;
+    while (s.size < 4 && attempt < 16) {
+      const idx = deterministicHash(seed, id * 43 + attempt * 11 + 19) % ALL_FERTILITIES.length;
+      s.add(ALL_FERTILITIES[idx]!);
+      attempt++;
+    }
+    result[id] = [...s];
+  }
+
+  return result;
+}
+
+export interface BuildingUpgradeSpec {
+  readonly nextLevel: number;
+  readonly label: string;
+  readonly costs: Record<number, number>;
+  readonly benefitText: string;
+  readonly extraStorageLimit: number;
+  readonly extraMarketCarts: number;
+  readonly convertsToBuildingId?: number;
+}
+
+/**
+ * Returns upgrade spec for upgradable infrastructure buildings (Kontor, Lagerzelt, Marktplatz, Trampelpfad).
+ * Returns `null` if already at max level or not upgradable via button.
+ */
+export function getBuildingUpgradeSpec(buildingId: number, currentLevel: number): BuildingUpgradeSpec | null {
+  if (buildingId === BUILDINGS.WAREHOUSE) {
+    if (currentLevel < 1) {
+      return {
+        nextLevel: 1,
+        label: 'Kontor Stufe II',
+        costs: { [RES.GOLD]: 180, [RES.BOARDS]: 4, [RES.BRICKS]: 3 },
+        benefitText: '+50 Lagerlimit · +1 Marktkarren',
+        extraStorageLimit: 50,
+        extraMarketCarts: 1,
+      };
+    }
+    if (currentLevel < 2) {
+      return {
+        nextLevel: 2,
+        label: 'Kontor Stufe III',
+        costs: { [RES.GOLD]: 360, [RES.BOARDS]: 6, [RES.BRICKS]: 6, [RES.TOOLS]: 3 },
+        benefitText: '+80 Lagerlimit · +1 Marktkarren',
+        extraStorageLimit: 80,
+        extraMarketCarts: 1,
+      };
+    }
+    return null;
+  }
+
+  if (buildingId === BUILDINGS.STORAGE) {
+    if (currentLevel < 1) {
+      return {
+        nextLevel: 1,
+        label: 'Lagerzelt Stufe II',
+        costs: { [RES.GOLD]: 120, [RES.BOARDS]: 3, [RES.BRICKS]: 2 },
+        benefitText: '+40 Lagerlimit · +1 Marktkarren',
+        extraStorageLimit: 40,
+        extraMarketCarts: 1,
+      };
+    }
+    if (currentLevel < 2) {
+      return {
+        nextLevel: 2,
+        label: 'Lagerzelt Stufe III',
+        costs: { [RES.GOLD]: 260, [RES.BOARDS]: 5, [RES.BRICKS]: 4, [RES.TOOLS]: 2 },
+        benefitText: '+60 Lagerlimit · +1 Marktkarren',
+        extraStorageLimit: 60,
+        extraMarketCarts: 1,
+      };
+    }
+    return null;
+  }
+
+  if (buildingId === BUILDINGS.MAIN_SQUARE) {
+    if (currentLevel < 1) {
+      return {
+        nextLevel: 1,
+        label: 'Marktplatz Stufe II',
+        costs: { [RES.GOLD]: 180, [RES.BOARDS]: 4, [RES.BRICKS]: 3 },
+        benefitText: '+25 Lagerlimit · +1 Marktkarren',
+        extraStorageLimit: 25,
+        extraMarketCarts: 1,
+      };
+    }
+    return null;
+  }
+
+  if (buildingId === BUILDINGS.TRAIL) {
+    return {
+      nextLevel: 1,
+      label: 'Pflasterstraße',
+      costs: { [RES.GOLD]: 8, [RES.BRICKS]: 1 },
+      benefitText: '+40% Tempo für Karren & Träger',
+      extraStorageLimit: 0,
+      extraMarketCarts: 0,
+      convertsToBuildingId: BUILDINGS.GRAVEL_PATH,
+    };
+  }
+
+  return null;
+}
+
+export function getHubCumulativeExtraStorage(buildingId: number, level: number): number {
+  let bonus = 0;
+  if (buildingId === BUILDINGS.WAREHOUSE) {
+    if (level >= 1) bonus += 50;
+    if (level >= 2) bonus += 80;
+  } else if (buildingId === BUILDINGS.STORAGE) {
+    if (level >= 1) bonus += 40;
+    if (level >= 2) bonus += 60;
+  } else if (buildingId === BUILDINGS.MAIN_SQUARE) {
+    if (level >= 1) bonus += 25;
+  }
+  return bonus;
+}
+
+export function getHubExtraMarketCarts(buildingId: number, level: number): number {
+  if (buildingId === BUILDINGS.WAREHOUSE || buildingId === BUILDINGS.STORAGE) {
+    return Math.max(0, Math.min(2, level));
+  }
+  if (buildingId === BUILDINGS.MAIN_SQUARE) {
+    return level >= 1 ? 1 : 0;
+  }
+  return 0;
+}

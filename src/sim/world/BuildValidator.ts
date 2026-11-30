@@ -1,4 +1,5 @@
 import { BUILDINGS } from '../../shared/constants';
+import { getRequiredFertilityForBuilding, type FertilityKey } from '../../shared/progression';
 import type { BuildRejectionReason, BuildingDef, BuildingInstanceData, GameData } from '../../shared/types';
 import type { WorldGrid } from './Grid';
 
@@ -87,6 +88,7 @@ export function validateBuildingPlacement(
   requestedRotation: number,
   skipResourceCheck = false,
   hasShipNearTile?: (x: number, y: number, sizeX: number, sizeY: number) => boolean,
+  islandFertilities?: ReadonlyMap<number, ReadonlySet<FertilityKey>>,
 ): PlacementValidationResult {
   const def = gameData.buildings[buildingId];
   if (!def) {
@@ -121,7 +123,8 @@ export function validateBuildingPlacement(
   let hasCoast = false;
   let hasLand = false;
   const tearSet = new Set<number>();
-  let allSameRoad = buildingId === BUILDINGS.TRAIL;
+  const isRoadBuild = buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH;
+  let allSameRoad = isRoadBuild;
 
   for (let dy = 0; dy < sizeY; dy++) {
     for (let dx = 0; dx < sizeX; dx++) {
@@ -210,12 +213,22 @@ export function validateBuildingPlacement(
           tearSet.add(existingId);
           allSameRoad = false;
         } else if (
-          buildingId === BUILDINGS.TRAIL &&
+          isRoadBuild &&
           existing &&
-          existing.buildingId === BUILDINGS.TRAIL &&
-          existing.ownerId === playerId
+          existing.ownerId === playerId &&
+          (existing.buildingId === buildingId ||
+            (buildingId === BUILDINGS.TRAIL && existing.buildingId === BUILDINGS.GRAVEL_PATH))
         ) {
-          // Existing road tile can be traversed during road-line placement
+          // Existing same-or-higher road tile can be traversed during road-line placement
+        } else if (
+          buildingId === BUILDINGS.GRAVEL_PATH &&
+          existing &&
+          existing.ownerId === playerId &&
+          existing.buildingId === BUILDINGS.TRAIL
+        ) {
+          // Upgrade Trail -> Gravel Path in place
+          tearSet.add(existingId);
+          allSameRoad = false;
         } else {
           return {
             valid: false,
@@ -253,6 +266,23 @@ export function validateBuildingPlacement(
       islandId,
       tearIds: [],
     };
+  }
+
+  // Island fertility check for crop fields
+  const reqFertility = getRequiredFertilityForBuilding(buildingId);
+  if (reqFertility && islandFertilities && islandId >= 0) {
+    const fertSet = islandFertilities.get(islandId);
+    if (fertSet && !fertSet.has(reqFertility)) {
+      return {
+        valid: false,
+        reason: 'INFERTILE_ISLAND',
+        rotation: requestedRotation,
+        sizeX,
+        sizeY,
+        islandId,
+        tearIds: [],
+      };
+    }
   }
 
   if (isCoastBuilding) {

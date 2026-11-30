@@ -1,10 +1,13 @@
 import { FACTIONS, RES, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
+import { FERTILITY_LABELS_DE, type FertilityKey } from '../shared/progression';
 import type {
   ArmyStance,
+  DiplomacyEntry,
   GroundUnitSummary,
   ShipSummary,
   TradeRouteConfig,
+  TradeRouteResourceOrder,
   WarehouseInfo,
 } from '../shared/types';
 
@@ -38,6 +41,8 @@ const TRADE_RESOURCES: readonly { id: number; label: string }[] = [
   { id: RES.LIQUOR, label: 'Spirituosen' },
   { id: RES.MEDICAL_HERBS, label: 'Heilkräuter' },
   { id: RES.TOBACCO_PRODUCTS, label: 'Tabakwaren' },
+  { id: RES.CONDIMENTS, label: 'Speisewürze' },
+  { id: RES.CONFECTIONERY, label: 'Süßwaren' },
   { id: RES.SWORD, label: 'Schwerter' },
 ];
 
@@ -47,6 +52,7 @@ export class ShipPanel {
   private readonly closeBtn = document.getElementById('btn-ship-panel-close') as HTMLButtonElement | null;
   private readonly commandBtn = document.getElementById('btn-command-ship') as HTMLButtonElement | null;
   private readonly settlementSel = document.getElementById('settlement-select') as HTMLSelectElement | null;
+  private readonly settlementFertEl = document.getElementById('settlement-fertilities');
   private readonly shipSel = document.getElementById('ship-select') as HTMLSelectElement | null;
   private readonly shipHpEl = document.getElementById('ship-hp');
   private readonly shipStateEl = document.getElementById('ship-state');
@@ -68,6 +74,9 @@ export class ShipPanel {
   private readonly stopBSel = document.getElementById('trade-stop-b') as HTMLSelectElement | null;
   private readonly resSel = document.getElementById('trade-res') as HTMLSelectElement | null;
   private readonly amtInput = document.getElementById('trade-amount') as HTMLInputElement | null;
+  private readonly resSel2 = document.getElementById('trade-res-2') as HTMLSelectElement | null;
+  private readonly amtInput2 = document.getElementById('trade-amount-2') as HTMLInputElement | null;
+  private readonly waitFullChk = document.getElementById('trade-wait-full') as HTMLInputElement | null;
   private readonly routeToggleBtn = document.getElementById('btn-route-toggle') as HTMLButtonElement | null;
   private readonly routeBox = document.getElementById('trade-route-box');
   private readonly kontorTradeBox = document.getElementById('kontor-trade-box');
@@ -81,6 +90,8 @@ export class ShipPanel {
   private activeIslandId = 0;
   private ships: ShipSummary[] = [];
   private warehouses: WarehouseInfo[] = [];
+  private routeCandidateWarehouses: WarehouseInfo[] = [];
+  private islandFertilities: Record<number, string[]> = {};
   private playerSoldiersOnLand = 0;
   private armyStance: ArmyStance = 'defend';
   private callbacks: ShipPanelCallbacks | null = null;
@@ -175,6 +186,19 @@ export class ShipPanel {
         sel.appendChild(opt);
       }
     }
+    if (this.resSel2) {
+      this.resSel2.replaceChildren();
+      const noneOpt = document.createElement('option');
+      noneOpt.value = '0';
+      noneOpt.textContent = '— Keine 2. Ware —';
+      this.resSel2.appendChild(noneOpt);
+      for (const r of TRADE_RESOURCES) {
+        const opt = document.createElement('option');
+        opt.value = String(r.id);
+        opt.textContent = r.label;
+        this.resSel2.appendChild(opt);
+      }
+    }
     if (this.kontorApplyBtn) {
       this.kontorApplyBtn.onclick = () => this.applyKontorTrade();
     }
@@ -241,12 +265,26 @@ export class ShipPanel {
     hasBoatBuilder: boolean,
     allGroundUnits: GroundUnitSummary[] = [],
     armyStance: ArmyStance = 'defend',
+    diplomacy: readonly DiplomacyEntry[] = [],
+    islandFertilities?: Record<number, string[]>,
   ): void {
     const ships = allShips.filter((s) => s.ownerId === FACTIONS.PLAYER);
     const warehouses = allWarehouses.filter((w) => w.ownerId === FACTIONS.PLAYER);
+    const tradeablePartnerIds = new Set<number>(
+      diplomacy
+        .filter((d) => d.stanceWithPlayer === 'trade' || d.stanceWithPlayer === 'alliance')
+        .map((d) => d.factionId),
+    );
+    const foreignPartnerWarehouses = allWarehouses.filter(
+      (w) => w.ownerId !== FACTIONS.PLAYER && tradeablePartnerIds.has(w.ownerId),
+    );
+    const routeCandidates = [...warehouses, ...foreignPartnerWarehouses];
+
     this.ships = ships;
     this.warehouses = warehouses;
+    this.routeCandidateWarehouses = routeCandidates;
     this.activeIslandId = activeIslandId;
+    if (islandFertilities) this.islandFertilities = islandFertilities;
     this.playerSoldiersOnLand = allGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
     this.armyStance = armyStance;
 
@@ -269,6 +307,17 @@ export class ShipPanel {
       this.settlementSel.disabled = warehouses.length === 0;
     }
 
+    if (this.settlementFertEl) {
+      const ferts = this.islandFertilities[activeIslandId];
+      if (ferts && ferts.length > 0) {
+        const labels = ferts.map((f) => FERTILITY_LABELS_DE[f as FertilityKey] ?? f);
+        this.settlementFertEl.textContent = `🌱 ${labels.join(', ')}`;
+        this.settlementFertEl.style.display = 'block';
+      } else {
+        this.settlementFertEl.style.display = 'none';
+      }
+    }
+
     if (this.shipSel) {
       this.shipSel.replaceChildren();
       for (const s of ships) {
@@ -284,16 +333,16 @@ export class ShipPanel {
       if (!sel) continue;
       const prev = sel.value;
       sel.replaceChildren();
-      for (const w of warehouses) {
+      for (const w of routeCandidates) {
         const opt = document.createElement('option');
         opt.value = String(w.id);
-        opt.textContent = w.name;
+        opt.textContent = w.ownerId === FACTIONS.PLAYER ? w.name : `🤝 ${w.name}`;
         sel.appendChild(opt);
       }
-      if (prev && warehouses.some((w) => String(w.id) === prev)) {
+      if (prev && routeCandidates.some((w) => String(w.id) === prev)) {
         sel.value = prev;
-      } else if (sel === this.stopBSel && warehouses[1]) {
-        sel.value = String(warehouses[1].id);
+      } else if (sel === this.stopBSel && routeCandidates[1]) {
+        sel.value = String(routeCandidates[1].id);
       }
     }
 
@@ -305,7 +354,7 @@ export class ShipPanel {
     }
 
     if (this.routeBox) {
-      this.routeBox.style.display = warehouses.length >= 2 ? 'flex' : 'none';
+      this.routeBox.style.display = routeCandidates.length >= 2 ? 'flex' : 'none';
     }
     if (this.kontorTradeBox) {
       this.kontorTradeBox.style.display = warehouses.length > 0 ? 'flex' : 'none';
@@ -412,10 +461,11 @@ export class ShipPanel {
     if (this.shipStateEl) this.shipStateEl.textContent = stateLabel;
 
     if (this.shipCargoEl) {
-      const boards = ship.cargo[RES.BOARDS] ?? 0;
-      const food = ship.cargo[RES.FOOD] ?? 0;
-      const tools = ship.cargo[RES.TOOLS] ?? 0;
-      this.shipCargoEl.textContent = `Ladung: ${boards} Holz · ${food} Nahrung · ${tools} Werkz.`;
+      const cargoEntries = Object.entries(ship.cargo)
+        .filter(([, v]) => v > 0)
+        .map(([k, v]) => `${v} ${getGermanResourceName(Number(k))}`);
+      this.shipCargoEl.textContent =
+        cargoEntries.length > 0 ? `Ladung: ${cargoEntries.join(' · ')}` : 'Ladung: leer';
     }
 
     const embarked = ship.embarkedCount ?? 0;
@@ -462,7 +512,7 @@ export class ShipPanel {
 
   private toggleRoute(): void {
     const ship = this.ships.find((s) => s.id === this.selectedShipId);
-    if (!ship || this.warehouses.length < 2) return;
+    if (!ship || this.routeCandidateWarehouses.length < 2) return;
 
     const currentlyEnabled = Boolean(ship.tradeRoute?.enabled);
     if (currentlyEnabled) {
@@ -476,11 +526,22 @@ export class ShipPanel {
     const amount = Math.max(1, Math.min(50, Number.parseInt(this.amtInput?.value ?? '10', 10) || 10));
     if (!Number.isFinite(whA) || !Number.isFinite(whB) || whA === whB) return;
 
+    const resId2 = Number.parseInt(this.resSel2?.value ?? '0', 10);
+    const amount2 = Math.max(1, Math.min(50, Number.parseInt(this.amtInput2?.value ?? '8', 10) || 8));
+    const waitUntilFull = Boolean(this.waitFullChk?.checked);
+
+    const loadOrders: TradeRouteResourceOrder[] = [{ resourceId: resId, mode: 'load', amount }];
+    const unloadOrders: TradeRouteResourceOrder[] = [{ resourceId: resId, mode: 'unload', amount }];
+    if (Number.isFinite(resId2) && resId2 > 0 && resId2 !== resId) {
+      loadOrders.push({ resourceId: resId2, mode: 'load', amount: amount2 });
+      unloadOrders.push({ resourceId: resId2, mode: 'unload', amount: amount2 });
+    }
+
     this.callbacks?.onSetTradeRoute(ship.id, {
       enabled: true,
       stops: [
-        { warehouseId: whA, resourceId: resId, mode: 'load', amount },
-        { warehouseId: whB, resourceId: resId, mode: 'unload', amount },
+        { warehouseId: whA, resourceId: resId, mode: 'load', amount, orders: loadOrders, waitUntilFull },
+        { warehouseId: whB, resourceId: resId, mode: 'unload', amount, orders: unloadOrders, waitUntilFull },
       ],
     });
   }

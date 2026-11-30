@@ -154,5 +154,7 @@ export class TerritoryBorderOverlay {
     drawBatch(FACTIONS.PLAYER, true, 0xf4d35e, inlandWidth, inlandAlpha);
     drawBatch(FACTIONS.AI_OPPONENT, false, 0xc084fc, coastWidth, coastAlpha);
     drawBatch(FACTIONS.AI_OPPONENT, true, 0xc084fc, inlandWidth, inlandAlpha);
+    drawBatch(FACTIONS.AI_OPPONENT_2, false, 0xfb923c, coastWidth, coastAlpha);
+    drawBatch(FACTIONS.AI_OPPONENT_2, true, 0xfb923c, inlandWidth, inlandAlpha);
   }
 }

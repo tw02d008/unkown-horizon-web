@@ -308,6 +308,148 @@
         font-size: 10px;
         cursor: pointer;
       }
+      #diplomacy-proposals {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid rgba(244, 211, 94, 0.25);
+      }
+      .diplo-proposal-card {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 7px 8px;
+        background: rgba(30, 58, 138, 0.35);
+        border: 1px solid rgba(96, 165, 250, 0.45);
+        border-radius: 6px;
+      }
+      .diplo-proposal-card.is-demand {
+        background: rgba(127, 29, 29, 0.35);
+        border-color: rgba(248, 113, 113, 0.55);
+      }
+      .diplo-accept-btn {
+        background: rgba(22, 101, 52, 0.85) !important;
+        border-color: rgba(74, 222, 128, 0.6) !important;
+        color: #dcfce7 !important;
+      }
+      .diplo-reject-btn {
+        background: rgba(127, 29, 29, 0.75) !important;
+        border-color: rgba(248, 113, 113, 0.5) !important;
+        color: #fecaca !important;
+      }
+      #btn-diplomacy.has-alert {
+        border-color: rgba(244, 211, 94, 0.85);
+        color: #fde047;
+        box-shadow: 0 0 8px rgba(244, 211, 94, 0.35);
+      }
+      #settlement-fertilities {
+        display: none;
+        font-size: 10px;
+        color: #bbf7d0;
+        background: rgba(20, 83, 45, 0.32);
+        border: 1px solid rgba(74, 222, 128, 0.3);
+        border-radius: 5px;
+        padding: 4px 6px;
+        line-height: 1.35;
+      }
+      .start-opt-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .start-check-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        color: #e2e8f0;
+        cursor: pointer;
+      }
+      .start-inline-seed {
+        display: flex;
+        gap: 4px;
+      }
+      .start-inline-seed input {
+        flex: 1;
+        min-width: 0;
+        background: #0d1b2a;
+        color: #e0e1dd;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 12px;
+      }
+      .start-inline-seed button {
+        background: #1b263b;
+        color: #f4d35e;
+        border: 1px solid rgba(244, 211, 94, 0.45);
+        border-radius: 6px;
+        padding: 4px 9px;
+        cursor: pointer;
+      }
+      #save-slots-list {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        max-height: 155px;
+        overflow-y: auto;
+      }
+      .save-slot-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+      }
+      .save-slot-info {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+        font-size: 11px;
+      }
+      .save-slot-info strong {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #f8fafc;
+      }
+      .save-slot-actions {
+        display: flex;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .save-slot-actions button {
+        background: #1b263b;
+        color: #e2e8f0;
+        border: 1px solid rgba(224, 225, 221, 0.25);
+        border-radius: 4px;
+        padding: 3px 7px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .save-slot-actions button:hover {
+        background: #273755;
+      }
+      .save-name-row {
+        display: flex;
+        gap: 6px;
+      }
+      .save-name-row input {
+        flex: 1;
+        min-width: 0;
+        background: #0d1b2a;
+        color: #e0e1dd;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 12px;
+      }
       .diplo-actions button:disabled {
         opacity: 0.45;
         cursor: default;
@@ -1864,6 +2006,7 @@
         <strong>Diplomatie &amp; Akteure</strong>
         <button id="btn-close-diplomacy" type="button" class="panel-close-btn" title="Schließen">✕</button>
       </div>
+      <div id="diplomacy-proposals"></div>
       <div id="diplomacy-list" style="display: flex; flex-direction: column; gap: 6px"></div>
       <strong>Ereignisse</strong>
       <div id="diplomacy-events" style="display: flex; flex-direction: column; gap: 3px"></div>
@@ -1921,6 +2064,7 @@
         <strong>Siedlung:</strong>
         <select id="settlement-select"></select>
       </div>
+      <div id="settlement-fertilities"></div>
       <div id="kontor-trade-box" style="display: none; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid rgba(224, 225, 221, 0.16)">
         <strong>Kontor-Handel (Freihändler)</strong>
         <div class="ship-row">
@@ -1977,7 +2121,7 @@
         </button>
       </div>
       <div id="trade-route-box">
-        <strong>Handelsroute (Kontor ↔ Kontor)</strong>
+        <strong>Handelsroute (Kontor ↔ Kontor / Partner)</strong>
         <div class="ship-row">
           <span>Laden:</span>
           <select id="trade-stop-a"></select>
@@ -1987,9 +2131,17 @@
           <select id="trade-stop-b"></select>
         </div>
         <div class="ship-row">
-          <select id="trade-res"></select>
-          <input id="trade-amount" type="number" min="1" max="50" value="10" style="width: 52px" />
+          <select id="trade-res" style="flex: 1"></select>
+          <input id="trade-amount" type="number" min="1" max="50" value="10" style="width: 48px" />
         </div>
+        <div class="ship-row">
+          <select id="trade-res-2" style="flex: 1"></select>
+          <input id="trade-amount-2" type="number" min="1" max="50" value="8" style="width: 48px" />
+        </div>
+        <label class="start-check-row" style="font-size: 11px">
+          <input id="trade-wait-full" type="checkbox" />
+          <span>⏳ Warten bis voll geladen</span>
+        </label>
         <button id="btn-route-toggle" type="button">Handelsroute starten</button>
       </div>
     </div>
@@ -2134,7 +2286,8 @@
               <ul>
                 <li><strong>Objekt-Inspektor:</strong> Klicke ein Gebäude, Schiff oder einen Soldaten an — bei Betrieben siehst du live die <strong>Auslastung</strong>, wie lange auf <strong>Rohstoffe</strong> oder <strong>Abholung durch Marktkarren</strong> gewartet wird, das Rezept sowie Eingangs-/Ausgangslager.</li>
                 <li><strong>Logistik-Statistik (<span class="kbd">K</span>):</strong> Unter <em>Bilanz &amp; Volk → Logistik &amp; Marktkarren</em> prüfst du die Karren-Auslastung und die durchschnittliche Abhol-Wartezeit deiner Insel, um zu erkennen, ob du weitere Lagerzelte oder Marktplätze brauchst.</li>
-                <li><strong>Textil-Kette:</strong> <code>Schafsweide</code> → <em>(Farm erntet im grünen Kreis)</em> → <code>Farm</code> produziert Wolle → <em>(Marktkarren per Straße)</em> → <code>Insellager</code> → <em>(Weber-Träger per Straße)</em> → <code>Weber</code> macht Textilien.</li>
+                <li><strong>Gebäude- &amp; Straßen-Ausbau (⬆):</strong> Klicke dein <strong>Kontor</strong>, ein <strong>Lagerzelt</strong>, den <strong>Marktplatz</strong> oder einen <strong>Trampelpfad</strong> an, um sie im Inspektor auszubauen (mehr Lagerlimit, zusätzliche Marktkarren bzw. <strong>+40 % Karren-Tempo</strong> auf Pflasterstraßen — du kannst Pflasterstraßen auch direkt über bestehende Wege ziehen!).</li>
+                <li><strong>Inselfruchtbarkeit, Vorkommen &amp; Wald:</strong> Jede Insel hat eigene <strong>🌱 Fruchtbarkeiten</strong> (sichtbar im Kontor-Inspektor &amp; Siedlungspanel) — kolonisere Zweitinseln für fehlende Feldfrüchte. Lehmgruben, Eisenminen &amp; Steinbrüche haben <strong>⛏ endliche Vorkommen</strong>, und gefällte Bäume wachsen als Setzlinge nach.</li>
               </ul>
             </div>
           </div>
@@ -2149,13 +2302,12 @@
               </ul>
             </div>
             <div class="help-card">
-              <h3>Reparaturen, Schiffe, Truppentransport &amp; Armee</h3>
+              <h3>Schiffe, Handel, Diplomatie, Zufallskarten &amp; Spielstände</h3>
               <ul>
-                <li><strong>Zeitbasierte Reparatur:</strong> Beschädigte Gebäude reparierst du über den Gebäude-Inspektor; beschädigte Schiffe im Schiffspanel (nahe eigenem Kontor oder Bootsbauer). Reparaturen dauern je nach Schaden 4–20 Sekunden.</li>
-                <li><strong>Neue Inseln besiedeln:</strong> Steuere dein Schiff nah an eine freie Küste (≤ 8 Felder) und platziere dort ein neues Kontor.</li>
-                <li><strong>Handel:</strong> Im Schiffspanel rechts richtest du automatische <em>Handelsrouten (Kontor ↔ Kontor)</em> ein oder konfigurierst den <em>Kontor-Handel</em> für den Freihändler (Signalfeuer empfohlen).</li>
-                <li><strong>Armee-Steuerung &amp; Haltungen:</strong> Im Panel <strong>⛵ Flotte</strong> kannst du mit <strong>⚔ Alle Soldaten befehlen</strong> deine gesamte Insel-Armee gleichzeitig in Formation schicken und die Haltung wählen: <em>🛡 Verteidigen</em> (fängt nahe Feinde ab), <em>⚔ Offensiv</em> (jagt selbstständig Feinde &amp; feindliche Gebäude) oder <em>✋ Halten</em>.</li>
-                <li><strong>Truppentransport per Schiff:</strong> Fahre mit einem Schiff (Huker: 4 Plätze, Fregatte: 6 Plätze) an die Küste deiner Soldaten und klicke <strong>⬆ Einschiffen</strong>. Segle dann zu einer anderen oder feindlichen Insel und klicke <strong>⬇ Anlanden</strong> für eine Landungsoperation!</li>
+                <li><strong>Erweiterte Handelsrouten:</strong> Im Panel <strong>⛵ Flotte</strong> transportierst du bis zu 2 Waren gleichzeitig, aktivierst <em>⏳ Warten bis voll geladen</em> und kannst bei bestehendem Handelsvertrag/Allianz sogar direkt mit <strong>🤝 KI-Kontoren</strong> handeln (Allianz gibt 15 % Preisbonus!).</li>
+                <li><strong>Aktive KI &amp; Diplomatie (<span class="kbd">U</span>):</strong> Im Menü kannst du 0, 1 (<em>Vasco da Gama</em>) oder 2 KI-Gegner (+ <em>Admiral Barbarossa</em>) wählen. KI-Fraktionen expandieren auf Zweitinseln, bauen Kriegsschiffe, schicken diplomatische Angebote/Tributforderungen und verteidigen dich als Verbündete gegen Piraten.</li>
+                <li><strong>Armee &amp; Truppentransport:</strong> Schiffe Soldaten per <strong>⬆ Einschiffen / ⬇ Anlanden</strong> über das Meer und steuere die Armee-Haltung (<em>🛡 Vert. / ⚔ Offens. / ✋ Halten</em>).</li>
+                <li><strong>Zufallskarten &amp; Auto-Save (☰ Menü):</strong> Wähle <em>🎲 Zufallskarte</em> mit eigenem Seed, Kartengröße, KI-Anzahl, Piraten- &amp; Katastrophen-Schaltern. Das Spiel speichert alle 3 Minuten automatisch in 3 Auto-Save-Slots und unterstützt beliebig viele benannte Spielstände.</li>
               </ul>
             </div>
           </div>
@@ -2207,7 +2359,7 @@
         <div class="start-header">
           <div>
             <h1>Unknown Horizons</h1>
-            <p class="start-sub">Spiel-, Speicher- &amp; Einstellungsmenü</p>
+            <p class="start-sub">Spiel-, Welt-, Speicher- &amp; Einstellungsmenü</p>
           </div>
           <button id="btn-menu-close" type="button" class="start-close-btn" style="display: none" title="Menü schließen (Esc)">
             ✕ Weiter
@@ -2220,6 +2372,23 @@
             <label for="start-map-select">Karte wählen</label>
             <select id="start-map-select"></select>
           </div>
+          <div id="start-random-box" class="start-opt-grid" style="display: none">
+            <div class="start-field">
+              <label for="start-random-seed">Karten-Seed</label>
+              <div class="start-inline-seed">
+                <input id="start-random-seed" type="number" min="1" max="999999" value="4242" />
+                <button id="btn-random-seed-roll" type="button" title="Neuen Zufalls-Seed würfeln">🎲</button>
+              </div>
+            </div>
+            <div class="start-field">
+              <label for="start-random-size">Kartengröße</label>
+              <select id="start-random-size">
+                <option value="small">Klein (4 Inseln)</option>
+                <option value="medium" selected>Mittel (6 Inseln)</option>
+                <option value="large">Groß (8 Inseln)</option>
+              </select>
+            </div>
+          </div>
           <div class="start-field">
             <label for="start-scenario-select">Modus / Szenario</label>
             <select id="start-scenario-select"></select>
@@ -2229,8 +2398,34 @@
             <select id="start-difficulty-select">
               <option value="relaxed">Entspannt (viel Startkapital, milder Unterhalt)</option>
               <option value="normal" selected>Normal (knappes Startkapital, echter Unterhalt)</option>
-              <option value="hard">Anspruchsvoll (sehr knappes Kapital, +25 % Unterhalt)</option>
+              <option value="hard">Anspruchsvoll (sehr knappes Kapital, +35 % Unterhalt)</option>
             </select>
+          </div>
+          <div id="start-match-options" class="start-opt-grid">
+            <div class="start-field">
+              <label for="start-ai-count">KI-Gegner</label>
+              <select id="start-ai-count">
+                <option value="0">0 (Nur du &amp; Freihändler)</option>
+                <option value="1" selected>1 (Vasco da Gama)</option>
+                <option value="2">2 (Vasco &amp; Admiral Barbarossa)</option>
+              </select>
+            </div>
+            <div class="start-field">
+              <label for="start-resources-select">Startressourcen</label>
+              <select id="start-resources-select">
+                <option value="scarce">Knapp (70 %)</option>
+                <option value="standard" selected>Standard (100 %)</option>
+                <option value="abundant">Reichlich (150 %)</option>
+              </select>
+            </div>
+            <label class="start-check-row">
+              <input id="start-pirates-chk" type="checkbox" checked />
+              <span>🏴‍☠️ Piraten aktiv</span>
+            </label>
+            <label class="start-check-row">
+              <input id="start-disasters-chk" type="checkbox" checked />
+              <span>🔥 Katastrophen (Brand/Pest)</span>
+            </label>
           </div>
           <div class="start-actions">
             <button id="btn-start-play" type="button" class="start-primary">▶ Spiel starten</button>
@@ -2239,14 +2434,19 @@
           </div>
         </div>
 
-        <div class="start-section">
-          <div class="start-section-title">Spielstand &amp; Export</div>
+        <div id="start-saves-box" class="start-section">
+          <div class="start-section-title">Spielstände &amp; Auto-Save (alle 3 Min.)</div>
+          <div class="save-name-row">
+            <input id="save-slot-name" type="text" maxlength="40" placeholder="Name für neuen Spielstand…" disabled />
+            <button id="btn-save-named" type="button" class="start-secondary" disabled>💾 Speichern</button>
+          </div>
+          <div id="save-slots-list"></div>
           <div class="start-grid-actions">
-            <button id="btn-save-idb" type="button" class="start-secondary" title="Spielstand lokal in IndexedDB speichern">
-              💾 Speichern
+            <button id="btn-save-idb" type="button" class="start-secondary" title="Schnellspeicherung in IndexedDB">
+              ⚡ Schnellspeichern
             </button>
-            <button id="btn-load-idb" type="button" class="start-secondary" title="Spielstand aus IndexedDB laden">
-              📂 Laden
+            <button id="btn-load-idb" type="button" class="start-secondary" title="Schnellspeicherung laden">
+              📂 Schnellladen
             </button>
             <button id="btn-export-json" type="button" class="start-secondary" title="Spielstand als .json exportieren">
               ⬇ JSON exportieren

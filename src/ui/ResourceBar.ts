@@ -13,6 +13,7 @@ const REASON_LABELS: Record<BuildRejectionReason, string> = {
   BLOCKED: 'Bauplatz ist durch ein anderes Objekt blockiert.',
   INSUFFICIENT_RESOURCES: 'Nicht genügend Ressourcen vorhanden.',
   TIER_LOCKED: 'Gebäude noch gesperrt — erreiche eine höhere Bevölkerungsstufe zum Freischalten.',
+  INFERTILE_ISLAND: 'Diese Insel ist für diese Feldfrucht nicht fruchtbar — kolonisere eine passende Insel!',
   UNKNOWN_BUILDING: 'Unbekannter Gebäudetyp.',
   NOT_TEARABLE: 'Dieses Objekt kann nicht abgerissen werden.',
 };

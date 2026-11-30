@@ -1,0 +1,584 @@
+import { describe, expect, it } from 'vitest';
+import { BUILDINGS, FACTIONS, GROUND_ID, RES, TICK_RATE, TIER } from '../src/shared/constants';
+import {
+  ALL_FERTILITIES,
+  computeIslandFertilities,
+  getBuildingUpgradeSpec,
+  getRequiredFertilityForBuilding,
+} from '../src/shared/progression';
+import { generateRandomMap } from '../src/shared/RandomMapGenerator';
+import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
+import { createEconomyBuilding } from '../src/sim/economy/Production';
+import { CollectorUnit } from '../src/sim/entities/UnitEntity';
+import { SimWorld } from '../src/sim/world/SimWorld';
+
+function createDef(
+  id: number,
+  key: string,
+  opts: Partial<BuildingDef> = {},
+): BuildingDef {
+  return {
+    id,
+    key,
+    name: opts.name ?? key,
+    baseclass: opts.baseclass ?? 'production',
+    radius: opts.radius ?? 0,
+    cost: opts.cost ?? 0,
+    costInactive: opts.costInactive ?? 0,
+    sizeX: opts.sizeX ?? 2,
+    sizeY: opts.sizeY ?? 2,
+    inhabitants: opts.inhabitants ?? 0,
+    tooltipText: null,
+    tier: opts.tier ?? 0,
+    buildingCosts: opts.buildingCosts ?? { [RES.GOLD]: 50 },
+    showStatusIcons: false,
+    translucent: false,
+    health: opts.health ?? 200,
+    storage: opts.storage ?? { type: 'PositiveTotalNumSlotsStorage', limit: 10, slotNum: 4 },
+    productionLines: opts.productionLines ?? [],
+    collectors: opts.collectors ?? {},
+    fieldBuilder: null,
+    depositResources: opts.depositResources ?? {},
+    actionsets: opts.actionsets ?? { 0: [{ setId: 'as_test', weight: 1 }] },
+  };
+}
+
+function createTwoIslandFixtures(): { gameData: GameData; mapData: MapData } {
+  const tiles: MapTileTuple[] = [];
+  // Two 16x16 islands separated by open water so multi-island fertilities, AI, and trade routes work
+  const W = 52;
+  const H = 26;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const inIsl0 = x >= 4 && x <= 19 && y >= 5 && y <= 20;
+      const inIsl1 = x >= 32 && x <= 47 && y >= 5 && y <= 20;
+      if (inIsl0) {
+        const isCoast = x === 4 || x === 19 || y === 5 || y === 20;
+        tiles.push([x, y, isCoast ? GROUND_ID.BEACH_SHALLOW : GROUND_ID.GRASS, 'straight', 45, 0]);
+      } else if (inIsl1) {
+        const isCoast = x === 32 || x === 47 || y === 5 || y === 20;
+        tiles.push([x, y, isCoast ? GROUND_ID.BEACH_SHALLOW : GROUND_ID.GRASS, 'straight', 45, 1]);
+      } else {
+        tiles.push([x, y, GROUND_ID.DEEP_WATER, 'straight', 45, -1]);
+      }
+    }
+  }
+
+  const mapData: MapData = {
+    id: 'parity-two-island',
+    name: 'Parity Two Island',
+    properties: {},
+    bounds: { minX: 0, maxX: W - 1, minY: 0, maxY: H - 1, width: W, height: H },
+    islands: [
+      { id: 0, minX: 4, maxX: 19, minY: 5, maxY: 20, tileCount: 256 },
+      { id: 1, minX: 32, maxX: 47, minY: 5, maxY: 20, tileCount: 256 },
+    ],
+    tiles,
+  };
+
+  const gameData: GameData = {
+    version: '1.0',
+    resources: {
+      [RES.GOLD]: { id: RES.GOLD, name: 'Gold', value: 1, tradeable: false, shownInInventory: true },
+      [RES.BOARDS]: { id: RES.BOARDS, name: 'Boards', value: 2, tradeable: true, shownInInventory: true },
+      [RES.FOOD]: { id: RES.FOOD, name: 'Food', value: 2, tradeable: true, shownInInventory: true },
+      [RES.BRICKS]: { id: RES.BRICKS, name: 'Bricks', value: 4, tradeable: true, shownInInventory: true },
+      [RES.TOOLS]: { id: RES.TOOLS, name: 'Tools', value: 6, tradeable: true, shownInInventory: true },
+      [RES.CLAY]: { id: RES.CLAY, name: 'Clay', value: 2, tradeable: true, shownInInventory: true },
+      [RES.TREES]: { id: RES.TREES, name: 'Trees', value: 1, tradeable: false, shownInInventory: false },
+      [RES.SUGAR]: { id: RES.SUGAR, name: 'Sugar', value: 3, tradeable: true, shownInInventory: true },
+      [RES.TOBACCO_PLANTS]: { id: RES.TOBACCO_PLANTS, name: 'Tobacco Plants', value: 3, tradeable: true, shownInInventory: true },
+      [RES.SPICE_PLANTS]: { id: RES.SPICE_PLANTS, name: 'Spice Plants', value: 4, tradeable: true, shownInInventory: true },
+      [RES.WOOL]: { id: RES.WOOL, name: 'Wool', value: 2, tradeable: true, shownInInventory: true },
+    },
+    tiers: [
+      { level: 0, name: 'Sailors', taxIncome: 2, inhabitantsMax: 4 },
+      { level: 1, name: 'Pioneers', taxIncome: 4, inhabitantsMax: 8 },
+      { level: 2, name: 'Settlers', taxIncome: 6, inhabitantsMax: 12 },
+      { level: 3, name: 'Citizens', taxIncome: 8, inhabitantsMax: 16 },
+      { level: 4, name: 'Merchants', taxIncome: 10, inhabitantsMax: 20 },
+      { level: 5, name: 'Aristocrats', taxIncome: 14, inhabitantsMax: 24 },
+    ],
+    tileSets: {},
+    tileSetIndex: {},
+    units: {},
+    buildMenuPerTier: [],
+    buildMenuPerType: [],
+    actionSetIndex: {
+      as_test: {
+        idle: { 45: { durationMs: 1000, frames: ['dummy'] } },
+        work: { 45: { durationMs: 1000, frames: ['dummy'] } },
+      },
+    },
+    groundClasses: {
+      [GROUND_ID.DEEP_WATER]: ['water'],
+      [GROUND_ID.SHALLOW_WATER]: ['coastline', 'water'],
+      [GROUND_ID.BEACH_SHALLOW]: ['coastline'],
+      [GROUND_ID.BEACH]: ['constructible'],
+      [GROUND_ID.GRASS]: ['constructible'],
+    },
+    relatedBuildings: [],
+    balance: {
+      values: {
+        happiness_init_value: 75,
+        happiness_inhabitants_increase_requirement: 70,
+        happiness_level_up_requirement: 80,
+        happiness_max_value: 100,
+        happiness_min_value: 0,
+      },
+      startResources: { [RES.BOARDS]: 40, [RES.FOOD]: 20, [RES.TOOLS]: 20, [RES.BRICKS]: 20 },
+      playerStartRes: { [RES.GOLD]: 10000 },
+      storageBuildingCapacity: {},
+    },
+    buildings: {
+      [BUILDINGS.WAREHOUSE]: createDef(BUILDINGS.WAREHOUSE, 'warehouse', {
+        sizeX: 3,
+        sizeY: 3,
+        radius: 12,
+        buildingCosts: { [RES.GOLD]: 500 },
+      }),
+      [BUILDINGS.STORAGE]: createDef(BUILDINGS.STORAGE, 'storage', {
+        sizeX: 2,
+        sizeY: 2,
+        radius: 8,
+        buildingCosts: { [RES.GOLD]: 200, [RES.BOARDS]: 4 },
+      }),
+      [BUILDINGS.MAIN_SQUARE]: createDef(BUILDINGS.MAIN_SQUARE, 'main_square', {
+        sizeX: 3,
+        sizeY: 3,
+        radius: 10,
+        buildingCosts: { [RES.GOLD]: 250, [RES.BOARDS]: 4 },
+      }),
+      [BUILDINGS.TRAIL]: createDef(BUILDINGS.TRAIL, 'trail', {
+        sizeX: 1,
+        sizeY: 1,
+        buildingCosts: { [RES.GOLD]: 5 },
+      }),
+      [BUILDINGS.GRAVEL_PATH]: createDef(BUILDINGS.GRAVEL_PATH, 'gravel_path', {
+        sizeX: 1,
+        sizeY: 1,
+        buildingCosts: { [RES.GOLD]: 15, [RES.BRICKS]: 1 },
+      }),
+      [BUILDINGS.TREE]: createDef(BUILDINGS.TREE, 'tree', {
+        sizeX: 1,
+        sizeY: 1,
+        tier: TIER.NATURE,
+        storage: { type: 'SlotsStorage', slotSizes: { [RES.TREES]: 5 } },
+        productionLines: [{ id: 'tree_grow', time: 10, consumes: [], produces: [[RES.TREES, 1]] }],
+      }),
+      [BUILDINGS.LUMBERJACK]: createDef(BUILDINGS.LUMBERJACK, 'lumberjack', {
+        sizeX: 2,
+        sizeY: 2,
+        radius: 8,
+        buildingCosts: { [RES.GOLD]: 100, [RES.BOARDS]: 4 },
+        storage: { type: 'SlotsStorage', slotSizes: { [RES.TREES]: 5, [RES.BOARDS]: 5 } },
+        productionLines: [{ id: 'boards', time: 20, consumes: [[RES.TREES, -1]], produces: [[RES.BOARDS, 1]] }],
+      }),
+      [BUILDINGS.CLAY_DEPOSIT]: createDef(BUILDINGS.CLAY_DEPOSIT, 'clay_deposit', {
+        sizeX: 2,
+        sizeY: 2,
+        tier: TIER.NATURE,
+      }),
+      [BUILDINGS.CLAY_PIT]: createDef(BUILDINGS.CLAY_PIT, 'clay_pit', {
+        sizeX: 2,
+        sizeY: 2,
+        radius: 6,
+        buildingCosts: { [RES.GOLD]: 150, [RES.BOARDS]: 4 },
+        storage: { type: 'SlotsStorage', slotSizes: { [RES.CLAY]: 200 } },
+        productionLines: [{ id: 'clay', time: 1, consumes: [], produces: [[RES.CLAY, 1]] }],
+      }),
+      [BUILDINGS.SUGARCANE_FIELD]: createDef(BUILDINGS.SUGARCANE_FIELD, 'sugarcane_field', {
+        sizeX: 2,
+        sizeY: 2,
+        buildingCosts: { [RES.GOLD]: 40 },
+      }),
+      [BUILDINGS.TOBACCO_FIELD]: createDef(BUILDINGS.TOBACCO_FIELD, 'tobacco_field', {
+        sizeX: 2,
+        sizeY: 2,
+        buildingCosts: { [RES.GOLD]: 40 },
+      }),
+      [BUILDINGS.SPICE_FIELD]: createDef(BUILDINGS.SPICE_FIELD, 'spice_field', {
+        sizeX: 2,
+        sizeY: 2,
+        buildingCosts: { [RES.GOLD]: 40 },
+      }),
+      [BUILDINGS.POTATO_FIELD]: createDef(BUILDINGS.POTATO_FIELD, 'potato_field', {
+        sizeX: 2,
+        sizeY: 2,
+        buildingCosts: { [RES.GOLD]: 40 },
+      }),
+      [BUILDINGS.RESIDENTIAL]: createDef(BUILDINGS.RESIDENTIAL, 'residential', {
+        sizeX: 2,
+        sizeY: 2,
+        inhabitants: 2,
+        buildingCosts: { [RES.GOLD]: 50, [RES.BOARDS]: 2 },
+      }),
+      [BUILDINGS.BOAT_BUILDER]: createDef(BUILDINGS.BOAT_BUILDER, 'boat_builder', {
+        sizeX: 3,
+        sizeY: 3,
+        buildingCosts: { [RES.GOLD]: 300, [RES.BOARDS]: 6 },
+      }),
+      [BUILDINGS.FISH_DEPOSIT]: createDef(BUILDINGS.FISH_DEPOSIT, 'fish_deposit', {
+        sizeX: 1,
+        sizeY: 1,
+        tier: TIER.NATURE,
+      }),
+    },
+  };
+
+  return { gameData, mapData };
+}
+
+describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
+  it('Pillar 1: supports 0, 1, or 2 AI factions with distinct personalities and matchSettings', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+
+    const w0 = new SimWorld(42, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+    expect(w0.aiOpponents.length).toBe(0);
+    expect(w0.getDiplomacyEntries().some((e) => e.factionId === FACTIONS.AI_OPPONENT)).toBe(false);
+    expect(w0.getDiplomacyEntries().some((e) => e.factionId === FACTIONS.AI_OPPONENT_2)).toBe(false);
+    // Pirates disabled -> no pirate ship spawned
+    const pirateShips = [...w0.ships.values()].filter((s) => s.ownerId === FACTIONS.PIRATES);
+    expect(pirateShips.length).toBe(0);
+    // Abundant start resources -> higher starting gold than scarce
+    const wScarce = new SimWorld(42, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 2, enablePirates: true, enableDisasters: true, startResources: 'scarce' },
+    });
+    expect(w0.wallet.gold).toBeGreaterThan(wScarce.wallet.gold);
+    expect(wScarce.aiOpponents.length).toBe(2);
+
+    const entries = wScarce.getDiplomacyEntries();
+    const ai1 = entries.find((e) => e.factionId === FACTIONS.AI_OPPONENT);
+    const ai2 = entries.find((e) => e.factionId === FACTIONS.AI_OPPONENT_2);
+    expect(ai1?.personality).toBe('mercantile');
+    expect(ai2?.personality).toBe('martial');
+  });
+
+  it('Pillar 2: enforces island fertilities, finite deposit depletion, and tree felling/regrowth', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    const fertMap = computeIslandFertilities([0, 1, 2], 12345, false);
+    const union = new Set([...(fertMap[0] ?? []), ...(fertMap[1] ?? []), ...(fertMap[2] ?? [])]);
+    for (const crop of ALL_FERTILITIES) {
+      expect(union.has(crop)).toBe(true);
+    }
+
+    const world = new SimWorld(777, mapData, gameData, true, null, false, {
+      enforceFertilities: true,
+      enableFiniteDeposits: true,
+      enableTreeRegrowth: true,
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'standard' },
+    });
+    world.wallet.gold = 10000;
+
+    // Place Kontor on island 0 coast (x=4, y=10)
+    const wh = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45);
+    expect(wh.ok).toBe(true);
+
+    // Find a crop that island 0 does NOT have (force island 0 fertilities to just ['potatoes', 'corn'])
+    world.islandFertilities.set(0, new Set(['potatoes', 'corn']));
+    expect(getRequiredFertilityForBuilding(BUILDINGS.SPICE_FIELD)).toBe('spices');
+    const badField = world.placeBuilding(BUILDINGS.SPICE_FIELD, 8, 10, 45);
+    expect(badField.ok).toBe(false);
+    if (!badField.ok) expect(badField.reason).toBe('INFERTILE_ISLAND');
+
+    const goodField = world.placeBuilding(BUILDINGS.POTATO_FIELD, 8, 10, 45);
+    expect(goodField.ok).toBe(true);
+
+    // Finite deposit depletion: place a clay deposit + clay pit, shrink remaining to 2 and tick
+    const depId = 9001;
+    world.buildings.set(depId, {
+      id: depId,
+      buildingId: BUILDINGS.CLAY_DEPOSIT,
+      x: 11,
+      y: 10,
+      sizeX: 2,
+      sizeY: 2,
+      rotation: 45,
+      actionSetId: 'as_test',
+      action: 'idle',
+      level: TIER.NATURE,
+      ownerId: FACTIONS.NATURE,
+    });
+    world.grid.setBuildingFootprint(11, 10, 2, 2, depId, false);
+    const pitRes = world.placeBuilding(BUILDINGS.CLAY_PIT, 11, 10, 45);
+    expect(pitRes.ok).toBe(true);
+    if (!pitRes.ok) return;
+    const pitId = pitRes.diff.addedBuildings[0]!.id;
+    const pitEb = world.econBuildings.get(pitId)!;
+    expect(pitEb.depositMax).toBe(120);
+    expect(pitEb.depositRemaining).toBe(120);
+
+    pitEb.depositRemaining = 2;
+    for (let i = 0; i < 60; i++) world.stepTick();
+    expect(pitEb.depositRemaining).toBe(0);
+    const pitInspector = world.inspectBuilding(pitId);
+    expect(pitInspector?.productionDetails?.status).toBe('depleted');
+    expect(pitInspector?.productionDetails?.depositRemaining).toBe(0);
+
+    // Tree felling & 45s regrowth
+    const treeId = 9002;
+    const treeInst = {
+      id: treeId,
+      buildingId: BUILDINGS.TREE,
+      x: 10,
+      y: 13,
+      sizeX: 1,
+      sizeY: 1,
+      rotation: 45,
+      actionSetId: 'as_test',
+      action: 'idle',
+      level: TIER.NATURE,
+      ownerId: FACTIONS.NATURE,
+    };
+    world.buildings.set(treeId, treeInst);
+    world.grid.setBuildingFootprint(10, 13, 1, 1, treeId, false);
+    const treeEb = createEconomyBuilding(treeInst, gameData.buildings[BUILDINGS.TREE]!, gameData, false);
+    treeEb.woodRemaining = 1;
+    treeEb.storage.add(RES.TREES, 2);
+    world.econBuildings.set(treeId, treeEb);
+    // Place lumberjack next to tree so its collector fells it
+    const ljRes = world.placeBuilding(BUILDINGS.LUMBERJACK, 7, 13, 45);
+    expect(ljRes.ok).toBe(true);
+
+    let sawRegrowing = false;
+    for (let i = 0; i < 400; i++) {
+      world.stepTick();
+      if (world.buildings.get(treeId)?.regrowing) {
+        sawRegrowing = true;
+        break;
+      }
+    }
+    expect(sawRegrowing).toBe(true);
+    // Advance 46s so sapling regrows back to full tree
+    for (let i = 0; i < 46 * TICK_RATE; i++) world.stepTick();
+    expect(world.buildings.get(treeId)?.regrowing).toBe(false);
+    expect(world.econBuildings.get(treeId)?.woodRemaining).toBe(3);
+  });
+
+  it('Pillar 3: upgrades hubs (+storage & +carts) and upgrades Trails to faster Gravel Paths', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    const world = new SimWorld(101, mapData, gameData, true, null, false, {
+      enforceStorageLimits: true,
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+    world.wallet.gold = 10000;
+
+    const wh = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45);
+    expect(wh.ok).toBe(true);
+    if (!wh.ok) return;
+    const whId = wh.diff.addedBuildings[0]!.id;
+    const settlement = world.settlements.get(0)!;
+    settlement.add(RES.BRICKS, 20);
+    settlement.add(RES.TOOLS, 20);
+    settlement.add(RES.BOARDS, 30);
+
+    const limitBefore = settlement.getCapacity();
+    const cartsBefore = [...world.collectors.units.values()].filter((u) => u.homeBuildingId === whId).length;
+    expect(getBuildingUpgradeSpec(BUILDINGS.WAREHOUSE, 0)).not.toBeNull();
+
+    const up1 = world.upgradeBuilding(whId);
+    expect(up1.ok).toBe(true);
+    expect(world.buildings.get(whId)?.level).toBe(1);
+    expect(settlement.getCapacity()).toBeGreaterThan(limitBefore);
+    const cartsAfter = [...world.collectors.units.values()].filter((u) => u.homeBuildingId === whId).length;
+    expect(cartsAfter).toBe(cartsBefore + 1);
+
+    // Build a line of trails, then upgrade one via upgradeBuilding and the rest via dragging GRAVEL_PATH
+    const trailLine = world.placeRoadLine(7, 10, 10, 10, false, BUILDINGS.TRAIL);
+    expect(trailLine.ok).toBe(true);
+    if (!trailLine.ok) return;
+    expect(trailLine.diff.addedBuildings.length).toBe(4);
+    expect(world.grid.getRoadTier(7, 10)).toBe(1);
+
+    const firstTrailId = trailLine.diff.addedBuildings[0]!.id;
+    const upRoad = world.upgradeBuilding(firstTrailId);
+    expect(upRoad.ok).toBe(true);
+    expect(world.grid.getRoadTier(7, 10)).toBe(2);
+
+    const gravelLine = world.placeRoadLine(7, 10, 10, 10, false, BUILDINGS.GRAVEL_PATH);
+    expect(gravelLine.ok).toBe(true);
+    if (!gravelLine.ok) return;
+    expect(gravelLine.diff.addedBuildings.length).toBe(3); // remaining 3 trails upgraded in place
+    expect(world.grid.getRoadTier(10, 10)).toBe(2);
+
+    // Verify CollectorUnit moves faster on Gravel Path (tier 2) than Trail (tier 1)
+    const unitTrail = new CollectorUnit(1, 1000001, 1, 0, 0);
+    const unitGravel = new CollectorUnit(2, 1000001, 1, 0, 0);
+    unitTrail.assignOutboundPath(
+      2,
+      [
+        [1, 0],
+        [2, 0],
+        [3, 0],
+      ],
+      0,
+      0,
+      () => 1,
+    );
+    unitGravel.assignOutboundPath(
+      2,
+      [
+        [1, 0],
+        [2, 0],
+        [3, 0],
+      ],
+      0,
+      0,
+      () => 2,
+    );
+    let trailTicks = 0;
+    while (unitTrail.advanceMovement(() => 1) === 'MOVING' && trailTicks < 100) trailTicks++;
+    let gravelTicks = 0;
+    while (unitGravel.advanceMovement(() => 2) === 'MOVING' && gravelTicks < 100) gravelTicks++;
+    expect(gravelTicks).toBeLessThan(trailTicks);
+  });
+
+  it('Pillar 4: supports multi-good trade routes, waitUntilFull, foreign AI Kontor trade & diplomatic proposals', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    const world = new SimWorld(202, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 1, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+
+    // Player settles island 0, AI settles island 1
+    const playerWhRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45);
+    expect(playerWhRes.ok).toBe(true);
+    if (!playerWhRes.ok) return;
+    const playerWhId = playerWhRes.diff.addedBuildings[0]!.id;
+
+    const aiWhRes = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.WAREHOUSE, 32, 10, 45);
+    expect(aiWhRes.ok).toBe(true);
+    if (!aiWhRes.ok) return;
+    const aiWhId = aiWhRes.diff.addedBuildings[0]!.id;
+
+    // Push a trade proposal from AI and accept it via respondToDiplomacyProposal
+    const prop = world.diplomacy.pushProposal(
+      FACTIONS.AI_OPPONENT,
+      'trade',
+      0,
+      'Handelsvertrag',
+      world.loop.getTick(),
+      1000,
+    );
+    expect(prop).not.toBeNull();
+    expect(world.getDiplomaticProposals().length).toBe(1);
+
+    const resp = world.respondToDiplomacyProposal(prop.id, true);
+    expect(resp).toBe(true);
+    expect(world.diplomacy.canTrade(FACTIONS.PLAYER, FACTIONS.AI_OPPONENT)).toBe(true);
+
+    // Test tribute demand rejection reduces standing
+    const standingBefore = world.diplomacy.getReputation(FACTIONS.PLAYER, FACTIONS.AI_OPPONENT);
+    const trib = world.diplomacy.pushProposal(
+      FACTIONS.AI_OPPONENT,
+      'tribute_demand',
+      300,
+      'Tributforderung',
+      world.loop.getTick(),
+      1000,
+    );
+    expect(world.respondToDiplomacyProposal(trib.id, false)).toBe(true);
+    expect(world.diplomacy.getReputation(FACTIONS.PLAYER, FACTIONS.AI_OPPONENT)).toBeLessThan(standingBefore);
+
+    // Position player ship right next to the AI Kontor on island 1 and configure a multi-good trade route selling boards & buying clay
+    const ship = [...world.ships.values()].find((s) => s.ownerId === FACTIONS.PLAYER);
+    expect(ship).toBeDefined();
+    ship!.x = 31;
+    ship!.y = 10;
+    ship!.addCargo(RES.BOARDS, 6);
+
+    const aiSettlement = world.settlements.get(1)!;
+    aiSettlement.add(RES.CLAY, 10);
+    const goldBefore = world.wallet.gold;
+
+    world.setShipTradeRoute(ship!.id, {
+      enabled: true,
+      stops: [
+        {
+          warehouseId: aiWhId,
+          resourceId: RES.BOARDS,
+          amount: 4,
+          mode: 'unload',
+          orders: [
+            { resourceId: RES.BOARDS, amount: 4, mode: 'unload' },
+            { resourceId: RES.CLAY, amount: 2, mode: 'load' },
+          ],
+          waitUntilFull: false,
+        },
+        {
+          warehouseId: playerWhId,
+          resourceId: RES.CLAY,
+          amount: 2,
+          mode: 'unload',
+          orders: [{ resourceId: RES.CLAY, amount: 2, mode: 'unload' }],
+          waitUntilFull: false,
+        },
+      ],
+    });
+
+    // Step simulation so the ship executes its foreign dock stop on island 1
+    for (let i = 0; i < 60; i++) world.stepTick();
+    // Ship sold 4 boards to AI (earned gold) and bought 2 clay from AI
+    expect(ship!.getCargo(RES.BOARDS)).toBeLessThan(6);
+    expect(ship!.getCargo(RES.CLAY)).toBeGreaterThan(0);
+    expect(world.wallet.gold).not.toBe(goldBefore);
+  });
+
+  it('Pillar 5 & 6: generates deterministic random maps and roundtrips full state via Save/Load snapshot', () => {
+    const { gameData } = createTwoIslandFixtures();
+    const cfg = { seed: 424242, size: 'small' as const };
+    const mapA = generateRandomMap(cfg);
+    const mapB = generateRandomMap(cfg);
+
+    expect(mapA.id).toBe(mapB.id);
+    expect(mapA.islands.length).toBeGreaterThanOrEqual(2);
+    expect(mapA.tiles.length).toBe(mapB.tiles.length);
+    expect(mapA.tiles[0]).toEqual(mapB.tiles[0]);
+
+    const world = new SimWorld(cfg.seed, mapA, gameData, false, null, false, {
+      enforceFertilities: true,
+      enableFiniteDeposits: true,
+      enableTreeRegrowth: true,
+      matchSettings: {
+        aiCount: 2,
+        enablePirates: true,
+        enableDisasters: false,
+        startResources: 'abundant',
+        randomMapConfig: cfg,
+      },
+    });
+    expect(world.aiOpponents.length).toBe(2);
+    expect(world.islandFertilities.size).toBe(mapA.islands.length);
+
+    world.diplomacy.pushProposal(
+      FACTIONS.AI_OPPONENT_2,
+      'peace',
+      250,
+      'Friedensangebot',
+      world.loop.getTick(),
+      500,
+    );
+
+    for (let i = 0; i < 30; i++) world.stepTick();
+
+    const snap = world.exportSnapshot();
+    expect(snap.matchSettings?.randomMapConfig).toEqual(cfg);
+    expect(snap.matchSettings?.aiCount).toBe(2);
+    expect(snap.aiStates?.length).toBe(2);
+    expect(snap.enforceFertilities).toBe(true);
+    expect(snap.enableFiniteDeposits).toBe(true);
+    expect(snap.enableTreeRegrowth).toBe(true);
+
+    const restored = SimWorld.fromSnapshot(snap, mapA, gameData);
+    expect(restored.aiOpponents.length).toBe(2);
+    expect(restored.matchSettings.aiCount).toBe(2);
+    expect(restored.matchSettings.enableDisasters).toBe(false);
+    expect(restored.matchSettings.randomMapConfig).toEqual(cfg);
+    expect(restored.enforceFertilities).toBe(true);
+    expect(restored.enableFiniteDeposits).toBe(true);
+    expect(restored.enableTreeRegrowth).toBe(true);
+    expect(restored.getDiplomaticProposals().length).toBe(1);
+    expect(restored.getDiplomaticProposals()[0]?.fromFactionId).toBe(FACTIONS.AI_OPPONENT_2);
+  });
+});

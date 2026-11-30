@@ -32,6 +32,8 @@ function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
     groundUnits: currentWorld.getGroundUnitSummaries(),
     diplomacy: currentWorld.getDiplomacyEntries(),
     diplomaticEvents: currentWorld.getDiplomaticEvents(),
+    diplomaticProposals: currentWorld.getDiplomaticProposals(),
+    islandFertilities: currentWorld.getIslandFertilitiesSnapshot(),
     projectiles: currentWorld.getProjectileViews(),
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
@@ -63,6 +65,8 @@ function emitReady(currentWorld: SimWorld): void {
     settlementCount: currentWorld.settledIslands.size,
     diplomacy: currentWorld.getDiplomacyEntries(),
     diplomaticEvents: currentWorld.getDiplomaticEvents(),
+    diplomaticProposals: currentWorld.getDiplomaticProposals(),
+    islandFertilities: currentWorld.getIslandFertilitiesSnapshot(),
     projectiles: currentWorld.getProjectileViews(),
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
@@ -112,6 +116,10 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
           difficulty: msg.difficulty ?? 'normal',
           enableConstructionSites: msg.enableConstructionSites ?? true,
           enforceStorageLimits: msg.enforceStorageLimits ?? true,
+          enforceFertilities: msg.enforceFertilities ?? true,
+          enableFiniteDeposits: msg.enableFiniteDeposits ?? true,
+          enableTreeRegrowth: msg.enableTreeRegrowth ?? true,
+          ...(msg.matchSettings ? { matchSettings: msg.matchSettings } : {}),
         },
       );
       hadUnitsLastTick = false;
@@ -139,9 +147,29 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
     }
     case 'PLACE_ROAD_LINE': {
       if (!world) return;
-      const res = world.placeRoadLine(msg.startX, msg.startY, msg.endX, msg.endY, msg.clockwise);
+      const roadBid = msg.roadBuildingId ?? 15;
+      const res = world.placeRoadLine(msg.startX, msg.startY, msg.endX, msg.endY, msg.clockwise, roadBid);
       if (res.ok) emitDiff(world, res.diff);
-      else post({ type: 'BUILD_REJECTED', buildingId: 15, reason: res.reason });
+      else post({ type: 'BUILD_REJECTED', buildingId: roadBid, reason: res.reason });
+      break;
+    }
+    case 'UPGRADE_BUILDING': {
+      if (!world) return;
+      const res = world.upgradeBuilding(msg.buildingInstanceId);
+      if (res.ok) {
+        emitDiff(world, res.diff);
+        post({ type: 'BUILDING_INSPECTED', building: world.inspectBuilding(res.newBuildingId) });
+        post({ type: 'ACTION_NOTICE', text: '⬆ Gebäude erfolgreich ausgebaut!' });
+      } else {
+        post({
+          type: 'ACTION_NOTICE',
+          text:
+            res.reason === 'INSUFFICIENT_RESOURCES'
+              ? 'Nicht genug Rohstoffe oder Gold für den Ausbau.'
+              : 'Ausbau nicht möglich.',
+          isError: true,
+        });
+      }
       break;
     }
     case 'DEMOLISH': {
@@ -373,6 +401,24 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
           updatedBuildings: [],
           removedBuildingIds: [],
           claimedTiles: [],
+        });
+      }
+      break;
+    }
+    case 'RESPOND_DIPLOMACY_PROPOSAL': {
+      if (!world) return;
+      if (world.respondToDiplomacyProposal(msg.proposalId, msg.accept)) {
+        emitDiff(world, {
+          addedBuildings: [],
+          updatedBuildings: [],
+          removedBuildingIds: [],
+          claimedTiles: [],
+        });
+      } else {
+        post({
+          type: 'ACTION_NOTICE',
+          text: 'Nicht genug Gold oder Angebot bereits abgelaufen.',
+          isError: true,
         });
       }
       break;

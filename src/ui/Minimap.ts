@@ -174,6 +174,8 @@ export class Minimap {
           this.ctx.fillStyle = b.buildingId === BUILDINGS.WAREHOUSE ? '#f4d35e' : '#60a5fa';
         } else if (b.ownerId === FACTIONS.AI_OPPONENT) {
           this.ctx.fillStyle = '#c084fc';
+        } else if (b.ownerId === FACTIONS.AI_OPPONENT_2) {
+          this.ctx.fillStyle = '#fb923c';
         } else if (b.buildingId === BUILDINGS.MOUNTAIN) {
           this.ctx.fillStyle = '#64748b';
         } else if (b.buildingId === BUILDINGS.TREE) {
@@ -206,7 +208,9 @@ export class Minimap {
             ? '#fbbf24'
             : s.ownerId === FACTIONS.AI_OPPONENT
               ? '#c084fc'
-              : '#ffffff';
+              : s.ownerId === FACTIONS.AI_OPPONENT_2
+                ? '#fb923c'
+                : '#ffffff';
       this.ctx.fillRect(px - 2, py - 2, 4, 4);
     }
 
