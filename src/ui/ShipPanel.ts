@@ -1,6 +1,12 @@
 import { FACTIONS, RES, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
-import type { ShipSummary, TradeRouteConfig, WarehouseInfo } from '../shared/types';
+import type {
+  ArmyStance,
+  GroundUnitSummary,
+  ShipSummary,
+  TradeRouteConfig,
+  WarehouseInfo,
+} from '../shared/types';
 
 export interface ShipPanelCallbacks {
   onSelectShip: (shipId: number | null) => void;
@@ -9,6 +15,10 @@ export interface ShipPanelCallbacks {
   onSelectSettlement: (islandId: number) => void;
   onBuildShip: (unitTypeId: number) => void;
   onRepairShip: (shipId: number) => void;
+  onEmbarkSoldiers?: (shipId: number) => void;
+  onDisembarkSoldiers?: (shipId: number) => void;
+  onCommandArmy?: () => void;
+  onSetArmyStance?: (stance: ArmyStance) => void;
   onSetTradeRoute: (shipId: number, route: TradeRouteConfig) => void;
   onSetWarehouseTrade?: (
     warehouseId: number,
@@ -41,6 +51,15 @@ export class ShipPanel {
   private readonly shipHpEl = document.getElementById('ship-hp');
   private readonly shipStateEl = document.getElementById('ship-state');
   private readonly shipCargoEl = document.getElementById('ship-cargo');
+  private readonly shipTroopsEl = document.getElementById('ship-troops');
+  private readonly embarkBtn = document.getElementById('btn-embark-soldiers') as HTMLButtonElement | null;
+  private readonly disembarkBtn = document.getElementById('btn-disembark-soldiers') as HTMLButtonElement | null;
+  private readonly armyBox = document.getElementById('army-box');
+  private readonly armySummaryEl = document.getElementById('army-summary');
+  private readonly armyDefendBtn = document.getElementById('btn-army-defend') as HTMLButtonElement | null;
+  private readonly armyAttackBtn = document.getElementById('btn-army-attack') as HTMLButtonElement | null;
+  private readonly armyHoldBtn = document.getElementById('btn-army-hold') as HTMLButtonElement | null;
+  private readonly commandArmyBtn = document.getElementById('btn-command-army') as HTMLButtonElement | null;
   private readonly focusBtn = document.getElementById('btn-focus-ship') as HTMLButtonElement | null;
   private readonly repairShipBtn = document.getElementById('btn-repair-ship') as HTMLButtonElement | null;
   private readonly buildShipBtn = document.getElementById('btn-build-ship') as HTMLButtonElement | null;
@@ -62,6 +81,8 @@ export class ShipPanel {
   private activeIslandId = 0;
   private ships: ShipSummary[] = [];
   private warehouses: WarehouseInfo[] = [];
+  private playerSoldiersOnLand = 0;
+  private armyStance: ArmyStance = 'defend';
   private callbacks: ShipPanelCallbacks | null = null;
   private collapsible = false;
   private drawerOpen = false;
@@ -113,6 +134,35 @@ export class ShipPanel {
           this.callbacks?.onCommandShip?.(this.selectedShipId);
           if (this.collapsible) this.setVisible(false);
         }
+      };
+    }
+    if (this.embarkBtn) {
+      this.embarkBtn.onclick = () => {
+        if (this.selectedShipId !== null) {
+          this.callbacks?.onEmbarkSoldiers?.(this.selectedShipId);
+        }
+      };
+    }
+    if (this.disembarkBtn) {
+      this.disembarkBtn.onclick = () => {
+        if (this.selectedShipId !== null) {
+          this.callbacks?.onDisembarkSoldiers?.(this.selectedShipId);
+        }
+      };
+    }
+    if (this.armyDefendBtn) {
+      this.armyDefendBtn.onclick = () => this.callbacks?.onSetArmyStance?.('defend');
+    }
+    if (this.armyAttackBtn) {
+      this.armyAttackBtn.onclick = () => this.callbacks?.onSetArmyStance?.('attack');
+    }
+    if (this.armyHoldBtn) {
+      this.armyHoldBtn.onclick = () => this.callbacks?.onSetArmyStance?.('hold');
+    }
+    if (this.commandArmyBtn) {
+      this.commandArmyBtn.onclick = () => {
+        this.callbacks?.onCommandArmy?.();
+        if (this.collapsible) this.setVisible(false);
       };
     }
     for (const sel of [this.resSel, this.kontorResSel]) {
@@ -189,18 +239,22 @@ export class ShipPanel {
     allWarehouses: WarehouseInfo[],
     activeIslandId: number,
     hasBoatBuilder: boolean,
+    allGroundUnits: GroundUnitSummary[] = [],
+    armyStance: ArmyStance = 'defend',
   ): void {
     const ships = allShips.filter((s) => s.ownerId === FACTIONS.PLAYER);
     const warehouses = allWarehouses.filter((w) => w.ownerId === FACTIONS.PLAYER);
     this.ships = ships;
     this.warehouses = warehouses;
     this.activeIslandId = activeIslandId;
+    this.playerSoldiersOnLand = allGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
+    this.armyStance = armyStance;
 
     if (this.selectedShipId === null && ships[0]) {
       this.selectedShipId = ships[0].id;
     }
 
-    this.hasData = ships.length > 0 || warehouses.length > 0;
+    this.hasData = ships.length > 0 || warehouses.length > 0 || this.playerSoldiersOnLand > 0;
     this.syncVisibility();
 
     if (this.settlementSel) {
@@ -258,6 +312,7 @@ export class ShipPanel {
     }
 
     this.renderDetails();
+    this.renderArmyBox();
     this.renderKontorTradeList();
   }
 
@@ -314,6 +369,9 @@ export class ShipPanel {
       if (this.shipHpEl) this.shipHpEl.textContent = 'TP: -';
       if (this.shipStateEl) this.shipStateEl.textContent = 'Kein Schiff gewählt';
       if (this.shipCargoEl) this.shipCargoEl.textContent = '-';
+      if (this.shipTroopsEl) this.shipTroopsEl.textContent = 'Truppen an Bord: -';
+      if (this.embarkBtn) this.embarkBtn.style.display = 'none';
+      if (this.disembarkBtn) this.disembarkBtn.style.display = 'none';
       if (this.repairShipBtn) this.repairShipBtn.style.display = 'none';
       if (this.commandBtn) this.commandBtn.style.display = 'none';
       return;
@@ -360,10 +418,45 @@ export class ShipPanel {
       this.shipCargoEl.textContent = `Ladung: ${boards} Holz · ${food} Nahrung · ${tools} Werkz.`;
     }
 
+    const embarked = ship.embarkedCount ?? 0;
+    const capacity = ship.troopCapacity ?? 0;
+    if (this.shipTroopsEl) {
+      this.shipTroopsEl.textContent = `⚔ Truppen an Bord: ${embarked} / ${capacity}`;
+    }
+    if (this.embarkBtn) {
+      this.embarkBtn.style.display = capacity > 0 ? 'block' : 'none';
+      this.embarkBtn.disabled = embarked >= capacity || this.playerSoldiersOnLand <= 0;
+    }
+    if (this.disembarkBtn) {
+      this.disembarkBtn.style.display = embarked > 0 ? 'block' : 'none';
+      this.disembarkBtn.disabled = embarked <= 0;
+    }
+
     if (this.routeToggleBtn) {
       const active = Boolean(ship.tradeRoute?.enabled);
       this.routeToggleBtn.textContent = active ? 'Handelsroute stoppen' : 'Handelsroute starten';
       this.routeToggleBtn.classList.toggle('active', active);
+    }
+  }
+
+  private renderArmyBox(): void {
+    const embarkedTotal = this.ships.reduce((sum, s) => sum + (s.embarkedCount ?? 0), 0);
+    const totalSoldiers = this.playerSoldiersOnLand + embarkedTotal;
+    if (this.armyBox) {
+      this.armyBox.style.display = totalSoldiers > 0 ? 'flex' : 'none';
+    }
+    if (this.armySummaryEl) {
+      this.armySummaryEl.textContent = `⚔ Armee: ${this.playerSoldiersOnLand} an Land · ${embarkedTotal} auf Schiffen`;
+    }
+    this.armyDefendBtn?.classList.toggle('active', this.armyStance === 'defend');
+    this.armyAttackBtn?.classList.toggle('active', this.armyStance === 'attack');
+    this.armyHoldBtn?.classList.toggle('active', this.armyStance === 'hold');
+    if (this.commandArmyBtn) {
+      this.commandArmyBtn.disabled = this.playerSoldiersOnLand <= 0;
+      this.commandArmyBtn.textContent =
+        this.playerSoldiersOnLand > 0
+          ? `⚔ Alle Soldaten befehlen (${this.playerSoldiersOnLand})`
+          : '⚔ Keine Soldaten an Land';
     }
   }
 

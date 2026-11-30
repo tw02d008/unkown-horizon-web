@@ -14,7 +14,9 @@ import {
 import { getBuildingRadiusInfo, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import type {
   ActiveFireInfo,
+  DifficultyLevel,
   DiplomacyEntry,
+  EconomyStats,
   FlotsamView,
   GroundUnitSummary,
   MainToSimMessage,
@@ -207,17 +209,20 @@ async function bootstrap(): Promise<void> {
   let currentShips: ShipSummary[] = [];
   let currentGroundUnits: GroundUnitSummary[] = [];
   let selectedGroundUnitId: number | null = null;
+  let armyCommandMode = false;
   let currentWarehouses: WarehouseInfo[] = [];
   let activeFires: ActiveFireInfo[] = [];
   let activePlagues: ActiveFireInfo[] = [];
   let currentProjectiles: ProjectileView[] = [];
   let currentFlotsam: FlotsamView[] = [];
   let currentDiplomacy: DiplomacyEntry[] = [];
+  let lastEconomyStats: EconomyStats | null = null;
   let lastUnitSlots: readonly import('./render/ViewSync').InterpolatedUnitSlot[] = [];
   let activeIslandId = 0;
   let inspectedBuildingId: number | null = null;
   let activeScenario: ScenarioDef | null = null;
   let activeScenarioId = 'freeplay';
+  let activeDifficulty: DifficultyLevel = 'normal';
   let nextSaveReqId = 1;
   const pendingSaveModes = new Map<number, 'idb' | 'download'>();
   const camCenterGrid: IsoPoint = { x: 0, y: 0 };
@@ -293,6 +298,19 @@ async function bootstrap(): Promise<void> {
     if (tool.kind === 'pathTest') {
       touchActionBar.render({ kind: 'pathTest', hasStart: pathTestStart !== null });
       return;
+    }
+    if (armyCommandMode) {
+      const count = currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
+      if (count > 0) {
+        touchActionBar.render({
+          kind: 'unit',
+          unitKind: 'soldier',
+          name: `Alle Soldaten (${count})`,
+          hint: 'Tippe auf Land zum Marschieren oder auf Feinde zum Angreifen',
+        });
+        return;
+      }
+      armyCommandMode = false;
     }
     if (selectedGroundUnitId !== null) {
       const soldier = currentGroundUnits.find((u) => u.id === selectedGroundUnitId);
@@ -393,7 +411,14 @@ async function bootstrap(): Promise<void> {
   };
 
   const refreshShipPanel = (): void => {
-    shipPanel.update(currentShips, currentWarehouses, activeIslandId, hasBoatBuilderOnActiveIsland());
+    shipPanel.update(
+      currentShips,
+      currentWarehouses,
+      activeIslandId,
+      hasBoatBuilderOnActiveIsland(),
+      currentGroundUnits,
+      lastEconomyStats?.armyStance ?? 'defend',
+    );
   };
 
   const refreshHoverPreview = (): void => {
@@ -485,6 +510,7 @@ async function bootstrap(): Promise<void> {
     if (tool.kind !== 'none') {
       touchShipCommandId = null;
       selectedGroundUnitId = null;
+      armyCommandMode = false;
     }
     if (tool.kind === 'build' && tool.buildingId === BUILDINGS.TRAIL) {
       touchRoadDrawMode = true;
@@ -518,6 +544,7 @@ async function bootstrap(): Promise<void> {
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
+    armyCommandMode = false;
     touchShipCommandId = null;
     shipPanel.setSelectedShipId(null);
     setTool({ kind: 'none' });
@@ -527,7 +554,7 @@ async function bootstrap(): Promise<void> {
     waterLayer.setMap(mapData);
     atmosphereLayer.setMapBounds(mapData, camera.getRotation());
     minimap.setMap(mapData);
-    startOverlay.syncSelections(entry.id, activeScenarioId);
+    startOverlay.syncSelections(entry.id, activeScenarioId, activeDifficulty);
     inspectedBuildingId = null;
     statsPanel.showInspector(null);
     if (!initialBootCompleted) {
@@ -543,6 +570,9 @@ async function bootstrap(): Promise<void> {
       gameData: rawGameData,
       scenario: activeScenario,
       enforceTierUnlocks: true,
+      difficulty: activeDifficulty,
+      enableConstructionSites: true,
+      enforceStorageLimits: true,
     } satisfies MainToSimMessage);
   };
 
@@ -555,15 +585,17 @@ async function bootstrap(): Promise<void> {
       resourceBar.showMessage(`Karte "${snapshot.mapId}" nicht gefunden.`, true);
       return;
     }
+    if (snapshot.difficulty) activeDifficulty = snapshot.difficulty;
     const mapData = currentMap?.id === entry.id ? currentMap : await loadMapByEntry(entry);
     currentMap = mapData;
     hud.setSelectedMap(entry.id);
-    startOverlay.syncSelections(entry.id, activeScenarioId);
+    startOverlay.syncSelections(entry.id, activeScenarioId, activeDifficulty);
     worldMirror = new WorldMirror(mapData, rawGameData);
     territoryOverlay.clear();
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
+    armyCommandMode = false;
     shipPanel.setSelectedShipId(null);
     setTool({ kind: 'none' });
     const focusBounds = mapData.islands[0] ?? mapData.bounds;
@@ -579,7 +611,7 @@ async function bootstrap(): Promise<void> {
     activeScenarioId = scenarioId;
     if (scenarioId === 'freeplay') {
       activeScenario = null;
-      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId);
+      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty);
       worker.postMessage({ type: 'SET_SCENARIO', scenario: null } satisfies MainToSimMessage);
       return;
     }
@@ -588,7 +620,7 @@ async function bootstrap(): Promise<void> {
     const raw = await fetchJson(`./${entry.file}`);
     if (!isScenarioDef(raw)) return;
     activeScenario = raw;
-    startOverlay.syncSelections(raw.mapId, activeScenarioId);
+    startOverlay.syncSelections(raw.mapId, activeScenarioId, activeDifficulty);
     if (currentMap?.id !== raw.mapId) {
       const targetMap = rawMapIndex.find((m) => m.id === raw.mapId);
       if (targetMap) {
@@ -609,9 +641,12 @@ async function bootstrap(): Promise<void> {
   });
 
   startOverlay.bind(rawMapIndex, rawScenarioIndex, initialEntry.id, hasQuickSave, {
-    onStartOrResume: async (mapId, scenarioId) => {
+    onStartOrResume: async (mapId, scenarioId, difficulty) => {
       audio.unlock();
       audio.playUiSfx('click');
+      const diffChanged = difficulty !== activeDifficulty;
+      activeDifficulty = difficulty;
+      const prevMapId = currentMap?.id;
       if (scenarioId !== activeScenarioId) {
         await selectScenarioById(scenarioId);
       }
@@ -620,7 +655,12 @@ async function bootstrap(): Promise<void> {
         if (target) {
           hud.setSelectedMap(target.id);
           await openMap(target);
+          return;
         }
+      }
+      if (diffChanged && currentMap?.id === prevMapId) {
+        const target = rawMapIndex.find((m) => m.id === (currentMap?.id ?? mapId)) ?? initialEntry;
+        await openMap(target);
       }
     },
     onLoadSaved: () => {
@@ -731,6 +771,16 @@ async function bootstrap(): Promise<void> {
       setTool({ kind: 'none' });
     },
     onFocusSelectedUnit: () => {
+      if (armyCommandMode) {
+        const soldier = currentGroundUnits.find((u) => u.ownerId === FACTIONS.PLAYER);
+        if (soldier) camera.centerOnGrid(soldier.x, soldier.y);
+        return;
+      }
+      if (selectedGroundUnitId !== null) {
+        const soldier = currentGroundUnits.find((u) => u.id === selectedGroundUnitId);
+        if (soldier) camera.centerOnGrid(soldier.x, soldier.y);
+        return;
+      }
       const sid = touchShipCommandId ?? shipPanel.getSelectedShipId();
       if (sid !== null) {
         const s = currentShips.find((item) => item.id === sid);
@@ -740,6 +790,7 @@ async function bootstrap(): Promise<void> {
     onDeselectUnit: () => {
       audio.playUiSfx('click');
       selectedGroundUnitId = null;
+      armyCommandMode = false;
       touchShipCommandId = null;
       syncTouchActionBar();
     },
@@ -774,6 +825,7 @@ async function bootstrap(): Promise<void> {
   shipPanel.bind({
     onSelectShip: () => {
       selectedGroundUnitId = null;
+      armyCommandMode = false;
     },
     onFocusShip: (shipId) => {
       const s = currentShips.find((item) => item.id === shipId);
@@ -783,6 +835,7 @@ async function bootstrap(): Promise<void> {
       audio.unlock();
       audio.playUiSfx('ships_bell');
       selectedGroundUnitId = null;
+      armyCommandMode = false;
       touchShipCommandId = shipId;
       setTool({ kind: 'none' });
       const s = currentShips.find((item) => item.id === shipId);
@@ -791,6 +844,40 @@ async function bootstrap(): Promise<void> {
         resourceBar.showMessage(`${s.name} bereit — tippe auf Wasser zum Segeln oder auf Feinde zum Angreifen.`);
       }
       syncTouchActionBar();
+    },
+    onEmbarkSoldiers: (shipId) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'EMBARK_SOLDIERS', shipId } satisfies MainToSimMessage);
+    },
+    onDisembarkSoldiers: (shipId) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'DISEMBARK_SOLDIERS', shipId } satisfies MainToSimMessage);
+    },
+    onCommandArmy: () => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      const count = currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
+      if (count <= 0) {
+        resourceBar.showMessage('Keine Soldaten an Land verfügbar.', true);
+        return;
+      }
+      setTool({ kind: 'none' });
+      selectedGroundUnitId = null;
+      touchShipCommandId = null;
+      armyCommandMode = true;
+      resourceBar.showMessage(
+        isTouchUiActive
+          ? `⚔ Alle ${count} Soldaten bereit — tippe auf Land oder Feind zum Befehlen.`
+          : `⚔ Alle ${count} Soldaten bereit — Links- oder Rechtsklick auf Land/Feind zum Marschieren/Angreifen.`,
+      );
+      syncTouchActionBar();
+    },
+    onSetArmyStance: (stance) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'SET_ARMY_STANCE', stance } satisfies MainToSimMessage);
     },
     onSelectSettlement: (islandId) => {
       worker.postMessage({ type: 'SELECT_SETTLEMENT', islandId } satisfies MainToSimMessage);
@@ -846,6 +933,18 @@ async function bootstrap(): Promise<void> {
       onRecruitSoldier: (barracksId) => {
         audio.playUiSfx('click');
         worker.postMessage({ type: 'RECRUIT_SOLDIER', barracksId } satisfies MainToSimMessage);
+      },
+      onTogglePauseBuilding: (buildingInstanceId) => {
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'TOGGLE_BUILDING_PAUSE', buildingInstanceId } satisfies MainToSimMessage);
+      },
+      onSetTaxRate: (taxRate) => {
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'SET_TAX_RATE', taxRate } satisfies MainToSimMessage);
+      },
+      onSetUpgradeLock: (locked) => {
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'SET_UPGRADE_LOCK', locked } satisfies MainToSimMessage);
       },
     },
     rawGameData,
@@ -933,6 +1032,45 @@ async function bootstrap(): Promise<void> {
       if (showVisualRipple) touchActionBar.showRipple(clientX, clientY, 'cancel');
       return;
     }
+    if (armyCommandMode) {
+      const enemyUnit = currentGroundUnits.find(
+        (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.3,
+      );
+      if (enemyUnit) {
+        worker.postMessage({
+          type: 'COMMAND_ALL_SOLDIERS',
+          targetX: gx,
+          targetY: gy,
+          targetUnitId: enemyUnit.id,
+        } satisfies MainToSimMessage);
+      } else {
+        const bid = worldMirror ? worldMirror.grid.getBuildingIdAt(gx, gy) : 0;
+        const b = bid > 0 ? worldMirror?.buildings.get(bid) : undefined;
+        const hostileBuilding =
+          b &&
+          b.ownerId > 0 &&
+          b.ownerId !== FACTIONS.PLAYER &&
+          (b.maxHp ?? 0) > 0 &&
+          (b.ownerId === FACTIONS.PIRATES ||
+            currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
+        if (hostileBuilding && b) {
+          worker.postMessage({
+            type: 'COMMAND_ALL_SOLDIERS',
+            targetX: gx,
+            targetY: gy,
+            targetBuildingId: b.id,
+          } satisfies MainToSimMessage);
+        } else {
+          worker.postMessage({
+            type: 'COMMAND_ALL_SOLDIERS',
+            targetX: gx,
+            targetY: gy,
+          } satisfies MainToSimMessage);
+        }
+      }
+      if (showVisualRipple) touchActionBar.showRipple(clientX, clientY, 'command');
+      return;
+    }
     if (selectedGroundUnitId !== null) {
       const enemyUnit = currentGroundUnits.find(
         (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.1,
@@ -1017,6 +1155,7 @@ async function bootstrap(): Promise<void> {
       );
       if (clickedSoldier) {
         selectedGroundUnitId = clickedSoldier.id;
+        armyCommandMode = false;
         touchShipCommandId = null;
         shipPanel.setSelectedShipId(null);
         inspectedBuildingId = null;
@@ -1036,6 +1175,7 @@ async function bootstrap(): Promise<void> {
       );
       if (clickedShip) {
         selectedGroundUnitId = null;
+        armyCommandMode = false;
         shipPanel.setSelectedShipId(clickedShip.id);
         touchShipCommandId = isTouchInteraction ? clickedShip.id : null;
         inspectedBuildingId = null;
@@ -1059,6 +1199,18 @@ async function bootstrap(): Promise<void> {
         (b.maxHp ?? 0) > 0 &&
         (b.ownerId === FACTIONS.PIRATES ||
           currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
+
+      if (armyCommandMode) {
+        const enemyUnit = currentGroundUnits.find(
+          (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.3,
+        );
+        if (enemyUnit || isHostileBuilding || !b || b.buildingId === BUILDINGS.TRAIL) {
+          executeSecondaryCommandAt(gx, gy, clientX, clientY, isTouchInteraction);
+          return;
+        }
+        armyCommandMode = false;
+        syncTouchActionBar();
+      }
 
       // On touch, tapping a valid target while a soldier or ship is actively selected issues a direct command
       if (isTouchInteraction && selectedGroundUnitId !== null) {
@@ -1296,6 +1448,7 @@ async function bootstrap(): Promise<void> {
       }
       setTool({ kind: 'none' });
       selectedGroundUnitId = null;
+      armyCommandMode = false;
       touchShipCommandId = null;
       closeAllLeftPanels();
       if (isTouchUiActive || window.innerWidth <= 1180) shipPanel.setVisible(false);
@@ -1356,6 +1509,8 @@ async function bootstrap(): Promise<void> {
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
       unlockedTier = msg.unlockedTier ?? TIER.SAILORS;
+      lastEconomyStats = msg.economyStats;
+      if (msg.economyStats.difficulty) activeDifficulty = msg.economyStats.difficulty;
       buildMenu.setUnlockedTier(unlockedTier);
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships);
@@ -1363,14 +1518,21 @@ async function bootstrap(): Promise<void> {
         territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
         atmosphereLayer.syncLightSources(worldMirror.buildings, activeFires, camera.getRotation());
       }
-      resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
+      resourceBar.update(
+        msg.resources,
+        msg.inhabitants,
+        msg.tierCounts,
+        msg.activeFires,
+        activePlagues,
+        msg.economyStats.storageLimit,
+      );
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
       eventLogPanel.update(msg.diplomaticEvents);
       statsPanel.update(msg.economyStats, msg.tierCounts);
       scenarioPanel.update(msg.scenarioProgress);
       activeScenarioId = msg.scenarioProgress.scenarioId;
-      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId);
+      startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty);
       if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
       refreshShipPanel();
       updateHudStatus();
@@ -1400,6 +1562,8 @@ async function bootstrap(): Promise<void> {
       viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
+      lastEconomyStats = msg.economyStats;
+      if (msg.economyStats.difficulty) activeDifficulty = msg.economyStats.difficulty;
       const nextUnlockedTier = msg.unlockedTier ?? unlockedTier;
       if (nextUnlockedTier !== unlockedTier) {
         const improved = nextUnlockedTier > unlockedTier;
@@ -1427,7 +1591,14 @@ async function bootstrap(): Promise<void> {
       }
       mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
       atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, camera.getRotation());
-      resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
+      resourceBar.update(
+        msg.resources,
+        msg.inhabitants,
+        msg.tierCounts,
+        msg.activeFires,
+        activePlagues,
+        msg.economyStats.storageLimit,
+      );
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
       const newDangers = eventLogPanel.update(msg.diplomaticEvents);
@@ -1459,6 +1630,9 @@ async function bootstrap(): Promise<void> {
       updateHudStatus();
     } else if (msg.type === 'BUILDING_INSPECTED') {
       statsPanel.showInspector(msg.building);
+    } else if (msg.type === 'ACTION_NOTICE') {
+      if (msg.isError) audio.playUiSfx('invalid');
+      resourceBar.showMessage(msg.text, Boolean(msg.isError));
     } else if (msg.type === 'BUILD_REJECTED') {
       audio.playUiSfx('invalid');
       resourceBar.showRejection(msg.reason);

@@ -453,6 +453,17 @@ export class MapRenderer {
         ent.sprite.visible = false;
       }
       ent.sprite.position.set(this.tempScreen.x, this.tempScreen.y);
+      if (b.underConstruction) {
+        const prog = Math.max(0, Math.min(1, b.constructionProgress ?? 0));
+        ent.sprite.alpha = 0.48 + prog * 0.44;
+        ent.sprite.tint = 0xfde68a;
+      } else if (b.paused) {
+        ent.sprite.alpha = 0.84;
+        ent.sprite.tint = 0x94a3b8;
+      } else {
+        ent.sprite.alpha = 1;
+        ent.sprite.tint = b.ownerId === FACTIONS.AI_OPPONENT ? 0xd8b4fe : 0xffffff;
+      }
     }
 
     this.sortAllEntities();

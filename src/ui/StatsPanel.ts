@@ -8,7 +8,24 @@ export interface StatsPanelCallbacks {
   onCloseInspector: () => void;
   onRepairBuilding?: (buildingInstanceId: number) => void;
   onRecruitSoldier?: (barracksId: number) => void;
+  onTogglePauseBuilding?: (buildingInstanceId: number) => void;
+  onSetTaxRate?: (taxRate: number) => void;
+  onSetUpgradeLock?: (locked: boolean) => void;
 }
+
+const DIFFICULTY_LABELS: Record<string, string> = {
+  relaxed: 'Entspannt',
+  normal: 'Normal',
+  hard: 'Anspruchsvoll',
+};
+
+const TAX_STEPS: ReadonlyArray<{ rate: number; label: string; happyHint: string }> = [
+  { rate: 0.5, label: '50%', happyHint: '+2 %/s Zufriedenheit (sehr niedrig)' },
+  { rate: 0.75, label: '75%', happyHint: '+1 %/s Zufriedenheit (mild)' },
+  { rate: 1.0, label: '100%', happyHint: '±0 %/s Zufriedenheit (Standard)' },
+  { rate: 1.25, label: '125%', happyHint: '-1 %/s Zufriedenheit (hoch)' },
+  { rate: 1.5, label: '150%', happyHint: '-2 %/s Zufriedenheit (sehr hoch)' },
+];
 
 type StatsTabId = 'overview' | 'flows' | 'chains';
 
@@ -123,14 +140,39 @@ export class StatsPanel {
     } else if (info.inhabitants > 0) {
       parts.push(`Einwohner: ${info.inhabitants}`);
     }
-    if (info.producing) parts.push(`Produziert (${Math.round(info.progressRatio * 100)}%)`);
+    if (info.underConstruction) {
+      parts.push('🏗 IM BAU');
+    } else if (info.paused) {
+      parts.push('⏸ PAUSIERT');
+    } else if (info.producing) {
+      parts.push(`Produziert (${Math.round(info.progressRatio * 100)}%)`);
+    }
     if (info.onFire) parts.push('🔥 BRENNT!');
     if (info.plagued) parts.push('☣ PEST!');
     meta.textContent = parts.join(' · ');
 
     this.inspectorEl.append(header, meta);
 
-    if (info.residentialDetails) {
+    if (info.underConstruction) {
+      const pct = Math.round((info.constructionProgress ?? 0) * 100);
+      const secLeft = info.constructionSecondsLeft ?? 0;
+      const wrap = document.createElement('div');
+      wrap.className = 'repair-progress-box';
+      const label = document.createElement('div');
+      label.className = 'diplo-meta';
+      label.style.color = '#fbbf24';
+      label.textContent = `🏗 Baustelle im Bau… ${pct}% (~${secLeft}s)`;
+      const track = document.createElement('div');
+      track.className = 'mini-progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'mini-progress-fill build';
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+      wrap.append(label, track);
+      this.inspectorEl.appendChild(wrap);
+    }
+
+    if (info.residentialDetails && !info.underConstruction) {
       const rd = info.residentialDetails;
       const trendSign = rd.happinessDeltaPerSec > 0 ? '+' : '';
       const trendCls = rd.happinessDeltaPerSec > 0 ? 'bal-pos' : rd.happinessDeltaPerSec < 0 ? 'bal-neg' : '';
@@ -173,7 +215,11 @@ export class StatsPanel {
       const hubNote = document.createElement('div');
       hubNote.className = 'diplo-meta';
       hubNote.style.color = '#93c5fd';
-      hubNote.textContent = info.hubInfo.note;
+      const capSuffix =
+        info.hubInfo.storageLimit && Number.isFinite(info.hubInfo.storageLimit)
+          ? ` · Limit: ${info.hubInfo.storageLimit}/Ware`
+          : '';
+      hubNote.textContent = `${info.hubInfo.note}${capSuffix}`;
 
       const sharedEntries = Object.entries(info.hubInfo.sharedInventory)
         .filter(([, amt]) => amt > 0)
@@ -197,6 +243,18 @@ export class StatsPanel {
       this.inspectorEl.appendChild(stor);
     }
 
+    if (info.ownerId === FACTIONS.PLAYER && info.canPause && !info.underConstruction) {
+      const pauseBtn = document.createElement('button');
+      pauseBtn.type = 'button';
+      pauseBtn.className = 'inspector-action-btn';
+      pauseBtn.textContent = info.paused ? '▶ Betrieb fortsetzen' : '⏸ Betrieb pausieren (spart Unterhalt)';
+      pauseBtn.style.cssText = info.paused
+        ? 'margin-top:4px;background:#14532d;border:1px solid #4ade80;border-radius:4px;padding:4px 7px;font-size:11px;color:#dcfce7;font-weight:600;'
+        : 'margin-top:4px;background:#1b263b;border:1px solid rgba(148,163,184,0.45);border-radius:4px;padding:4px 7px;font-size:11px;color:#cbd5e1;';
+      pauseBtn.onclick = () => this.callbacks?.onTogglePauseBuilding?.(info.id);
+      this.inspectorEl.appendChild(pauseBtn);
+    }
+
     if (info.repairing) {
       const pct = Math.round((info.repairProgress ?? 0) * 100);
       const wrap = document.createElement('div');
@@ -213,7 +271,13 @@ export class StatsPanel {
       track.appendChild(fill);
       wrap.append(label, track);
       this.inspectorEl.appendChild(wrap);
-    } else if (info.ownerId === FACTIONS.PLAYER && info.maxHp > 0 && info.hp < info.maxHp && !info.onFire) {
+    } else if (
+      !info.underConstruction &&
+      info.ownerId === FACTIONS.PLAYER &&
+      info.maxHp > 0 &&
+      info.hp < info.maxHp &&
+      !info.onFire
+    ) {
       const repairBtn = document.createElement('button');
       repairBtn.type = 'button';
       const missing = info.maxHp - info.hp;
@@ -226,7 +290,7 @@ export class StatsPanel {
       this.inspectorEl.appendChild(repairBtn);
     }
 
-    if (info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.BARRACKS) {
+    if (!info.underConstruction && info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.BARRACKS) {
       const recruitBtn = document.createElement('button');
       recruitBtn.type = 'button';
       recruitBtn.id = 'btn-recruit-soldier';
@@ -280,15 +344,72 @@ export class StatsPanel {
         row.append(l, v);
         return row;
       };
+      if (s.difficulty) {
+        const diffLabel = DIFFICULTY_LABELS[s.difficulty] ?? s.difficulty;
+        this.balanceEl.appendChild(mkRow('Schwierigkeit', diffLabel));
+      }
       this.balanceEl.append(
         mkRow('Steuern / Min', `+${s.incomePerMin} G`, 'bal-pos'),
         mkRow('Unterhalt / Min', `-${s.upkeepPerMin} G`, s.upkeepPerMin > 0 ? 'bal-neg' : ''),
-        mkRow('Netto-Bilanz', `${sign}${s.netBalancePerMin} G/Min`, cls),
       );
+      if ((s.soldierUpkeepPerMin ?? 0) > 0) {
+        this.balanceEl.appendChild(mkRow('↳ davon Truppensold', `-${s.soldierUpkeepPerMin} G`, 'bal-neg'));
+      }
+      this.balanceEl.appendChild(mkRow('Netto-Bilanz', `${sign}${s.netBalancePerMin} G/Min`, cls));
+      const storageTxt =
+        s.storageLimit !== undefined && Number.isFinite(s.storageLimit)
+          ? `Lagerlimit: ${s.storageLimit} / Ware`
+          : 'Lagerlimit: Unbegrenzt';
       const sub = document.createElement('div');
       sub.className = 'diplo-meta';
-      sub.textContent = `Betriebe aktiv: ${s.activeProducers} · Gebäude gesamt: ${s.buildingCount}`;
+      sub.textContent = `Betriebe aktiv: ${s.activeProducers} · Gebäude: ${s.buildingCount} · ${storageTxt}`;
       this.balanceEl.appendChild(sub);
+
+      const curTax = s.taxRate ?? 1.0;
+      const taxBox = document.createElement('div');
+      taxBox.className = 'diplo-card';
+      taxBox.style.marginTop = '4px';
+      const taxHeader = document.createElement('div');
+      taxHeader.className = 'econ-kv';
+      const tLbl = document.createElement('span');
+      tLbl.textContent = 'Steuersatz';
+      const tVal = document.createElement('strong');
+      tVal.style.color = '#f4d35e';
+      tVal.textContent = `${Math.round(curTax * 100)}%`;
+      taxHeader.append(tLbl, tVal);
+
+      const taxRow = document.createElement('div');
+      taxRow.className = 'tax-btn-row';
+      let activeHint = '±0 %/s Zufriedenheit (Standard)';
+      for (const step of TAX_STEPS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tax-btn';
+        const isActive = Math.abs(curTax - step.rate) < 0.05;
+        if (isActive) {
+          btn.classList.add('active');
+          activeHint = step.happyHint;
+        }
+        btn.textContent = step.label;
+        btn.onclick = () => this.callbacks?.onSetTaxRate?.(step.rate);
+        taxRow.appendChild(btn);
+      }
+      const taxHint = document.createElement('div');
+      taxHint.className = 'diplo-meta';
+      taxHint.textContent = activeHint;
+      taxBox.append(taxHeader, taxRow, taxHint);
+      this.balanceEl.appendChild(taxBox);
+
+      const locked = Boolean(s.upgradesLocked);
+      const lockBtn = document.createElement('button');
+      lockBtn.type = 'button';
+      lockBtn.className = locked ? 'upgrade-lock-btn locked' : 'upgrade-lock-btn';
+      lockBtn.textContent = locked
+        ? '🔒 Aufstiege gesperrt (Klick: erlauben)'
+        : '🔓 Aufstiege erlaubt (Klick: sperren)';
+      lockBtn.title = 'Verhindert automatische Haus-Aufstiege, um Baumaterial & Versorgung zu schonen.';
+      lockBtn.onclick = () => this.callbacks?.onSetUpgradeLock?.(!locked);
+      this.balanceEl.appendChild(lockBtn);
     }
 
     if (this.populationEl && s.population) {

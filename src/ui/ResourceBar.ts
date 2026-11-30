@@ -25,6 +25,8 @@ export class ResourceBar {
   private readonly cannonsEl = document.getElementById('res-cannons');
   private readonly foodEl = document.getElementById('res-food');
   private readonly popEl = document.getElementById('res-pop');
+  private readonly storageEl = document.getElementById('res-storage');
+  private readonly storagePillEl = document.getElementById('res-storage-pill');
   private readonly fireEl = document.getElementById('res-fire');
   private readonly plagueEl = document.getElementById('res-plague');
   private readonly toastEl = document.getElementById('build-toast');
@@ -54,6 +56,7 @@ export class ResourceBar {
     tierCounts: Record<number, number> = {},
     activeFires: readonly ActiveFireInfo[] = [],
     activePlagues: readonly ActiveFireInfo[] = [],
+    storageLimit?: number,
   ): void {
     if (this.goldEl) this.goldEl.textContent = String(resources[RES.GOLD] ?? 0);
     if (this.boardsEl) this.boardsEl.textContent = String(resources[RES.BOARDS] ?? 0);
@@ -61,6 +64,14 @@ export class ResourceBar {
     if (this.toolsEl) this.toolsEl.textContent = String(resources[RES.TOOLS] ?? 0);
     if (this.cannonsEl) this.cannonsEl.textContent = String(resources[RES.CANNON] ?? 0);
     if (this.foodEl) this.foodEl.textContent = String(resources[RES.FOOD] ?? 0);
+    if (this.storageEl && this.storagePillEl) {
+      if (storageLimit !== undefined && Number.isFinite(storageLimit)) {
+        this.storageEl.textContent = String(storageLimit);
+        this.storagePillEl.style.display = 'inline-block';
+      } else {
+        this.storagePillEl.style.display = 'none';
+      }
+    }
     if (this.popEl) {
       const p = tierCounts[TIER.PIONEERS] ?? 0;
       const s = tierCounts[TIER.SETTLERS] ?? 0;

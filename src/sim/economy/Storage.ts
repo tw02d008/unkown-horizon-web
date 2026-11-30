@@ -81,10 +81,20 @@ export interface PlayerWallet {
 export class SettlementInventory {
   readonly resources: Record<number, number>;
   private readonly wallet: PlayerWallet;
+  private capacity: number;
 
-  constructor(wallet: PlayerWallet, initialGoods: Record<number, number> = {}) {
+  constructor(wallet: PlayerWallet, initialGoods: Record<number, number> = {}, capacity = Infinity) {
     this.wallet = wallet;
+    this.capacity = capacity;
     this.resources = { ...initialGoods, [RES.GOLD]: wallet.gold };
+  }
+
+  setCapacity(limit: number): void {
+    this.capacity = Number.isFinite(limit) ? Math.max(10, Math.floor(limit)) : Infinity;
+  }
+
+  getCapacity(): number {
+    return this.capacity;
   }
 
   get(resId: number): number {
@@ -92,14 +102,25 @@ export class SettlementInventory {
     return this.resources[resId] ?? 0;
   }
 
-  add(resId: number, amount: number): void {
-    if (amount <= 0) return;
+  getFree(resId: number): number {
+    if (resId === RES.GOLD || !Number.isFinite(this.capacity)) return Infinity;
+    return Math.max(0, this.capacity - this.get(resId));
+  }
+
+  add(resId: number, amount: number): number {
+    if (amount <= 0) return 0;
     if (resId === RES.GOLD) {
       this.wallet.gold += amount;
       this.resources[RES.GOLD] = this.wallet.gold;
-      return;
+      return amount;
     }
-    this.resources[resId] = this.get(resId) + amount;
+    const cur = this.get(resId);
+    const next = Number.isFinite(this.capacity) ? Math.min(this.capacity, cur + amount) : cur + amount;
+    const added = Math.max(0, next - cur);
+    if (added > 0) {
+      this.resources[resId] = cur + added;
+    }
+    return added;
   }
 
   consume(resId: number, amount: number): boolean {

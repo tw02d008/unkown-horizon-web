@@ -488,11 +488,66 @@
       .mini-progress-fill.repair {
         background: linear-gradient(90deg, #0ea5e9, #38bdf8);
       }
+      .mini-progress-fill.build {
+        background: linear-gradient(90deg, #d97706, #fbbf24);
+      }
       .repair-progress-box {
         display: flex;
         flex-direction: column;
         gap: 4px;
         margin-top: 4px;
+      }
+      .tax-btn-row {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 3px;
+        margin-top: 2px;
+      }
+      .tax-btn {
+        background: #162235;
+        color: #cbd5e1;
+        border: 1px solid rgba(224, 225, 221, 0.22);
+        border-radius: 4px;
+        padding: 3px 2px;
+        font-size: 10px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .tax-btn:hover { background: #24344d; }
+      .tax-btn.active {
+        background: #2c4b6e;
+        color: #f4d35e;
+        border-color: #f4d35e;
+      }
+      .upgrade-lock-btn {
+        margin-top: 4px;
+        background: #1b263b;
+        color: #e2e8f0;
+        border: 1px solid rgba(224, 225, 221, 0.24);
+        border-radius: 5px;
+        padding: 5px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+      }
+      .upgrade-lock-btn:hover { background: #273755; }
+      .upgrade-lock-btn.locked {
+        background: rgba(120, 53, 15, 0.55);
+        border-color: #fbbf24;
+        color: #fde68a;
+      }
+      #army-box {
+        display: none;
+        flex-direction: column;
+        gap: 5px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(224, 225, 221, 0.16);
+      }
+      .army-stance-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 3px;
       }
       .bal-pos { color: #4ade80; }
       .bal-neg { color: #f87171; }
@@ -1449,6 +1504,8 @@
       html.touch-ui #ship-panel input,
       html.touch-ui .side-panel select,
       html.touch-ui .stats-tab-btn,
+      html.touch-ui .tax-btn,
+      html.touch-ui .upgrade-lock-btn,
       html.touch-ui .help-tab-btn,
       html.touch-ui .panel-close-btn,
       html.touch-ui .start-primary,
@@ -1548,6 +1605,7 @@
         <span class="res-pill">Kanonen:<strong id="res-cannons">0</strong></span>
         <span class="res-pill">Nahrung:<strong id="res-food">0</strong></span>
         <span class="res-pill">Einwohner:<strong id="res-pop">0</strong></span>
+        <span id="res-storage-pill" class="res-pill" style="display: none" title="Lagerlimit pro Ware auf dieser Insel (erweiterbar durch Lagerzelte &amp; Marktplätze)">Max:<strong id="res-storage">40</strong></span>
         <span id="res-fire" class="res-pill fire-pill" title="Brand ausgebrochen (Klick: Kamera zum Feuer)">🔥 0</span>
         <span id="res-plague" class="res-pill plague-pill" title="Pestausbruch (Klick: Kamera zum Haus)">☣ 0</span>
       </div>
@@ -1660,6 +1718,15 @@
       <div id="ship-hp">TP: -</div>
       <div id="ship-state">Vor Anker</div>
       <div id="ship-cargo">Ladung: -</div>
+      <div id="ship-troops" class="diplo-meta">⚔ Truppen an Bord: 0 / 4</div>
+      <div class="ship-row">
+        <button id="btn-embark-soldiers" type="button" style="flex: 1; display: none" title="Nahe eigene Soldaten (≤ 10 Felder) an Bord nehmen">
+          ⬆ Einschiffen
+        </button>
+        <button id="btn-disembark-soldiers" type="button" style="flex: 1; display: none" title="Truppen an der nahen Küste anlanden">
+          ⬇ Anlanden
+        </button>
+      </div>
       <button id="btn-command-ship" type="button" style="display: none; border-color: rgba(244, 211, 94, 0.55); color: #f4d35e">
         ⚓ Ziel auf Karte wählen
       </button>
@@ -1670,6 +1737,17 @@
       <button id="btn-build-frigate" type="button" style="display: none">
         Fregatte bauen (750 G · 13 H · 2 W · 2 Kan.)
       </button>
+      <div id="army-box">
+        <strong id="army-summary">⚔ Armee: 0 an Land</strong>
+        <div class="army-stance-row">
+          <button id="btn-army-defend" type="button" class="active" title="Soldaten fangen nahe Feinde automatisch ab">🛡 Vert.</button>
+          <button id="btn-army-attack" type="button" title="Soldaten jagen selbstständig Feinde &amp; feindliche Gebäude auf ihrer Insel">⚔ Offens.</button>
+          <button id="btn-army-hold" type="button" title="Soldaten halten ihre Position (nur Nahkampf)">✋ Halten</button>
+        </div>
+        <button id="btn-command-army" type="button" style="border-color: rgba(96, 165, 250, 0.55); color: #93c5fd">
+          ⚔ Alle Soldaten befehlen
+        </button>
+      </div>
       <div id="trade-route-box">
         <strong>Handelsroute (Kontor ↔ Kontor)</strong>
         <div class="ship-row">
@@ -1728,17 +1806,18 @@
               <h3>1. Deine erste Siedlung gründen</h3>
               <ul>
                 <li><strong>Kontor an der Küste bauen:</strong> Wähle im Baumenü unter <em>Matrosen</em> das <strong>Kontor</strong> und platziere es auf Küsten- und Landkacheln. Damit beanspruchst du dein erstes Siedlungsgebiet (goldene Gebietsgrenze, umschaltbar mit <span class="kbd">G</span>).</li>
+                <li><strong>Baustellen &amp; Bauzeit:</strong> Außer Feldwegen und deinem ersten Kontor werden neue Gebäude zunächst als <strong>Baustelle (3–10 s)</strong> errichtet und nehmen erst nach Fertigstellung den Betrieb auf. Beim Abriss eigener Gebäude erhältst du <strong>50 % der Baumaterialien</strong> zurück.</li>
                 <li><strong>Grundversorgung aufbauen:</strong> Baue 1–2 <strong>Holzfäller</strong> im Wald (liefern Bretter), 1–2 <strong>Fischer</strong> an der Küste oder <strong>Jäger</strong> im Wald (liefern Nahrung) sowie erste <strong>Wohnhäuser</strong> nahe dem Kontor.</li>
                 <li><strong>Straßen verbinden alles:</strong> Verbinde Kontor, Betriebe und Wohnhäuser mit <strong>Feldwegen</strong> (<span class="kbd">T</span>, gedrückt ziehen für ganze Linien). Ohne Straße holen weder Marktkarren Waren ab noch können Bewohner Nahrung beziehen.</li>
               </ul>
             </div>
             <div class="help-card">
               <h3>2. Wie funktionieren Kontor, Lagerzelt &amp; Marktplatz?</h3>
-              <p>Alle <strong>Kontore, Lagerzelte und Marktplätze</strong> derselben Insel teilen sich ein <strong>gemeinsames Insellager</strong> (wie in Anno / Unknown Horizons). Wenn du einen Marktplatz anklickst, zeigt der Inspektor deshalb direkt den gemeinsamen Inselbestand:</p>
+              <p>Alle <strong>Kontore, Lagerzelte und Marktplätze</strong> derselben Insel teilen sich ein <strong>gemeinsames Insellager</strong> mit einem <strong>Lagerlimit pro Ware</strong> (Kontor +40, Lagerzelt +30, Marktplatz +20). Ist das Limit erreicht, pausieren Betriebe bis wieder Platz frei wird:</p>
               <ul>
-                <li><strong>Kontor (3 Marktkarren):</strong> Startpunkt jeder Insel, beansprucht Gebiet, lagert Waren und ermöglicht Seehandel.</li>
-                <li><strong>Lagerzelt (2 Marktkarren):</strong> Erweitert dein Siedlungsgebiet ins Landesinnere und verkürzt Laufwege für Betriebe.</li>
-                <li><strong>Marktplatz (2 Marktkarren):</strong> Versorgt umliegende Wohnhäuser mit <em>Gemeinschaft</em> und dient als lokales Verteilzentrum für Waren und Marktkarren.</li>
+                <li><strong>Kontor (3 Marktkarren, +40 Lager):</strong> Startpunkt jeder Insel, beansprucht Gebiet, lagert Waren und ermöglicht Seehandel.</li>
+                <li><strong>Lagerzelt (2 Marktkarren, +30 Lager):</strong> Erweitert dein Siedlungsgebiet ins Landesinnere, erhöht das Lagerlimit und verkürzt Laufwege.</li>
+                <li><strong>Marktplatz (2 Marktkarren, +20 Lager):</strong> Versorgt umliegende Wohnhäuser mit <em>Gemeinschaft</em> und dient als lokales Verteilzentrum.</li>
                 <li><strong>Spähposten:</strong> Erweitert günstig das Siedlungsgebiet (ohne eigene Marktkarren).</li>
               </ul>
             </div>
@@ -1749,8 +1828,9 @@
               <h3>Wie funktioniert die Zufriedenheit?</h3>
               <p>Jedes neue Wohnhaus startet bei <strong>50 % Zufriedenheit</strong> und wird jede Sekunde neu bewertet. Klicke ein beliebiges Wohnhaus an: Der Inspektor zeigt den aktuellen Trend (z. B. <code>+4 %/s</code> oder <code>-1 %/s</code>) sowie eine <strong>Bedürfnis-Checkliste</strong> mit <code>✓</code> (erfüllt) und <code>✗</code> (fehlt).</p>
               <ul>
+                <li><strong>Steuersatz &amp; Abwanderung:</strong> Unter <strong>📊 Wirtschaft (<span class="kbd">K</span>)</strong> kannst du den Steuersatz (50 %–150 %) steuern. Niedrige Steuern steigern die Zufriedenheit; hohe Steuern füllen die Staatskasse, drücken aber die Stimmung. Fällt ein Haus unter <strong>25 %</strong>, wandern Bewohner ab.</li>
                 <li><strong>Ab 70 % Zufriedenheit:</strong> Neue Bewohner ziehen ein, bis das Maximum der aktuellen Stufe erreicht ist.</li>
-                <li><strong>Ab 80 % Zufriedenheit:</strong> Das Haus steigt automatisch in die nächste Zivilisationsstufe auf, sobald die benötigten Baumaterialien (Bretter/Ziegel) im Insellager vorhanden sind.</li>
+                <li><strong>Ab 80 % Zufriedenheit &amp; Aufstiegs-Sperre:</strong> Das Haus steigt automatisch in die nächste Zivilisationsstufe auf, sobald Baumaterial (Bretter/Ziegel) vorhanden ist — außer du aktivierst unter <em>Wirtschaft</em> die <strong>🔒 Aufstiegs-Sperre</strong>.</li>
                 <li><strong>Freischaltung neuer Gebäude:</strong> Sobald dein erstes Wohnhaus eine neue Stufe erreicht, schaltet sich der nächste Tab im Baumenü dauerhaft frei (<em>Pioniere → Siedler → Bürger &amp; Kaufleute</em>).</li>
                 <li><strong>Typische Gründe für 50 % Stillstand:</strong> Keine Straße vom Haus zum Kontor/Marktplatz, Nahrungslager leer, oder Kontor/Marktplatz außerhalb des Gemeinschafts-Radius.</li>
               </ul>
@@ -1803,6 +1883,14 @@
 
           <div class="help-pane" data-help-pane="economy" style="display: none">
             <div class="help-card">
+              <h3>Schwierigkeit, laufender Unterhalt &amp; Betriebe pausieren</h3>
+              <ul>
+                <li><strong>Echter Unterhalt:</strong> Alle 30 Sekunden werden Gebäude-Unterhalt und Truppensold (5 G/30 s je Soldat) von deiner Goldkasse abgezogen. Achte in <strong>📊 Wirtschaft (<span class="kbd">K</span>)</strong> auf eine positive Netto-Bilanz!</li>
+                <li><strong>Betriebe pausieren:</strong> Klicke einen Produktionsbetrieb an und wähle <strong>⏸ Betrieb pausieren</strong> — pausierte Betriebe sparen laufende Betriebskosten, solange dein Lager voll ist.</li>
+                <li><strong>Schwierigkeitsgrad (☰ Menü):</strong> Wähle zwischen <em>Entspannt</em> (großzügiges Startkapital), <em>Normal</em> (knappes Startkapital &amp; echter Unterhalt) und <em>Anspruchsvoll</em> (höherer Unterhalt &amp; Verbrauch).</li>
+              </ul>
+            </div>
+            <div class="help-card">
               <h3>Was bedeuten die farbigen Kreise beim Platzieren?</h3>
               <p>Ein Kreis wird nur noch bei Gebäuden angezeigt, deren Radius im Spiel eine echte Funktion hat:</p>
               <div class="help-legend-grid">
@@ -1832,12 +1920,13 @@
               </ul>
             </div>
             <div class="help-card">
-              <h3>Reparaturen, Schiffe, Handel &amp; Kampf</h3>
+              <h3>Reparaturen, Schiffe, Truppentransport &amp; Armee</h3>
               <ul>
                 <li><strong>Zeitbasierte Reparatur:</strong> Beschädigte Gebäude reparierst du über den Gebäude-Inspektor; beschädigte Schiffe im Schiffspanel (nahe eigenem Kontor oder Bootsbauer). Reparaturen dauern je nach Schaden 4–20 Sekunden.</li>
-                <li><strong>Neue Inseln besiedeln:</strong> Steuere dein Schiff per Rechtsklick nah an eine freie Küste (≤ 8 Felder) und platziere dort ein neues Kontor.</li>
+                <li><strong>Neue Inseln besiedeln:</strong> Steuere dein Schiff nah an eine freie Küste (≤ 8 Felder) und platziere dort ein neues Kontor.</li>
                 <li><strong>Handel:</strong> Im Schiffspanel rechts richtest du automatische <em>Handelsrouten (Kontor ↔ Kontor)</em> ein oder konfigurierst den <em>Kontor-Handel</em> für den Freihändler (Signalfeuer empfohlen).</li>
-                <li><strong>Verteidigung &amp; Landkampf:</strong> Baue Kanonentürme &amp; Fregatten (Bootsbauer) gegen Piraten/KI oder rekrutiere Schwertkämpfer in der Kaserne (benötigt Schwerter aus der Waffenschmiede).</li>
+                <li><strong>Armee-Steuerung &amp; Haltungen:</strong> Im Panel <strong>⛵ Flotte</strong> kannst du mit <strong>⚔ Alle Soldaten befehlen</strong> deine gesamte Insel-Armee gleichzeitig in Formation schicken und die Haltung wählen: <em>🛡 Verteidigen</em> (fängt nahe Feinde ab), <em>⚔ Offensiv</em> (jagt selbstständig Feinde &amp; feindliche Gebäude) oder <em>✋ Halten</em>.</li>
+                <li><strong>Truppentransport per Schiff:</strong> Fahre mit einem Schiff (Huker: 4 Plätze, Fregatte: 6 Plätze) an die Küste deiner Soldaten und klicke <strong>⬆ Einschiffen</strong>. Segle dann zu einer anderen oder feindlichen Insel und klicke <strong>⬇ Anlanden</strong> für eine Landungsoperation!</li>
               </ul>
             </div>
           </div>
@@ -1852,7 +1941,7 @@
                   <tr><td><strong>Gebäude bauen (2-Schritt)</strong></td><td>Gebäude im Baumenü wählen → auf die Karte tippen, um Vorschau &amp; Radius zu prüfen → <strong>✓ Bauen</strong> tippen (oder ein zweites Mal auf dieselbe Kachel tippen)</td></tr>
                   <tr><td><strong>Feldwege ziehen</strong></td><td><em>Weg</em> wählen → mit 1 Finger Weglinie ziehen (2 Finger zoomen weiter). Über <strong>✋ Karte schieben</strong> lässt sich die Karte zwischendurch verschieben</td></tr>
                   <tr><td><strong>Abriss (geschützt)</strong></td><td><em>Abriss</em> wählen → Gebäude/Ruine antippen → <strong>🗑 Abreißen</strong> bestätigen (oder erneut antippen)</td></tr>
-                  <tr><td><strong>Schiffe &amp; Soldaten steuern</strong></td><td>Eigenes Schiff oder Soldaten antippen (oder im Panel <strong>⛵ Flotte → ⚓ Ziel auf Karte wählen</strong>) → danach direkt auf Wasser, Land oder Feind tippen</td></tr>
+                  <tr><td><strong>Schiffe &amp; Soldaten steuern</strong></td><td>Eigenes Schiff oder Soldaten antippen (oder im Panel <strong>⛵ Flotte → ⚓ Ziel auf Karte wählen / ⚔ Alle Soldaten befehlen</strong>) → danach direkt auf Wasser, Land oder Feind tippen</td></tr>
                   <tr><td><strong>Lang drücken (0,5 s)</strong></td><td>Entspricht Rechtsklick: schickt gewähltes Schiff/Soldaten direkt ans Ziel oder bricht das aktive Bauwerkzeug ab</td></tr>
                   <tr><td><strong>Vollbild auf dem iPad</strong></td><td>In Safari auf <em>Teilen → Zum Home-Bildschirm</em> tippen — dann startet Unknown Horizons ohne Adressleiste im Vollbild</td></tr>
                 </tbody>
@@ -1905,6 +1994,14 @@
           <div class="start-field">
             <label for="start-scenario-select">Modus / Szenario</label>
             <select id="start-scenario-select"></select>
+          </div>
+          <div class="start-field">
+            <label for="start-difficulty-select">Schwierigkeitsgrad</label>
+            <select id="start-difficulty-select">
+              <option value="relaxed">Entspannt (viel Startkapital, milder Unterhalt)</option>
+              <option value="normal" selected>Normal (knappes Startkapital, echter Unterhalt)</option>
+              <option value="hard">Anspruchsvoll (sehr knappes Kapital, +25 % Unterhalt)</option>
+            </select>
           </div>
           <div class="start-actions">
             <button id="btn-start-play" type="button" class="start-primary">▶ Spiel starten</button>

@@ -25,6 +25,69 @@ export interface EconomyBuilding {
   repairTicksLeft: number;
   repairTotalTicks: number;
   repairStartHp: number;
+  paused: boolean;
+  underConstruction: boolean;
+  buildTicksLeft: number;
+  buildTotalTicks: number;
+}
+
+export interface EconomyStepOptions {
+  readonly taxRate?: number;
+  readonly upgradesLocked?: boolean;
+  readonly consumptionMultiplier?: number;
+}
+
+export function getTaxHappinessModifier(taxRate: number): number {
+  if (taxRate <= 0.6) return 2;
+  if (taxRate <= 0.85) return 1;
+  if (taxRate >= 1.4) return -2;
+  if (taxRate >= 1.15) return -1;
+  return 0;
+}
+
+/** Returns realistic construction time in seconds for player-placed buildings. */
+export function getConstructionDurationSeconds(buildingId: number, def?: BuildingDef): number {
+  if (buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH) return 0;
+  if (
+    buildingId === BUILDINGS.PASTURE ||
+    buildingId === BUILDINGS.POTATO_FIELD ||
+    buildingId === BUILDINGS.SUGARCANE_FIELD ||
+    buildingId === BUILDINGS.TOBACCO_FIELD ||
+    buildingId === BUILDINGS.CATTLE_RUN ||
+    buildingId === BUILDINGS.HERBARY ||
+    buildingId === BUILDINGS.SPICE_FIELD ||
+    buildingId === BUILDINGS.CORN_FIELD ||
+    buildingId === BUILDINGS.HOP_FIELD ||
+    buildingId === BUILDINGS.VINEYARD ||
+    buildingId === BUILDINGS.COCOA_FIELD ||
+    buildingId === BUILDINGS.ALVEARIES ||
+    buildingId === BUILDINGS.LOOKOUT ||
+    buildingId === BUILDINGS.SIGNAL_FIRE
+  ) {
+    return 3;
+  }
+  if (
+    buildingId === BUILDINGS.RESIDENTIAL ||
+    buildingId === BUILDINGS.LUMBERJACK ||
+    buildingId === BUILDINGS.FISHER ||
+    buildingId === BUILDINGS.HUNTER
+  ) {
+    return 5;
+  }
+  if (
+    buildingId === BUILDINGS.WAREHOUSE ||
+    buildingId === BUILDINGS.BARRACKS ||
+    buildingId === BUILDINGS.BOAT_BUILDER ||
+    buildingId === BUILDINGS.WOODEN_TOWER ||
+    buildingId === BUILDINGS.SMELTERY ||
+    buildingId === BUILDINGS.CANNON_FOUNDRY ||
+    buildingId === BUILDINGS.PUBLIC_BATH
+  ) {
+    return 10;
+  }
+  const area = (def?.sizeX ?? 2) * (def?.sizeY ?? 2);
+  if (area >= 9 || (def?.tier ?? 0) >= TIER.SETTLERS) return 8;
+  return 6;
 }
 
 export interface ServiceCoverage {
@@ -40,8 +103,9 @@ const MONTH_TICKS = 30 * TICK_RATE;
 const FOOD_DURATION_TICKS = 60 * TICK_RATE;
 const GOOD_DURATION_TICKS = 120 * TICK_RATE;
 const HAPPINESS_CHECK_TICKS = TICK_RATE;
+const EMIGRATION_HAPPINESS_THRESHOLD = 25;
 
-const SERVICE_BUILDINGS = new Set<number>([
+export const SERVICE_BUILDINGS = new Set<number>([
   BUILDINGS.MAIN_SQUARE,
   BUILDINGS.PAVILION,
   BUILDINGS.VILLAGE_SCHOOL,
@@ -66,6 +130,10 @@ const SERVICE_BUILDINGS = new Set<number>([
   BUILDINGS.BARRACKS,
   BUILDINGS.BARRIER,
 ]);
+
+export function canPauseBuilding(buildingId: number): boolean {
+  return !SERVICE_BUILDINGS.has(buildingId);
+}
 
 function pickActionSetForTier(def: BuildingDef, tier: number, prng: SeededPRNG): string | null {
   const choices = def.actionsets[tier];
@@ -136,6 +204,10 @@ export function createEconomyBuilding(
     repairTicksLeft: 0,
     repairTotalTicks: 0,
     repairStartHp: instance.hp ?? instance.maxHp ?? 0,
+    paused: Boolean(instance.paused),
+    underConstruction: Boolean(instance.underConstruction),
+    buildTicksLeft: 0,
+    buildTotalTicks: 0,
   };
 }
 
@@ -235,14 +307,14 @@ function stepProductionBuilding(
   return changed;
 }
 
-function tickNeedTimer(eb: EconomyBuilding, resId: number): boolean {
+function tickNeedTimer(eb: EconomyBuilding, resId: number, durationTicks: number): boolean {
   const left = eb.needTicksLeft[resId] ?? 0;
   if (left > 0) {
     eb.needTicksLeft[resId] = left - 1;
     return true;
   }
   if (eb.storage.remove(resId, 1) > 0) {
-    eb.needTicksLeft[resId] = GOOD_DURATION_TICKS;
+    eb.needTicksLeft[resId] = durationTicks;
     return true;
   }
   return false;
@@ -260,21 +332,34 @@ function stepResidentialBuilding(
   happyUpgrade: number,
   happyMax: number,
   happyMin: number,
+  taxRate: number,
+  upgradesLocked: boolean,
+  consumptionMultiplier: number,
 ): boolean {
   let changed = false;
+
+  const popFactor = consumptionMultiplier > 1.01 ? 1 + Math.max(0, eb.inhabitants - 3) * 0.08 : 1;
+  const foodDuration = Math.max(
+    TICK_RATE * 15,
+    Math.round(FOOD_DURATION_TICKS / (consumptionMultiplier * popFactor)),
+  );
+  const goodDuration = Math.max(
+    TICK_RATE * 30,
+    Math.round(GOOD_DURATION_TICKS / consumptionMultiplier),
+  );
 
   if (eb.foodTicksLeft > 0) {
     eb.foodTicksLeft--;
   } else if (eb.storage.remove(RES.FOOD, 1) > 0) {
-    eb.foodTicksLeft = FOOD_DURATION_TICKS;
+    eb.foodTicksLeft = foodDuration;
   }
 
   const level = eb.instance.level;
-  const hasTextile = level >= TIER.PIONEERS ? tickNeedTimer(eb, RES.TEXTILE) : false;
-  const hasSalt = level >= TIER.SETTLERS ? tickNeedTimer(eb, RES.SALT) : false;
-  const hasTobacco = level >= TIER.SETTLERS ? tickNeedTimer(eb, RES.TOBACCO_PRODUCTS) : false;
-  const hasCondiments = level >= TIER.CITIZENS ? tickNeedTimer(eb, RES.CONDIMENTS) : false;
-  const hasConfectionery = level >= TIER.MERCHANTS ? tickNeedTimer(eb, RES.CONFECTIONERY) : false;
+  const hasTextile = level >= TIER.PIONEERS ? tickNeedTimer(eb, RES.TEXTILE, goodDuration) : false;
+  const hasSalt = level >= TIER.SETTLERS ? tickNeedTimer(eb, RES.SALT, goodDuration) : false;
+  const hasTobacco = level >= TIER.SETTLERS ? tickNeedTimer(eb, RES.TOBACCO_PRODUCTS, goodDuration) : false;
+  const hasCondiments = level >= TIER.CITIZENS ? tickNeedTimer(eb, RES.CONDIMENTS, goodDuration) : false;
+  const hasConfectionery = level >= TIER.MERCHANTS ? tickNeedTimer(eb, RES.CONFECTIONERY, goodDuration) : false;
 
   if (tick % HAPPINESS_CHECK_TICKS === 0) {
     const cov = getCoverage(eb);
@@ -322,6 +407,10 @@ function stepResidentialBuilding(
       delta = hasFood && cov.community && score >= minFull ? 4 : score >= 4 ? 1 : -1;
     }
 
+    if (!eb.onFire && eb.diseaseTicksRemaining <= 0) {
+      delta += getTaxHappinessModifier(taxRate);
+    }
+
     eb.happiness = Math.max(happyMin, Math.min(happyMax, eb.happiness + delta));
 
     const tierDef = gameData.tiers[level];
@@ -334,9 +423,23 @@ function stepResidentialBuilding(
     ) {
       eb.inhabitants++;
       changed = true;
+    } else if (
+      !eb.onFire &&
+      eb.diseaseTicksRemaining <= 0 &&
+      eb.happiness < EMIGRATION_HAPPINESS_THRESHOLD &&
+      eb.inhabitants > 1 &&
+      tick % (TICK_RATE * 10) === 0
+    ) {
+      eb.inhabitants--;
+      changed = true;
     }
 
-    if (!eb.onFire && eb.diseaseTicksRemaining <= 0 && eb.happiness >= happyUpgrade) {
+    if (
+      !upgradesLocked &&
+      !eb.onFire &&
+      eb.diseaseTicksRemaining <= 0 &&
+      eb.happiness >= happyUpgrade
+    ) {
       let upgraded = false;
       if (level === TIER.SAILORS && settlement.consume(RES.BOARDS, 3)) {
         upgraded = true;
@@ -403,7 +506,8 @@ function stepResidentialBuilding(
     eb.taxTicks = 0;
     const tierDef = gameData.tiers[eb.instance.level];
     if (tierDef && !eb.onFire) {
-      settlement.add(RES.GOLD, tierDef.taxIncome * eb.inhabitants);
+      const income = Math.max(0, Math.round(tierDef.taxIncome * eb.inhabitants * taxRate));
+      settlement.add(RES.GOLD, income);
       changed = true;
     }
   }
@@ -422,12 +526,16 @@ export function stepEconomyBuildings(
   prng: SeededPRNG,
   getCoverage: (b: EconomyBuilding) => ServiceCoverage,
   updatedOut: BuildingInstanceData[],
+  options?: EconomyStepOptions,
 ): boolean {
   let changed = false;
   const happyGrow = gameData.balance.values['happiness_inhabitants_increase_requirement'] ?? 70;
   const happyUpgrade = gameData.balance.values['happiness_level_up_requirement'] ?? 80;
   const happyMax = gameData.balance.values['happiness_max_value'] ?? 100;
   const happyMin = gameData.balance.values['happiness_min_value'] ?? 0;
+  const taxRate = options?.taxRate ?? 1.0;
+  const upgradesLocked = options?.upgradesLocked ?? false;
+  const consumptionMultiplier = options?.consumptionMultiplier ?? 1.0;
 
   for (const eb of econBuildings.values()) {
     const bid = eb.instance.buildingId;
@@ -443,7 +551,7 @@ export function stepEconomyBuildings(
       continue;
     }
 
-    if (eb.onFire) continue;
+    if (eb.underConstruction || eb.onFire) continue;
 
     if (bid === BUILDINGS.RESIDENTIAL) {
       if (
@@ -459,8 +567,20 @@ export function stepEconomyBuildings(
           happyUpgrade,
           happyMax,
           happyMin,
+          taxRate,
+          upgradesLocked,
+          consumptionMultiplier,
         )
       ) {
+        changed = true;
+      }
+      continue;
+    }
+
+    if (eb.paused) {
+      if (eb.instance.action !== 'idle') {
+        eb.instance.action = 'idle';
+        updatedOut.push({ ...eb.instance });
         changed = true;
       }
       continue;

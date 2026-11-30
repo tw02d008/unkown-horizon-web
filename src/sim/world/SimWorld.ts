@@ -4,9 +4,11 @@ import { getRequiredBuildingTier, getTierNameDe } from '../../shared/progression
 import type {
   ActionSetChoice,
   ActiveFireInfo,
+  ArmyStance,
   BuildRejectionReason,
   BuildingInspectorInfo,
   BuildingInstanceData,
+  DifficultyLevel,
   DiplomacyEntry,
   DiplomaticEvent,
   DiplomaticStance,
@@ -35,7 +37,9 @@ import { DisasterManager } from '../economy/DisasterManager';
 import { buildInspectorInfo, computeEconomyStats } from '../economy/EconomyStats';
 import { ScenarioEngine } from '../scenario/ScenarioEngine';
 import {
+  canPauseBuilding,
   createEconomyBuilding,
+  getConstructionDurationSeconds,
   stepEconomyBuildings,
   type EconomyBuilding,
   type ServiceCoverage,
@@ -58,6 +62,55 @@ export interface MutationDiff {
   removedBuildingIds: number[];
   claimedTiles: Array<[number, number]>;
 }
+
+export interface SimWorldOptions {
+  readonly difficulty?: DifficultyLevel;
+  readonly enableConstructionSites?: boolean;
+  readonly enforceStorageLimits?: boolean;
+}
+
+interface DifficultyProfile {
+  readonly goldCap: number;
+  readonly boardsCap: number;
+  readonly toolsCap: number;
+  readonly foodCap: number;
+  readonly bricksCap: number;
+  readonly upkeepMultiplier: number;
+  readonly consumptionMultiplier: number;
+}
+
+const DIFFICULTY_PROFILES: Record<DifficultyLevel, DifficultyProfile> = {
+  relaxed: {
+    goldCap: Infinity,
+    boardsCap: Infinity,
+    toolsCap: Infinity,
+    foodCap: Infinity,
+    bricksCap: Infinity,
+    upkeepMultiplier: 0.7,
+    consumptionMultiplier: 1.0,
+  },
+  normal: {
+    goldCap: 6000,
+    boardsCap: 24,
+    toolsCap: 12,
+    foodCap: 12,
+    bricksCap: 8,
+    upkeepMultiplier: 1.0,
+    consumptionMultiplier: 1.2,
+  },
+  hard: {
+    goldCap: 3500,
+    boardsCap: 16,
+    toolsCap: 8,
+    foodCap: 8,
+    bricksCap: 0,
+    upkeepMultiplier: 1.35,
+    consumptionMultiplier: 1.35,
+  },
+};
+
+const UPKEEP_INTERVAL_TICKS = 30 * TICK_RATE;
+const SOLDIER_UPKEEP_PER_HALF_MIN = 5;
 
 const HUMAN_PLAYER_ID = FACTIONS.PLAYER;
 const NATURE_OWNER_ID = FACTIONS.NATURE;
@@ -122,6 +175,14 @@ export class SimWorld {
   private activeIslandId: number;
   private unlockedTier: number = TIER.SAILORS;
   readonly enforceTierUnlocks: boolean;
+  difficulty: DifficultyLevel;
+  taxRate = 1.0;
+  upgradesLocked = false;
+  armyStance: ArmyStance = 'defend';
+  enableConstructionSites: boolean;
+  enforceStorageLimits: boolean;
+  private upkeepTickCounter = 0;
+  private lastBankruptWarnTick = -10000;
   private nextInstanceId = 1;
   private nextShipId = 100_000;
   private nextGroundUnitId = 200_000;
@@ -155,27 +216,38 @@ export class SimWorld {
     skipInitialSpawn = false,
     scenario: ScenarioDef | null = null,
     enforceTierUnlocks = false,
+    options?: SimWorldOptions,
   ) {
     this.seed = seed;
     this.mapId = mapData.id;
     this.mapData = mapData;
     this.enforceTierUnlocks = enforceTierUnlocks;
+    this.difficulty = options?.difficulty ?? 'relaxed';
+    this.enableConstructionSites = options?.enableConstructionSites ?? false;
+    this.enforceStorageLimits = options?.enforceStorageLimits ?? false;
     this.loop = new SimLoop(seed);
     this.grid = new WorldGrid(mapData, gameData);
     this.waterPathfinder = new WaterPathfinder(this.grid);
     this.gameData = gameData;
     this.activeIslandId = mapData.islands[0]?.id ?? 0;
 
+    const profile = DIFFICULTY_PROFILES[this.difficulty];
     for (const [resKey, amt] of Object.entries(gameData.balance.playerStartRes)) {
       const id = Number.parseInt(resKey, 10);
       if (id === RES.GOLD && !skipInitialSpawn) {
-        this.wallet.gold += amt;
+        this.wallet.gold += Math.min(amt, profile.goldCap);
         this.aiWallet.gold += amt;
       }
     }
     for (const [resKey, amt] of Object.entries(gameData.balance.startResources)) {
       const id = Number.parseInt(resKey, 10);
-      if (Number.isFinite(id)) this.startGoods[id] = amt;
+      if (!Number.isFinite(id)) continue;
+      let capped = amt;
+      if (id === RES.BOARDS) capped = Math.min(amt, profile.boardsCap);
+      else if (id === RES.TOOLS) capped = Math.min(amt, profile.toolsCap);
+      else if (id === RES.FOOD) capped = Math.min(amt, profile.foodCap);
+      else if (id === RES.BRICKS) capped = Math.min(amt, profile.bricksCap);
+      if (capped > 0) this.startGoods[id] = capped;
     }
 
     if (!skipInitialSpawn) {
@@ -541,6 +613,13 @@ export class SimWorld {
       scenario: this.scenario,
       unlockedTier: this.unlockedTier,
       enforceTierUnlocks: this.enforceTierUnlocks,
+      difficulty: this.difficulty,
+      taxRate: this.taxRate,
+      upgradesLocked: this.upgradesLocked,
+      armyStance: this.armyStance,
+      enableConstructionSites: this.enableConstructionSites,
+      enforceStorageLimits: this.enforceStorageLimits,
+      upkeepTickCounter: this.upkeepTickCounter,
     });
   }
 
@@ -575,7 +654,9 @@ export class SimWorld {
         ? { ...this.getHouseCoverage(eb) }
         : undefined;
     const islandId = inst ? this.getBuildingIsland(inst) : -1;
-    const stock = islandId >= 0 ? this.settlements.get(islandId)?.toSnapshot() : undefined;
+    const inv = islandId >= 0 ? this.settlements.get(islandId) : undefined;
+    const stock = inv?.toSnapshot();
+    const storageLimit = inv ? inv.getCapacity() : undefined;
     return buildInspectorInfo(
       instanceId,
       this.buildings,
@@ -584,6 +665,11 @@ export class SimWorld {
       this.grid,
       cov,
       stock,
+      {
+        taxRate: this.taxRate,
+        upgradesLocked: this.upgradesLocked,
+        ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
+      },
     );
   }
 
@@ -592,7 +678,40 @@ export class SimWorld {
     return this.pendingSoundCues.splice(0, this.pendingSoundCues.length);
   }
 
+  private countPlayerSoldiers(): number {
+    let total = 0;
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId === HUMAN_PLAYER_ID) total++;
+    }
+    for (const s of this.ships.values()) {
+      if (s.ownerId === HUMAN_PLAYER_ID) total += s.embarkedSoldiers.length;
+    }
+    return total;
+  }
+
+  private computeIslandStorageLimit(islandId: number): number {
+    if (!this.enforceStorageLimits) return Infinity;
+    let cap = 0;
+    for (const b of this.buildings.values()) {
+      if (b.underConstruction) continue;
+      if (this.getBuildingIsland(b) !== islandId) continue;
+      if (b.buildingId === BUILDINGS.WAREHOUSE) cap += 40;
+      else if (b.buildingId === BUILDINGS.STORAGE) cap += 30;
+      else if (b.buildingId === BUILDINGS.MAIN_SQUARE) cap += 20;
+    }
+    return Math.max(40, cap);
+  }
+
+  private syncSettlementStorageCapacities(): void {
+    for (const [islandId, inv] of this.settlements) {
+      inv.setCapacity(this.computeIslandStorageLimit(islandId));
+    }
+  }
+
   private refreshEconomyStats(): void {
+    const profile = DIFFICULTY_PROFILES[this.difficulty];
+    const activeInv = this.settlements.get(this.activeIslandId);
+    const storageLimit = activeInv ? activeInv.getCapacity() : undefined;
     this.cachedEconomyStats = computeEconomyStats(
       this.buildings,
       this.econBuildings,
@@ -601,7 +720,122 @@ export class SimWorld {
       HUMAN_PLAYER_ID,
       this.resources,
       this.unlockedTier,
+      {
+        difficulty: this.difficulty,
+        taxRate: this.taxRate,
+        upgradesLocked: this.upgradesLocked,
+        upkeepMultiplier: profile.upkeepMultiplier,
+        consumptionMultiplier: profile.consumptionMultiplier,
+        ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
+        soldierCount: this.countPlayerSoldiers(),
+        armyStance: this.armyStance,
+      },
     );
+  }
+
+  private stepConstructionSites(tick: number): boolean {
+    let changed = false;
+    for (const eb of this.econBuildings.values()) {
+      if (!eb.underConstruction) continue;
+      eb.buildTicksLeft = Math.max(0, eb.buildTicksLeft - 1);
+      const progress =
+        eb.buildTotalTicks > 0
+          ? Math.max(0, Math.min(1, 1 - eb.buildTicksLeft / eb.buildTotalTicks))
+          : 1;
+      eb.instance.constructionProgress = progress;
+
+      if (eb.buildTicksLeft <= 0) {
+        eb.underConstruction = false;
+        eb.buildTotalTicks = 0;
+        eb.instance.underConstruction = false;
+        eb.instance.constructionProgress = 1;
+        this.collectors.onBuildingAdded(eb.instance, eb.def);
+        if (
+          eb.instance.buildingId === BUILDINGS.WAREHOUSE ||
+          eb.instance.buildingId === BUILDINGS.STORAGE ||
+          eb.instance.buildingId === BUILDINGS.MAIN_SQUARE
+        ) {
+          this.syncSettlementStorageCapacities();
+        }
+        this.tickUpdatedBuffer.push({ ...eb.instance });
+        if (eb.instance.ownerId === HUMAN_PLAYER_ID) {
+          const label = getGermanBuildingName(eb.instance.buildingId, this.gameData, eb.instance.level);
+          this.pendingSoundCues.push({ key: 'build', x: eb.instance.x, y: eb.instance.y });
+          if (
+            eb.instance.buildingId === BUILDINGS.WAREHOUSE ||
+            eb.instance.buildingId === BUILDINGS.BARRACKS ||
+            eb.instance.buildingId === BUILDINGS.BOAT_BUILDER ||
+            eb.instance.buildingId === BUILDINGS.WOODEN_TOWER
+          ) {
+            this.diplomacy.pushEvent(tick, `🏗 ${label} fertiggestellt!`, {
+              kind: 'success',
+              x: eb.instance.x,
+              y: eb.instance.y,
+            });
+          }
+        }
+        changed = true;
+      } else if (tick % 4 === 0) {
+        this.tickUpdatedBuffer.push({ ...eb.instance });
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Deducts real monthly (every 30s) building upkeep & soldier wages from player gold. */
+  private stepUpkeep(tick: number): boolean {
+    this.upkeepTickCounter++;
+    if (this.upkeepTickCounter < UPKEEP_INTERVAL_TICKS) return false;
+    this.upkeepTickCounter = 0;
+
+    const profile = DIFFICULTY_PROFILES[this.difficulty];
+    let halfMinCost = this.countPlayerSoldiers() * SOLDIER_UPKEEP_PER_HALF_MIN;
+
+    for (const eb of this.econBuildings.values()) {
+      const inst = eb.instance;
+      if (inst.ownerId !== HUMAN_PLAYER_ID) continue;
+      if (eb.underConstruction || inst.buildingId === BUILDINGS.RESIDENTIAL) continue;
+      const def = eb.def;
+      if (def.cost <= 0 && def.costInactive <= 0) continue;
+      const active =
+        !eb.paused &&
+        (eb.producing ||
+          inst.buildingId === BUILDINGS.WAREHOUSE ||
+          inst.buildingId === BUILDINGS.STORAGE ||
+          inst.buildingId === BUILDINGS.MAIN_SQUARE ||
+          inst.buildingId === BUILDINGS.FIRE_STATION ||
+          inst.buildingId === BUILDINGS.DOCTOR ||
+          inst.buildingId === BUILDINGS.BARRACKS ||
+          inst.buildingId === BUILDINGS.WOODEN_TOWER ||
+          inst.buildingId === BUILDINGS.BOAT_BUILDER ||
+          inst.buildingId === BUILDINGS.PAVILION ||
+          inst.buildingId === BUILDINGS.VILLAGE_SCHOOL ||
+          inst.buildingId === BUILDINGS.TAVERN ||
+          inst.buildingId === BUILDINGS.PUBLIC_BATH);
+      halfMinCost += active ? def.cost : def.costInactive;
+    }
+
+    const totalDeduct = Math.round(halfMinCost * profile.upkeepMultiplier);
+    if (totalDeduct <= 0) return false;
+
+    const prevGold = this.wallet.gold;
+    this.wallet.gold = Math.max(0, this.wallet.gold - totalDeduct);
+    for (const [islandId, inv] of this.settlements) {
+      if ((this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID) === HUMAN_PLAYER_ID) {
+        inv.resources[RES.GOLD] = this.wallet.gold;
+      }
+    }
+
+    if (this.wallet.gold === 0 && prevGold < totalDeduct && tick - this.lastBankruptWarnTick >= UPKEEP_INTERVAL_TICKS * 2) {
+      this.lastBankruptWarnTick = tick;
+      this.diplomacy.pushEvent(
+        tick,
+        `💸 Kasse leer! Unterhalt (${totalDeduct * 2} G/Min) übersteigt Steuern — erhöhe Steuern oder pausiere Betriebe.`,
+        { kind: 'warn' },
+      );
+    }
+    return prevGold !== this.wallet.gold;
   }
 
   private evaluateScenarioStep(tick: number): boolean {
@@ -623,8 +857,16 @@ export class SimWorld {
   }
 
   static fromSnapshot(snapshot: SaveGameSnapshot, mapData: MapData, gameData: GameData): SimWorld {
-    const world = new SimWorld(snapshot.seed, mapData, gameData, true, null, snapshot.enforceTierUnlocks ?? false);
+    const world = new SimWorld(snapshot.seed, mapData, gameData, true, null, snapshot.enforceTierUnlocks ?? false, {
+      difficulty: snapshot.difficulty ?? 'relaxed',
+      enableConstructionSites: snapshot.enableConstructionSites ?? false,
+      enforceStorageLimits: snapshot.enforceStorageLimits ?? false,
+    });
     world.unlockedTier = snapshot.unlockedTier ?? TIER.SAILORS;
+    world.taxRate = snapshot.taxRate ?? 1.0;
+    world.upgradesLocked = snapshot.upgradesLocked ?? false;
+    world.armyStance = snapshot.armyStance ?? 'defend';
+    world.upkeepTickCounter = snapshot.upkeepTickCounter ?? 0;
     world.wallet.gold = snapshot.walletGold;
     world.aiWallet.gold = snapshot.aiState?.gold ?? snapshot.walletGold;
     world.activeIslandId = snapshot.activeIslandId;
@@ -705,6 +947,7 @@ export class SimWorld {
     world.loop.setTick(snapshot.tick);
     world.loop.setPaused(snapshot.paused);
     world.loop.prng.setState(snapshot.prngState);
+    world.syncSettlementStorageCapacities();
     world.syncUnlockedTier();
     world.syncActiveResources();
     world.refreshEconomyStats();
@@ -848,7 +1091,12 @@ export class SimWorld {
       if (eb.diseaseTicksRemaining > 0) prevPlagueIds.add(eb.instance.id);
     }
 
+    const constructionChanged = this.stepConstructionSites(tick);
+    if (constructionChanged) econChanged = true;
+
+    const profile = DIFFICULTY_PROFILES[this.difficulty];
     for (const [islandId, inv] of this.settlements) {
+      const islandOwner = this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID;
       const islandBuildings = new Map<number, EconomyBuilding>();
       for (const [id, eb] of this.econBuildings) {
         if (eb.instance.buildingId === BUILDINGS.TREE || this.getBuildingIsland(eb.instance) === islandId) {
@@ -864,6 +1112,13 @@ export class SimWorld {
           this.loop.prng,
           (house) => this.getHouseCoverage(house),
           this.tickUpdatedBuffer,
+          islandOwner === HUMAN_PLAYER_ID
+            ? {
+                taxRate: this.taxRate,
+                upgradesLocked: this.upgradesLocked,
+                consumptionMultiplier: profile.consumptionMultiplier,
+              }
+            : undefined,
         )
       ) {
         econChanged = true;
@@ -871,6 +1126,10 @@ export class SimWorld {
       if (this.collectors.step(this.grid, this.pathfinder, islandBuildings, inv)) {
         econChanged = true;
       }
+    }
+
+    if (this.stepUpkeep(tick)) {
+      econChanged = true;
     }
 
     // Detect fires extinguished or plagues cured by Fire Station / Doctor collectors
@@ -975,6 +1234,7 @@ export class SimWorld {
           this.removeBuildingInternal(rid, dummyDiff);
         }
       }
+      this.syncSettlementStorageCapacities();
     }
 
     const aiChanged = this.aiOpponent.step({
@@ -1044,12 +1304,23 @@ export class SimWorld {
       buildings: this.buildings,
       diplomacy: this.diplomacy,
       prng: this.loop.prng,
+      armyStance: this.armyStance,
       getWallet: (ownerId) => this.getWallet(ownerId),
       onBuildingDamaged: (b) => {
         this.tickUpdatedBuffer.push({ ...b });
       },
       onBuildingDestroyed: (b) => {
         this.handleBuildingDestroyed(b);
+      },
+      onGroundAutoAdvance: (unit, targetX, targetY, targetUnitId, targetBuildingId) => {
+        const unitIsland = this.grid.getIslandId(Math.round(unit.x), Math.round(unit.y));
+        const targetIsland = this.grid.getIslandId(targetX, targetY);
+        if (unitIsland >= 0 && targetIsland >= 0 && unitIsland !== targetIsland) return;
+        if (targetUnitId || targetBuildingId) {
+          this.attackWithGroundUnit(unit.id, targetUnitId, targetBuildingId);
+        } else {
+          this.moveGroundUnit(unit.id, targetX, targetY);
+        }
       },
     });
 
@@ -1183,11 +1454,48 @@ export class SimWorld {
     return { addedBuildings: [], updatedBuildings: [{ ...b }], removedBuildingIds: [], claimedTiles: [] };
   }
 
+  toggleBuildingPause(buildingInstanceId: number): MutationDiff | null {
+    const b = this.buildings.get(buildingInstanceId);
+    const eb = this.econBuildings.get(buildingInstanceId);
+    if (!b || !eb || b.ownerId !== HUMAN_PLAYER_ID || eb.underConstruction) return null;
+    if (!canPauseBuilding(b.buildingId)) return null;
+
+    eb.paused = !eb.paused;
+    b.paused = eb.paused;
+    if (eb.paused) {
+      b.action = 'idle';
+    }
+    this.refreshEconomyStats();
+    return { addedBuildings: [], updatedBuildings: [{ ...b }], removedBuildingIds: [], claimedTiles: [] };
+  }
+
+  setTaxRate(taxRate: number): boolean {
+    const clamped = Math.max(0.5, Math.min(1.5, Math.round(taxRate * 100) / 100));
+    if (Math.abs(clamped - this.taxRate) < 0.001) return false;
+    this.taxRate = clamped;
+    this.refreshEconomyStats();
+    return true;
+  }
+
+  setUpgradeLock(locked: boolean): boolean {
+    if (this.upgradesLocked === locked) return false;
+    this.upgradesLocked = locked;
+    this.refreshEconomyStats();
+    return true;
+  }
+
+  setArmyStance(stance: ArmyStance): boolean {
+    if (this.armyStance === stance) return false;
+    this.armyStance = stance;
+    this.refreshEconomyStats();
+    return true;
+  }
+
   recruitSoldier(
     barracksId: number,
   ): { ok: true; unit: GroundUnitEntity } | { ok: false; reason: BuildRejectionReason } {
     const barracks = this.buildings.get(barracksId);
-    if (!barracks || barracks.buildingId !== BUILDINGS.BARRACKS) {
+    if (!barracks || barracks.buildingId !== BUILDINGS.BARRACKS || barracks.underConstruction) {
       return { ok: false, reason: 'BLOCKED' };
     }
     const islandId = this.getBuildingIsland(barracks);
@@ -1219,6 +1527,7 @@ export class SimWorld {
     const unit = new GroundUnitEntity(id, `Schwertkämpfer #${num}`, spawn[0], spawn[1], barracks.ownerId);
     this.groundUnits.set(id, unit);
     this.syncActiveResources();
+    this.refreshEconomyStats();
     if (barracks.ownerId === HUMAN_PLAYER_ID) {
       this.diplomacy.pushEvent(this.loop.getTick(), `${unit.name} in der Kaserne rekrutiert (-300 G, -1 Schwert)`);
     }
@@ -1276,6 +1585,167 @@ export class SimWorld {
     }
 
     return false;
+  }
+
+  /** Commands all player soldiers on the target's island (or specified island) as a single squad. */
+  commandAllSoldiers(
+    targetX: number,
+    targetY: number,
+    islandId?: number,
+    targetUnitId?: number,
+    targetBuildingId?: number,
+  ): boolean {
+    const targetIsland = islandId ?? this.grid.getIslandId(targetX, targetY);
+    const candidates: GroundUnitEntity[] = [];
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId !== HUMAN_PLAYER_ID) continue;
+      const uIsland = this.grid.getIslandId(Math.round(u.x), Math.round(u.y));
+      if (targetIsland >= 0 && uIsland >= 0 && uIsland !== targetIsland) continue;
+      candidates.push(u);
+    }
+    if (candidates.length === 0) return false;
+
+    const formationOffsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [-1, 1],
+      [1, -1],
+      [-1, -1],
+    ];
+
+    let movedAny = false;
+    for (let i = 0; i < candidates.length; i++) {
+      const unit = candidates[i];
+      if (!unit) continue;
+      if (targetUnitId || targetBuildingId) {
+        if (this.attackWithGroundUnit(unit.id, targetUnitId, targetBuildingId)) {
+          movedAny = true;
+        }
+      } else {
+        const [ox, oy] = formationOffsets[i % formationOffsets.length] ?? [0, 0];
+        if (
+          this.moveGroundUnit(unit.id, targetX + ox, targetY + oy) ||
+          this.moveGroundUnit(unit.id, targetX, targetY)
+        ) {
+          movedAny = true;
+        }
+      }
+    }
+    return movedAny;
+  }
+
+  /** Embarks player soldiers near the ship (or on the adjacent island) onto the ship's troop deck. */
+  embarkSoldiers(shipId: number): { ok: true; count: number } | { ok: false; reason: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Schiff nicht gefunden.' };
+    }
+    if (ship.troopCapacity <= 0) {
+      return { ok: false, reason: 'Dieses Schiff kann keine Truppen transportieren.' };
+    }
+    const freeSlots = ship.troopCapacity - ship.embarkedSoldiers.length;
+    if (freeSlots <= 0) {
+      return { ok: false, reason: `Truppendeck auf ${ship.name} ist voll (${ship.troopCapacity}/${ship.troopCapacity}).` };
+    }
+
+    const sx = Math.round(ship.x);
+    const sy = Math.round(ship.y);
+    const nearLand = findNearestWalkableLandTile(this.grid, sx, sy, 8, this.buildings);
+    const nearIslandId = nearLand ? this.grid.getIslandId(nearLand[0], nearLand[1]) : -1;
+
+    const eligible: Array<{ unit: GroundUnitEntity; dist: number }> = [];
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId !== HUMAN_PLAYER_ID) continue;
+      const dist = Math.hypot(u.x - ship.x, u.y - ship.y);
+      const uIsland = this.grid.getIslandId(Math.round(u.x), Math.round(u.y));
+      if (dist <= 10 || (nearIslandId >= 0 && uIsland === nearIslandId)) {
+        eligible.push({ unit: u, dist });
+      }
+    }
+
+    if (eligible.length === 0) {
+      return {
+        ok: false,
+        reason: 'Keine eigenen Soldaten in Küstennähe — segle dein Schiff nah an die Insel deiner Soldaten.',
+      };
+    }
+
+    eligible.sort((a, b) => a.dist - b.dist);
+    const toBoard = eligible.slice(0, freeSlots);
+    for (const entry of toBoard) {
+      const u = entry.unit;
+      ship.embarkedSoldiers.push({
+        id: u.id,
+        name: u.name,
+        hp: u.hp,
+        maxHp: u.maxHp,
+        unitTypeId: u.unitTypeId,
+      });
+      this.groundUnits.delete(u.id);
+    }
+
+    this.pendingSoundCues.push({ key: 'ships_bell', x: ship.x, y: ship.y });
+    this.diplomacy.pushEvent(
+      this.loop.getTick(),
+      `⛵ ${toBoard.length} Soldaten auf ${ship.name} eingeschifft (${ship.embarkedSoldiers.length}/${ship.troopCapacity}).`,
+      { kind: 'info', x: Math.round(ship.x), y: Math.round(ship.y) },
+    );
+    return { ok: true, count: toBoard.length };
+  }
+
+  /** Disembarks all embarked soldiers onto walkable beach/land tiles next to the ship. */
+  disembarkSoldiers(shipId: number): { ok: true; count: number } | { ok: false; reason: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Schiff nicht gefunden.' };
+    }
+    if (ship.embarkedSoldiers.length === 0) {
+      return { ok: false, reason: 'Keine Truppen an Bord.' };
+    }
+
+    const sx = Math.round(ship.x);
+    const sy = Math.round(ship.y);
+    const anchor = findNearestWalkableLandTile(this.grid, sx, sy, 8, this.buildings);
+    if (!anchor) {
+      return {
+        ok: false,
+        reason: 'Zu weit von einer Küste entfernt — segle nah an ein Ufer zum Anlanden.',
+      };
+    }
+
+    const landedCount = ship.embarkedSoldiers.length;
+    const offsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+      [1, 1],
+      [-1, 1],
+    ];
+    for (let i = 0; i < ship.embarkedSoldiers.length; i++) {
+      const s = ship.embarkedSoldiers[i];
+      if (!s) continue;
+      const [ox, oy] = offsets[i % offsets.length] ?? [0, 0];
+      const spot =
+        findNearestWalkableLandTile(this.grid, anchor[0] + ox, anchor[1] + oy, 3, this.buildings) ?? anchor;
+      const unit = new GroundUnitEntity(s.id, s.name, spot[0], spot[1], ship.ownerId, s.unitTypeId);
+      unit.hp = Math.min(unit.maxHp, Math.max(1, s.hp));
+      this.groundUnits.set(unit.id, unit);
+    }
+    ship.embarkedSoldiers.length = 0;
+
+    this.pendingSoundCues.push({ key: 'click', x: anchor[0], y: anchor[1] });
+    this.diplomacy.pushEvent(
+      this.loop.getTick(),
+      `⚔ ${landedCount} Soldaten von ${ship.name} an Land gegangen!`,
+      { kind: 'success', x: anchor[0], y: anchor[1] },
+    );
+    return { ok: true, count: landedCount };
   }
 
   repairShip(shipId: number): boolean {
@@ -1444,6 +1914,14 @@ export class SimWorld {
     const id = this.nextInstanceId++;
 
     const maxHp = defaultMaxHpForBuilding(buildingId);
+    const buildSec =
+      this.enableConstructionSites &&
+      ownerId === HUMAN_PLAYER_ID &&
+      !isRoad &&
+      !(buildingId === BUILDINGS.WAREHOUSE && !ownerHasSettlement)
+        ? getConstructionDurationSeconds(buildingId, def)
+        : 0;
+    const startsUnderConstruction = buildSec > 0;
     const inst: BuildingInstanceData = {
       id,
       buildingId,
@@ -1457,13 +1935,22 @@ export class SimWorld {
       level: tierKey,
       ownerId,
       ...(maxHp > 0 ? { hp: maxHp, maxHp } : {}),
+      ...(startsUnderConstruction ? { underConstruction: true, constructionProgress: 0 } : {}),
     };
 
     this.buildings.set(id, inst);
     this.grid.setBuildingFootprint(inst.x, inst.y, inst.sizeX, inst.sizeY, id, isRoad);
     if (!isRoad) {
-      this.econBuildings.set(id, createEconomyBuilding(inst, def, this.gameData));
-      this.collectors.onBuildingAdded(inst, def);
+      const eb = createEconomyBuilding(inst, def, this.gameData);
+      if (startsUnderConstruction) {
+        eb.underConstruction = true;
+        eb.buildTotalTicks = buildSec * TICK_RATE;
+        eb.buildTicksLeft = eb.buildTotalTicks;
+      }
+      this.econBuildings.set(id, eb);
+      if (!startsUnderConstruction) {
+        this.collectors.onBuildingAdded(inst, def);
+      }
     }
     if (buildingId === BUILDINGS.WAREHOUSE) {
       this.settledIslands.add(check.islandId);
@@ -1477,6 +1964,13 @@ export class SimWorld {
         x: gx,
         y: gy,
       });
+    }
+    if (
+      buildingId === BUILDINGS.WAREHOUSE ||
+      buildingId === BUILDINGS.STORAGE ||
+      buildingId === BUILDINGS.MAIN_SQUARE
+    ) {
+      this.syncSettlementStorageCapacities();
     }
     if (
       (buildingId === BUILDINGS.WAREHOUSE ||
@@ -1601,8 +2095,27 @@ export class SimWorld {
     const wasRoad = inst.buildingId === BUILDINGS.TRAIL;
     const rx = inst.x;
     const ry = inst.y;
+
+    // 50% material refund for player-owned buildings (excluding ruins & trails)
+    if (inst.ownerId === HUMAN_PLAYER_ID && !wasRoad && inst.buildingId !== BUILDINGS.SETTLER_RUIN) {
+      const def = this.gameData.buildings[inst.buildingId];
+      const islandId = this.getBuildingIsland(inst);
+      const inv = islandId >= 0 ? this.settlements.get(islandId) : undefined;
+      if (def && inv) {
+        for (const [k, amt] of Object.entries(def.buildingCosts)) {
+          const resId = Number.parseInt(k, 10);
+          if (resId !== RES.GOLD && amt > 0) {
+            const refund = Math.floor(amt * 0.5);
+            if (refund > 0) inv.add(resId, refund);
+          }
+        }
+      }
+    }
+
     this.removeBuildingInternal(id, diff);
     if (wasRoad) this.updateNeighborRoads(rx, ry, 0, diff);
+    this.syncSettlementStorageCapacities();
+    this.syncActiveResources();
     this.refreshEconomyStats();
     return { ok: true, diff };
   }
@@ -1759,7 +2272,7 @@ export class SimWorld {
     const houseRadius = house.def.radius > 0 ? house.def.radius : 12;
 
     for (const eb of this.econBuildings.values()) {
-      if (eb.onFire) continue;
+      if (eb.onFire || eb.underConstruction) continue;
       const bid = eb.instance.buildingId;
       const cx = eb.instance.x + eb.instance.sizeX * 0.5 - 0.5;
       const cy = eb.instance.y + eb.instance.sizeY * 0.5 - 0.5;

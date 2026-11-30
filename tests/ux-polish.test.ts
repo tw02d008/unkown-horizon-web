@@ -72,6 +72,7 @@ function createSyntheticFixtures(): { gameData: GameData; mapData: MapData } {
       [RES.FOOD]: { id: RES.FOOD, name: 'Food', value: 2, tradeable: true, shownInInventory: true },
       [RES.BRICKS]: { id: RES.BRICKS, name: 'Bricks', value: 4, tradeable: true, shownInInventory: true },
       [RES.TOOLS]: { id: RES.TOOLS, name: 'Tools', value: 6, tradeable: true, shownInInventory: true },
+      [RES.SWORD]: { id: RES.SWORD, name: 'Sword', value: 12, tradeable: true, shownInInventory: true },
     },
     tiers: [
       { level: 0, name: 'Sailors', taxIncome: 2, inhabitantsMax: 4 },
@@ -108,6 +109,19 @@ function createSyntheticFixtures(): { gameData: GameData; mapData: MapData } {
         radius: 10,
         buildingCosts: { [RES.GOLD]: 500 },
       }),
+      [BUILDINGS.STORAGE]: createMinimalBuildingDef(BUILDINGS.STORAGE, 'storage', {
+        sizeX: 2,
+        sizeY: 2,
+        radius: 8,
+        cost: 5,
+        buildingCosts: { [RES.GOLD]: 200, [RES.BOARDS]: 4 },
+      }),
+      [BUILDINGS.BARRACKS]: createMinimalBuildingDef(BUILDINGS.BARRACKS, 'barracks', {
+        sizeX: 2,
+        sizeY: 2,
+        cost: 15,
+        buildingCosts: { [RES.GOLD]: 200, [RES.BOARDS]: 4 },
+      }),
       [BUILDINGS.RESIDENTIAL]: createMinimalBuildingDef(BUILDINGS.RESIDENTIAL, 'residential', {
         sizeX: 2,
         sizeY: 2,
@@ -121,7 +135,10 @@ function createSyntheticFixtures(): { gameData: GameData; mapData: MapData } {
       [BUILDINGS.FISHER]: createMinimalBuildingDef(BUILDINGS.FISHER, 'fisher', {
         sizeX: 2,
         sizeY: 2,
-        cost: 5,
+        cost: 10,
+        costInactive: 2,
+        buildingCosts: { [RES.GOLD]: 100, [RES.BOARDS]: 4 },
+        storage: { type: 'SlotsStorage', slotSizes: { [RES.FISH]: 5, [RES.FOOD]: 5 } },
         productionLines: [
           { id: 'fish', time: 30, consumes: [[RES.FISH, -1]], produces: [[RES.FOOD, 1]] },
         ],
@@ -130,6 +147,8 @@ function createSyntheticFixtures(): { gameData: GameData; mapData: MapData } {
         sizeX: 2,
         sizeY: 2,
         cost: 5,
+        costInactive: 1,
+        buildingCosts: { [RES.GOLD]: 100, [RES.BOARDS]: 4 },
         productionLines: [
           { id: 'boards', time: 20, consumes: [[RES.TREES, -1]], produces: [[RES.BOARDS, 1]] },
         ],
@@ -431,4 +450,202 @@ describe('UX & Bugfix verification suite', () => {
     expect(tracker.activeCount).toBe(0);
     expect(tracker.onPointerUp(6, 50, 50)).toBe('ignore');
   });
+
+  it('deducts real monthly upkeep, enforces difficulty caps & storage limits, supports pausing and 50% demolish refunds', () => {
+    const { gameData, mapData } = createSyntheticFixtures();
+
+    const normalWorld = new SimWorld(1602, mapData, gameData, false, null, false, {
+      difficulty: 'normal',
+      enableConstructionSites: false,
+      enforceStorageLimits: true,
+    });
+    const hardWorld = new SimWorld(1602, mapData, gameData, false, null, false, {
+      difficulty: 'hard',
+      enableConstructionSites: false,
+      enforceStorageLimits: true,
+    });
+
+    // Difficulty caps starting gold & goods
+    expect(normalWorld.wallet.gold).toBe(6000);
+    expect(hardWorld.wallet.gold).toBe(3500);
+
+    expect(normalWorld.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45).ok).toBe(true);
+    expect(hardWorld.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45).ok).toBe(true);
+    const inv = normalWorld.settlements.get(0)!;
+    const hardInv = hardWorld.settlements.get(0)!;
+    expect(inv.get(RES.BOARDS)).toBe(24);
+    expect(hardInv.get(RES.BOARDS)).toBe(16);
+
+    // Storage limit is 40 with 1 Kontor, and expands to 70 after building a Storage tent
+    expect(inv.getCapacity()).toBe(40);
+    inv.add(RES.BOARDS, 999);
+    expect(inv.get(RES.BOARDS)).toBe(40);
+
+    expect(normalWorld.placeBuilding(BUILDINGS.STORAGE, 8, 8, 45).ok).toBe(true);
+    expect(inv.getCapacity()).toBe(70);
+
+    // Place a fisher (cost: 10, costInactive: 2) and check upkeep deduction after 480 ticks (30s)
+    const fishRes = normalWorld.placeBuilding(BUILDINGS.FISHER, 4, 12, 45);
+    expect(fishRes.ok).toBe(true);
+    if (!fishRes.ok) return;
+    const fishId = fishRes.diff.addedBuildings[0]!.id;
+    const fishEb = normalWorld.econBuildings.get(fishId)!;
+    fishEb.storage.add(RES.FISH, 2);
+
+    const goldBeforeUpkeep = normalWorld.wallet.gold;
+    for (let t = 0; t < 480; t++) normalWorld.stepTick();
+    expect(normalWorld.wallet.gold).toBeLessThan(goldBeforeUpkeep);
+
+    // Ensure fisher is actively producing before measuring active vs paused upkeep
+    normalWorld.stepTick();
+    normalWorld.stepTick();
+    expect(fishEb.producing).toBe(true);
+    const activeUpkeep = normalWorld.getEconomyStats().upkeepPerMin;
+    expect(normalWorld.toggleBuildingPause(fishId)).not.toBeNull();
+    expect(normalWorld.inspectBuilding(fishId)?.paused).toBe(true);
+    const pausedUpkeep = normalWorld.getEconomyStats().upkeepPerMin;
+    expect(pausedUpkeep).toBeLessThan(activeUpkeep);
+
+    // Demolishing refunds 50% of building materials (4 boards -> +2 boards, no gold refund)
+    const goldBeforeDemolish = normalWorld.wallet.gold;
+    const boardsBeforeDemolish = inv.get(RES.BOARDS);
+    expect(normalWorld.demolishAt(4, 12).ok).toBe(true);
+    expect(normalWorld.wallet.gold).toBe(goldBeforeDemolish);
+    expect(inv.get(RES.BOARDS)).toBe(boardsBeforeDemolish + 2);
+  });
+
+  it('builds structures over timed construction sites and applies tax rate, emigration, and upgrade lock', () => {
+    const { gameData, mapData } = createSyntheticFixtures();
+    const world = new SimWorld(1602, mapData, gameData, false, null, false, {
+      difficulty: 'normal',
+      enableConstructionSites: true,
+      enforceStorageLimits: true,
+    });
+
+    // First Kontor completes immediately so player can begin settling
+    const whRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45);
+    expect(whRes.ok).toBe(true);
+    if (!whRes.ok) return;
+    const whId = whRes.diff.addedBuildings[0]!.id;
+    expect(world.inspectBuilding(whId)?.underConstruction).toBeFalsy();
+
+    // Subsequent buildings start under construction and survive Save/Load
+    const houseRes = world.placeBuilding(BUILDINGS.RESIDENTIAL, 8, 8, 45);
+    expect(houseRes.ok).toBe(true);
+    if (!houseRes.ok) return;
+    const houseId = houseRes.diff.addedBuildings[0]!.id;
+    expect(world.inspectBuilding(houseId)?.underConstruction).toBe(true);
+
+    for (let t = 0; t < 24; t++) world.stepTick();
+    const midInspect = world.inspectBuilding(houseId);
+    expect(midInspect?.underConstruction).toBe(true);
+    expect(midInspect?.constructionProgress).toBeGreaterThan(0);
+
+    const snap = world.exportSnapshot('synthetic-test');
+    const restored = SimWorld.fromSnapshot(JSON.parse(JSON.stringify(snap)), mapData, gameData);
+    expect(restored.inspectBuilding(houseId)?.underConstruction).toBe(true);
+
+    for (let t = 0; t < 160 && restored.inspectBuilding(houseId)?.underConstruction; t++) {
+      restored.stepTick();
+    }
+    expect(restored.inspectBuilding(houseId)?.underConstruction).toBeFalsy();
+
+    // Upgrade lock blocks automatic upgrades even at high happiness
+    const eb = restored.econBuildings.get(houseId)!;
+    eb.storage.add(RES.FOOD, 4);
+    eb.happiness = 95;
+    restored.setUpgradeLock(true);
+    for (let t = 0; t < 32; t++) restored.stepTick();
+    expect(restored.buildings.get(houseId)?.level).toBe(0);
+
+    // Unlocking upgrades allows the house to advance
+    restored.setUpgradeLock(false);
+    for (let t = 0; t < 32; t++) restored.stepTick();
+    expect(restored.buildings.get(houseId)?.level).toBe(1);
+
+    // High tax rate (150%) + missing needs drops happiness and triggers emigration below 25%
+    restored.setTaxRate(1.5);
+    expect(restored.getEconomyStats().taxRate).toBe(1.5);
+    eb.storage.remove(RES.FOOD, 99);
+    eb.foodTicksLeft = 0;
+    eb.happiness = 20;
+    eb.inhabitants = 5;
+    for (let t = 0; t < 48; t++) restored.stepTick();
+    expect(eb.inhabitants).toBeLessThan(5);
+  });
+
+  it('commands squads in formation, tracks army stances, and embarks/disembarks soldiers on ships', () => {
+    const { gameData, mapData } = createSyntheticFixtures();
+    const world = new SimWorld(1602, mapData, gameData, false, null, false, {
+      difficulty: 'normal',
+      enableConstructionSites: false,
+      enforceStorageLimits: false,
+    });
+
+    expect(world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45).ok).toBe(true);
+    const barRes = world.placeBuilding(BUILDINGS.BARRACKS, 8, 8, 45);
+    expect(barRes.ok).toBe(true);
+    if (!barRes.ok) return;
+    const barracksId = barRes.diff.addedBuildings[0]!.id;
+
+    const inv = world.settlements.get(0)!;
+    inv.add(RES.SWORD, 5);
+
+    const s1 = world.recruitSoldier(barracksId);
+    const s2 = world.recruitSoldier(barracksId);
+    expect(s1).not.toBeNull();
+    expect(s2).not.toBeNull();
+    expect(world.groundUnits.size).toBe(2);
+
+    // Soldier wages are included in EconomyStats
+    expect(world.getEconomyStats().soldierUpkeepPerMin).toBe(20);
+
+    // Army stance persists across Save/Load
+    world.setArmyStance('attack');
+    expect(world.getEconomyStats().armyStance).toBe('attack');
+
+    // Squad command moves all soldiers in formation
+    const ordered = world.commandAllSoldiers(12, 12);
+    expect(ordered).toBe(true);
+    for (const u of world.groundUnits.values()) {
+      expect(u.state).toBe('MARCHING');
+    }
+
+    // Move ship near coast & embark soldiers
+    const ship = [...world.ships.values()].find((s) => s.ownerId === FACTIONS.PLAYER);
+    expect(ship).toBeDefined();
+    if (!ship) return;
+    ship.x = 3;
+    ship.y = 9;
+    // Move soldiers near coast within embark radius
+    for (const u of world.groundUnits.values()) {
+      u.x = 5;
+      u.y = 9;
+    }
+
+    const embarked = world.embarkSoldiers(ship.id);
+    expect(embarked.ok).toBe(true);
+    if (!embarked.ok) return;
+    expect(embarked.count).toBe(2);
+    expect(world.groundUnits.size).toBe(0);
+    expect(ship.embarkedSoldiers.length).toBe(2);
+
+    // Embarked soldiers survive Save/Load
+    const snap = world.exportSnapshot('synthetic-test');
+    const restored = SimWorld.fromSnapshot(JSON.parse(JSON.stringify(snap)), mapData, gameData);
+    expect(restored.getEconomyStats().armyStance).toBe('attack');
+    const restoredShip = restored.ships.get(ship.id)!;
+    expect(restoredShip.embarkedSoldiers.length).toBe(2);
+
+    // Disembark on the opposite coast of the island
+    restoredShip.x = 20;
+    restoredShip.y = 12;
+    const disembarked = restored.disembarkSoldiers(restoredShip.id);
+    expect(disembarked.ok).toBe(true);
+    if (!disembarked.ok) return;
+    expect(disembarked.count).toBe(2);
+    expect(restoredShip.embarkedSoldiers.length).toBe(0);
+    expect(restored.groundUnits.size).toBe(2);
+  });
 });
+

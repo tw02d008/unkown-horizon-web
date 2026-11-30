@@ -1,9 +1,11 @@
-import { BUILDINGS, FACTIONS, RES, TIER } from '../../shared/constants';
+import { BUILDINGS, FACTIONS, RES, TICK_RATE, TIER } from '../../shared/constants';
 import { getGermanBuildingName } from '../../shared/deNames';
 import type {
+  ArmyStance,
   BottleneckWarning,
   BuildingInspectorInfo,
   BuildingInstanceData,
+  DifficultyLevel,
   EconomyStats,
   GameData,
   PopulationOverview,
@@ -11,7 +13,7 @@ import type {
   ResourceFlowEntry,
 } from '../../shared/types';
 import type { WorldGrid } from '../world/Grid';
-import type { EconomyBuilding } from './Production';
+import { canPauseBuilding, getTaxHappinessModifier, type EconomyBuilding } from './Production';
 
 const SKIP_BOTTLENECK_IDS = new Set<number>([
   BUILDINGS.TREE,
@@ -122,6 +124,17 @@ function selectRepresentativeLine(eb: EconomyBuilding): ProductionLineDef | unde
   return undefined;
 }
 
+export interface EconomyStatsOptions {
+  readonly difficulty?: DifficultyLevel;
+  readonly taxRate?: number;
+  readonly upgradesLocked?: boolean;
+  readonly upkeepMultiplier?: number;
+  readonly consumptionMultiplier?: number;
+  readonly storageLimit?: number;
+  readonly soldierCount?: number;
+  readonly armyStance?: ArmyStance;
+}
+
 export function computeEconomyStats(
   buildings: ReadonlyMap<number, BuildingInstanceData>,
   econBuildings: ReadonlyMap<number, EconomyBuilding>,
@@ -130,9 +143,16 @@ export function computeEconomyStats(
   ownerId: number = FACTIONS.PLAYER,
   settlementStock: Record<number, number> = {},
   unlockedTier = 0,
+  options?: EconomyStatsOptions,
 ): EconomyStats {
+  const taxRate = options?.taxRate ?? 1.0;
+  const upkeepMultiplier = options?.upkeepMultiplier ?? 1.0;
+  const consumptionMultiplier = options?.consumptionMultiplier ?? 1.0;
+  const soldierCount = options?.soldierCount ?? 0;
+  const soldierUpkeepPerMin = Math.round(soldierCount * 10 * upkeepMultiplier);
+
   let incomePerMin = 0;
-  let upkeepPerMin = 0;
+  let upkeepPerMin = soldierUpkeepPerMin;
   let buildingCount = 0;
   let activeProducers = 0;
   let houseCount = 0;
@@ -157,6 +177,7 @@ export function computeEconomyStats(
     const def = gameData.buildings[inst.buildingId];
     const eb = econBuildings.get(inst.id);
     if (!def) continue;
+    if (eb?.underConstruction || inst.underConstruction) continue;
 
     if (inst.buildingId === BUILDINGS.RESIDENTIAL && eb) {
       houseCount++;
@@ -168,40 +189,53 @@ export function computeEconomyStats(
       if (eb.communitySatisfied) housesWithCommunity++;
 
       if (tierDef && !eb.onFire) {
-        incomePerMin += tierDef.taxIncome * eb.inhabitants * 2;
+        incomePerMin += Math.round(tierDef.taxIncome * eb.inhabitants * taxRate) * 2;
       }
 
       if (!eb.onFire) {
-        resDemandByRes.set(RES.FOOD, (resDemandByRes.get(RES.FOOD) ?? 0) + 1.0);
+        const popFactor = consumptionMultiplier > 1.01 ? 1 + Math.max(0, eb.inhabitants - 3) * 0.08 : 1;
+        resDemandByRes.set(
+          RES.FOOD,
+          (resDemandByRes.get(RES.FOOD) ?? 0) + 1.0 * consumptionMultiplier * popFactor,
+        );
         if (inst.level >= TIER.PIONEERS) {
-          resDemandByRes.set(RES.TEXTILE, (resDemandByRes.get(RES.TEXTILE) ?? 0) + 0.5);
+          resDemandByRes.set(RES.TEXTILE, (resDemandByRes.get(RES.TEXTILE) ?? 0) + 0.5 * consumptionMultiplier);
         }
         if (inst.level >= TIER.SETTLERS) {
-          resDemandByRes.set(RES.SALT, (resDemandByRes.get(RES.SALT) ?? 0) + 0.5);
-          resDemandByRes.set(RES.TOBACCO_PRODUCTS, (resDemandByRes.get(RES.TOBACCO_PRODUCTS) ?? 0) + 0.5);
+          resDemandByRes.set(RES.SALT, (resDemandByRes.get(RES.SALT) ?? 0) + 0.5 * consumptionMultiplier);
+          resDemandByRes.set(RES.TOBACCO_PRODUCTS, (resDemandByRes.get(RES.TOBACCO_PRODUCTS) ?? 0) + 0.5 * consumptionMultiplier);
         }
         if (inst.level >= TIER.CITIZENS) {
-          resDemandByRes.set(RES.CONDIMENTS, (resDemandByRes.get(RES.CONDIMENTS) ?? 0) + 0.5);
+          resDemandByRes.set(RES.CONDIMENTS, (resDemandByRes.get(RES.CONDIMENTS) ?? 0) + 0.5 * consumptionMultiplier);
         }
         if (inst.level >= TIER.MERCHANTS) {
-          resDemandByRes.set(RES.CONFECTIONERY, (resDemandByRes.get(RES.CONFECTIONERY) ?? 0) + 0.5);
+          resDemandByRes.set(RES.CONFECTIONERY, (resDemandByRes.get(RES.CONFECTIONERY) ?? 0) + 0.5 * consumptionMultiplier);
         }
       }
     } else if (def.cost > 0 || def.costInactive > 0) {
+      const isPaused = Boolean(eb?.paused);
       const active =
-        eb?.producing ||
-        inst.buildingId === BUILDINGS.WAREHOUSE ||
-        inst.buildingId === BUILDINGS.FIRE_STATION ||
-        inst.buildingId === BUILDINGS.DOCTOR ||
-        inst.buildingId === BUILDINGS.BARRACKS ||
-        inst.buildingId === BUILDINGS.WOODEN_TOWER ||
-        inst.buildingId === BUILDINGS.BOAT_BUILDER;
-      upkeepPerMin += (active ? def.cost : def.costInactive) * 2;
+        !isPaused &&
+        (eb?.producing ||
+          inst.buildingId === BUILDINGS.WAREHOUSE ||
+          inst.buildingId === BUILDINGS.STORAGE ||
+          inst.buildingId === BUILDINGS.MAIN_SQUARE ||
+          inst.buildingId === BUILDINGS.FIRE_STATION ||
+          inst.buildingId === BUILDINGS.DOCTOR ||
+          inst.buildingId === BUILDINGS.BARRACKS ||
+          inst.buildingId === BUILDINGS.WOODEN_TOWER ||
+          inst.buildingId === BUILDINGS.BOAT_BUILDER ||
+          inst.buildingId === BUILDINGS.PAVILION ||
+          inst.buildingId === BUILDINGS.VILLAGE_SCHOOL ||
+          inst.buildingId === BUILDINGS.TAVERN ||
+          inst.buildingId === BUILDINGS.PUBLIC_BATH);
+      const rawHalfMin = active ? def.cost : def.costInactive;
+      upkeepPerMin += Math.round(rawHalfMin * 2 * upkeepMultiplier);
     }
 
-    if (eb && eb.producing) activeProducers++;
+    if (eb && eb.producing && !eb.paused) activeProducers++;
 
-    if (eb && !eb.onFire && def.productionLines.length > 0 && !SKIP_BOTTLENECK_IDS.has(inst.buildingId)) {
+    if (eb && !eb.onFire && !eb.paused && def.productionLines.length > 0 && !SKIP_BOTTLENECK_IDS.has(inst.buildingId)) {
       const repLine = selectRepresentativeLine(eb);
       if (repLine && repLine.time > 0) {
         const cyclesPerMin = 60 / repLine.time;
@@ -224,6 +258,7 @@ export function computeEconomyStats(
 
     if (
       eb &&
+      !eb.paused &&
       !SKIP_BOTTLENECK_IDS.has(inst.buildingId) &&
       def.productionLines.length > 0 &&
       bottlenecks.length < 8
@@ -312,7 +347,21 @@ export function computeEconomyStats(
     resourceFlows,
     population,
     buildingCounts,
+    ...(options?.difficulty ? { difficulty: options.difficulty } : {}),
+    taxRate,
+    upgradesLocked: options?.upgradesLocked ?? false,
+    ...(options?.storageLimit !== undefined && Number.isFinite(options.storageLimit)
+      ? { storageLimit: options.storageLimit }
+      : {}),
+    soldierUpkeepPerMin,
+    ...(options?.armyStance ? { armyStance: options.armyStance } : {}),
   };
+}
+
+export interface InspectorOptions {
+  readonly taxRate?: number;
+  readonly upgradesLocked?: boolean;
+  readonly storageLimit?: number;
 }
 
 export function buildInspectorInfo(
@@ -330,6 +379,7 @@ export function buildInspectorInfo(
     doctor: boolean;
   },
   settlementStock?: Record<number, number>,
+  inspectorOptions?: InspectorOptions,
 ): BuildingInspectorInfo | null {
   if (id === null || id <= 0) return null;
   const inst = buildings.get(id);
@@ -340,6 +390,12 @@ export function buildInspectorInfo(
     eb && eb.repairing && eb.repairTotalTicks > 0
       ? Math.max(0, Math.min(1, 1 - eb.repairTicksLeft / eb.repairTotalTicks))
       : 0;
+  const constructionProgress =
+    eb && eb.underConstruction && eb.buildTotalTicks > 0
+      ? Math.max(0, Math.min(1, 1 - eb.buildTicksLeft / eb.buildTotalTicks))
+      : 0;
+  const constructionSecondsLeft =
+    eb && eb.underConstruction ? Math.max(1, Math.ceil(eb.buildTicksLeft / TICK_RATE)) : 0;
 
   let residentialDetails: BuildingInspectorInfo['residentialDetails'];
   if (inst.buildingId === BUILDINGS.RESIDENTIAL && eb) {
@@ -401,6 +457,10 @@ export function buildInspectorInfo(
       delta = hasFood && cov.community && score >= minFull ? 4 : score >= 4 ? 1 : -1;
     }
 
+    const taxRate = inspectorOptions?.taxRate ?? 1.0;
+    const taxMod = !eb.onFire && eb.diseaseTicksRemaining <= 0 ? getTaxHappinessModifier(taxRate) : 0;
+    delta += taxMod;
+
     const needs: Array<{ label: string; satisfied: boolean; detail?: string }> = [
       {
         label: 'Straße',
@@ -422,6 +482,12 @@ export function buildInspectorInfo(
         satisfied: cov.faith,
       },
     ];
+    if (taxMod !== 0) {
+      needs.push({
+        label: taxMod > 0 ? `Steuern (+${taxMod}%/s)` : `Steuern (${taxMod}%/s)`,
+        satisfied: taxMod > 0,
+      });
+    }
     if (level >= TIER.PIONEERS) {
       needs.push(
         { label: 'Bildung (Dorfschule)', satisfied: cov.education },
@@ -449,7 +515,9 @@ export function buildInspectorInfo(
     const boards = settlementStock?.[RES.BOARDS] ?? 0;
     const bricks = settlementStock?.[RES.BRICKS] ?? 0;
     let upgradeHint = 'Maximale Stufe (Aristokraten) erreicht.';
-    if (level === TIER.SAILORS) {
+    if (inspectorOptions?.upgradesLocked && level < TIER.ARISTOCRATS) {
+      upgradeHint = '🔒 Aufstiege aktuell im Wirtschafts-Panel gesperrt.';
+    } else if (level === TIER.SAILORS) {
       upgradeHint = `Aufstieg zu Pioniere: ab 80 % Zufriedenheit + 3 Bretter (Lager: ${boards}).`;
     } else if (level === TIER.PIONEERS) {
       upgradeHint = `Aufstieg zu Siedler: ab 80 % + Glaube/Schule/Textilien + 2 Bretter (${boards}), 2 Ziegel (${bricks}).`;
@@ -484,14 +552,29 @@ export function buildInspectorInfo(
       }
     }
     const marketCarts = inst.buildingId === BUILDINGS.WAREHOUSE ? 3 : 2;
+    const storageLimit = inspectorOptions?.storageLimit;
+    const limitSuffix =
+      storageLimit !== undefined && Number.isFinite(storageLimit)
+        ? ` · Lagerlimit: ${storageLimit}/Ware`
+        : '';
     const note =
       inst.buildingId === BUILDINGS.MAIN_SQUARE
-        ? 'Verteilzentrum mit 2 Marktkarren · Gemeinsames Insellager · Deckt Gemeinschaft ab.'
+        ? `Verteilzentrum mit 2 Marktkarren · Gemeinsames Insellager${limitSuffix}.`
         : inst.buildingId === BUILDINGS.WAREHOUSE
-          ? 'Insel-Kontor mit 3 Marktkarren · Gemeinsames Insellager & Seehandel.'
-          : 'Lagerzelt mit 2 Marktkarren · Gemeinsames Insellager · Erweitert Siedlungsgebiet.';
-    hubInfo = { marketCarts, sharedInventory, note };
+          ? `Insel-Kontor mit 3 Marktkarren · Gemeinsames Insellager & Seehandel${limitSuffix}.`
+          : `Lagerzelt mit 2 Marktkarren · Gemeinsames Insellager (+30 Limit)${limitSuffix}.`;
+    hubInfo = {
+      marketCarts,
+      sharedInventory,
+      note,
+      ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
+    };
   }
+
+  const canPause =
+    inst.ownerId === FACTIONS.PLAYER &&
+    !eb?.underConstruction &&
+    canPauseBuilding(inst.buildingId);
 
   return {
     id: inst.id,
@@ -511,6 +594,11 @@ export function buildInspectorInfo(
     hp: inst.hp ?? 0,
     maxHp: inst.maxHp ?? 0,
     ...(eb?.repairing ? { repairing: true, repairProgress } : {}),
+    ...(eb?.paused ? { paused: true } : {}),
+    ...(canPause ? { canPause: true } : {}),
+    ...(eb?.underConstruction
+      ? { underConstruction: true, constructionProgress, constructionSecondsLeft }
+      : {}),
     ...(residentialDetails ? { residentialDetails } : {}),
     ...(hubInfo ? { hubInfo } : {}),
   };

@@ -160,6 +160,17 @@ export interface AtlasManifest {
   categories: Record<string, string[]>;
 }
 
+export type DifficultyLevel = 'relaxed' | 'normal' | 'hard';
+export type ArmyStance = 'defend' | 'attack' | 'hold';
+
+export interface EmbarkedSoldierData {
+  readonly id: number;
+  readonly name: string;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly unitTypeId: number;
+}
+
 export interface BuildingInstanceData {
   readonly id: number;
   readonly buildingId: number;
@@ -174,6 +185,9 @@ export interface BuildingInstanceData {
   readonly ownerId: number;
   hp?: number;
   maxHp?: number;
+  underConstruction?: boolean;
+  constructionProgress?: number;
+  paused?: boolean;
 }
 
 export interface WarehouseTradeOffer {
@@ -259,6 +273,8 @@ export interface ShipSummary {
   readonly tradeRoute: TradeRouteConfig | null;
   readonly repairing?: boolean;
   readonly repairProgress?: number;
+  readonly embarkedCount?: number;
+  readonly troopCapacity?: number;
 }
 
 export interface GroundUnitSummary {
@@ -447,6 +463,12 @@ export interface EconomyStats {
   readonly resourceFlows?: ResourceFlowEntry[];
   readonly population?: PopulationOverview;
   readonly buildingCounts?: Record<number, number>;
+  readonly difficulty?: DifficultyLevel;
+  readonly taxRate?: number;
+  readonly upgradesLocked?: boolean;
+  readonly storageLimit?: number;
+  readonly soldierUpkeepPerMin?: number;
+  readonly armyStance?: ArmyStance;
 }
 
 export interface ResidentialNeedItem {
@@ -467,6 +489,7 @@ export interface StorageHubInspectorInfo {
   readonly marketCarts: number;
   readonly sharedInventory: Record<number, number>;
   readonly note: string;
+  readonly storageLimit?: number;
 }
 
 export interface BuildingInspectorInfo {
@@ -488,6 +511,11 @@ export interface BuildingInspectorInfo {
   readonly maxHp: number;
   readonly repairing?: boolean;
   readonly repairProgress?: number;
+  readonly paused?: boolean;
+  readonly canPause?: boolean;
+  readonly underConstruction?: boolean;
+  readonly constructionProgress?: number;
+  readonly constructionSecondsLeft?: number;
   readonly residentialDetails?: ResidentialInspectorDetails;
   readonly hubInfo?: StorageHubInspectorInfo;
 }
@@ -536,6 +564,10 @@ export interface SavedEconBuildingState {
   repairTicksLeft?: number;
   repairTotalTicks?: number;
   repairStartHp?: number;
+  paused?: boolean;
+  underConstruction?: boolean;
+  buildTicksLeft?: number;
+  buildTotalTicks?: number;
 }
 
 export interface SavedCollectorState {
@@ -575,6 +607,7 @@ export interface SavedShipState {
   state: 'IDLE' | 'SAILING' | 'TRADING';
   actionCode: number;
   cargo: Record<number, number>;
+  embarkedSoldiers?: EmbarkedSoldierData[];
   tradeRoute: TradeRouteConfig | null;
   routeStopIndex: number;
   tradeWaitTicks: number;
@@ -637,6 +670,13 @@ export interface SaveGameSnapshot {
   scenarioState?: SavedScenarioState;
   unlockedTier?: number;
   enforceTierUnlocks?: boolean;
+  difficulty?: DifficultyLevel;
+  taxRate?: number;
+  upgradesLocked?: boolean;
+  armyStance?: ArmyStance;
+  enableConstructionSites?: boolean;
+  enforceStorageLimits?: boolean;
+  upkeepTickCounter?: number;
 }
 
 export type BuildRejectionReason =
@@ -662,6 +702,9 @@ export type MainToSimMessage =
       gameData: GameData;
       scenario?: ScenarioDef | null;
       enforceTierUnlocks?: boolean;
+      difficulty?: DifficultyLevel;
+      enableConstructionSites?: boolean;
+      enforceStorageLimits?: boolean;
     }
   | { type: 'SET_SCENARIO'; scenario: ScenarioDef | null }
   | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
@@ -675,6 +718,20 @@ export type MainToSimMessage =
   | { type: 'ATTACK_SHIP'; attackerShipId: number; targetShipId: number }
   | { type: 'ATTACK_BUILDING'; attackerShipId: number; targetBuildingId: number }
   | { type: 'REPAIR_BUILDING'; buildingInstanceId: number }
+  | { type: 'TOGGLE_BUILDING_PAUSE'; buildingInstanceId: number }
+  | { type: 'SET_TAX_RATE'; taxRate: number }
+  | { type: 'SET_UPGRADE_LOCK'; locked: boolean }
+  | { type: 'SET_ARMY_STANCE'; stance: ArmyStance }
+  | {
+      type: 'COMMAND_ALL_SOLDIERS';
+      targetX: number;
+      targetY: number;
+      islandId?: number;
+      targetUnitId?: number;
+      targetBuildingId?: number;
+    }
+  | { type: 'EMBARK_SOLDIERS'; shipId: number }
+  | { type: 'DISEMBARK_SOLDIERS'; shipId: number }
   | { type: 'RECRUIT_SOLDIER'; barracksId: number }
   | { type: 'MOVE_GROUND_UNIT'; unitId: number; targetX: number; targetY: number }
   | { type: 'ATTACK_GROUND_TARGET'; attackerUnitId: number; targetUnitId?: number; targetBuildingId?: number }
@@ -759,5 +816,6 @@ export type SimToMainMessage =
   | { type: 'BUILD_REJECTED'; buildingId: number; reason: BuildRejectionReason }
   | { type: 'PATH_RESULT'; path: Array<[number, number]> | null }
   | { type: 'BUILDING_INSPECTED'; building: BuildingInspectorInfo | null }
+  | { type: 'ACTION_NOTICE'; text: string; isError?: boolean }
   | { type: 'SAVE_EXPORTED'; requestId: number; snapshot: SaveGameSnapshot }
   | { type: 'LOAD_FAILED'; reason: string };

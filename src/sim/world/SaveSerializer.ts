@@ -47,6 +47,13 @@ export interface SerializableWorldView {
   readonly scenario: ScenarioEngine;
   readonly unlockedTier?: number;
   readonly enforceTierUnlocks?: boolean;
+  readonly difficulty?: import('../../shared/types').DifficultyLevel;
+  readonly taxRate?: number;
+  readonly upgradesLocked?: boolean;
+  readonly armyStance?: import('../../shared/types').ArmyStance;
+  readonly enableConstructionSites?: boolean;
+  readonly enforceStorageLimits?: boolean;
+  readonly upkeepTickCounter?: number;
 }
 
 export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot {
@@ -95,6 +102,14 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
             repairTicksLeft: eb.repairTicksLeft,
             repairTotalTicks: eb.repairTotalTicks,
             repairStartHp: eb.repairStartHp,
+          }
+        : {}),
+      ...(eb.paused ? { paused: true } : {}),
+      ...(eb.underConstruction
+        ? {
+            underConstruction: true,
+            buildTicksLeft: eb.buildTicksLeft,
+            buildTotalTicks: eb.buildTotalTicks,
           }
         : {}),
     });
@@ -152,6 +167,13 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
     scenarioState: view.scenario.exportState(),
     ...(view.unlockedTier !== undefined ? { unlockedTier: view.unlockedTier } : {}),
     ...(view.enforceTierUnlocks !== undefined ? { enforceTierUnlocks: view.enforceTierUnlocks } : {}),
+    ...(view.difficulty !== undefined ? { difficulty: view.difficulty } : {}),
+    ...(view.taxRate !== undefined ? { taxRate: view.taxRate } : {}),
+    ...(view.upgradesLocked !== undefined ? { upgradesLocked: view.upgradesLocked } : {}),
+    ...(view.armyStance !== undefined ? { armyStance: view.armyStance } : {}),
+    ...(view.enableConstructionSites !== undefined ? { enableConstructionSites: view.enableConstructionSites } : {}),
+    ...(view.enforceStorageLimits !== undefined ? { enforceStorageLimits: view.enforceStorageLimits } : {}),
+    ...(view.upkeepTickCounter !== undefined ? { upkeepTickCounter: view.upkeepTickCounter } : {}),
   };
 }
 
@@ -195,6 +217,10 @@ export function restoreSavedEconBuildings(
     eb.repairTicksLeft = saved.repairTicksLeft ?? 0;
     eb.repairTotalTicks = saved.repairTotalTicks ?? 0;
     eb.repairStartHp = saved.repairStartHp ?? inst.hp ?? inst.maxHp ?? 0;
+    eb.paused = saved.paused ?? false;
+    eb.underConstruction = saved.underConstruction ?? false;
+    eb.buildTicksLeft = saved.buildTicksLeft ?? 0;
+    eb.buildTotalTicks = saved.buildTotalTicks ?? 0;
     econBuildings.set(inst.id, eb);
   }
 }

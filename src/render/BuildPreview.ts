@@ -108,10 +108,28 @@ export class BuildPreview {
       const ratio = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
       const fillCol = s.ownerId === FACTIONS.PIRATES ? 0xef4444 : s.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : 0x22c55e;
       this.drawHpBar(this.tempPt.x, this.tempPt.y - 44 * ASSET_SCALE, 32 * ASSET_SCALE, ratio, fillCol);
+      const embarked = s.embarkedCount ?? 0;
+      if (embarked > 0) {
+        const pipGap = 6 * ASSET_SCALE;
+        const startX = this.tempPt.x - ((embarked - 1) * pipGap) * 0.5;
+        for (let p = 0; p < embarked; p++) {
+          this.combatGfx
+            .circle(startX + p * pipGap, this.tempPt.y - 52 * ASSET_SCALE, 2.5 * ASSET_SCALE)
+            .fill({ color: 0x38bdf8, alpha: 0.95 })
+            .stroke({ width: 1 * ASSET_SCALE, color: 0x0f172a, alpha: 0.9 });
+        }
+      }
     }
 
     if (buildings) {
       for (const b of buildings.values()) {
+        if (b.underConstruction) {
+          this.drawIsoRect(this.combatGfx, b.x, b.y, b.sizeX, b.sizeY, camRotation, 0xf59e0b, 0.2);
+          footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
+          const prog = Math.max(0.05, Math.min(1, b.constructionProgress ?? 0));
+          this.drawHpBar(this.tempPt.x, this.tempPt.y - 36 * ASSET_SCALE, 40 * ASSET_SCALE, prog, 0xf4d35e);
+          continue;
+        }
         if (!b.maxHp || b.maxHp <= 0 || b.hp === undefined || b.hp >= b.maxHp) continue;
         footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
         const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));

@@ -108,6 +108,11 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
         false,
         msg.scenario ?? null,
         msg.enforceTierUnlocks ?? true,
+        {
+          difficulty: msg.difficulty ?? 'normal',
+          enableConstructionSites: msg.enableConstructionSites ?? true,
+          enforceStorageLimits: msg.enforceStorageLimits ?? true,
+        },
       );
       hadUnitsLastTick = false;
       emitReady(world);
@@ -194,6 +199,75 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       if (!world) return;
       const diff = world.repairBuilding(msg.buildingInstanceId);
       if (diff) emitDiff(world, diff);
+      break;
+    }
+    case 'TOGGLE_BUILDING_PAUSE': {
+      if (!world) return;
+      const diff = world.toggleBuildingPause(msg.buildingInstanceId);
+      if (diff) {
+        emitDiff(world, diff);
+        post({ type: 'BUILDING_INSPECTED', building: world.inspectBuilding(msg.buildingInstanceId) });
+      }
+      break;
+    }
+    case 'SET_TAX_RATE': {
+      if (!world) return;
+      if (world.setTaxRate(msg.taxRate)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'SET_UPGRADE_LOCK': {
+      if (!world) return;
+      if (world.setUpgradeLock(msg.locked)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'SET_ARMY_STANCE': {
+      if (!world) return;
+      if (world.setArmyStance(msg.stance)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'COMMAND_ALL_SOLDIERS': {
+      if (!world) return;
+      if (
+        world.commandAllSoldiers(
+          msg.targetX,
+          msg.targetY,
+          msg.islandId,
+          msg.targetUnitId,
+          msg.targetBuildingId,
+        )
+      ) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: 'Keine eigenen Soldaten auf dieser Insel verfügbar.', isError: true });
+      }
+      break;
+    }
+    case 'EMBARK_SOLDIERS': {
+      if (!world) return;
+      const res = world.embarkSoldiers(msg.shipId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: `⛵ ${res.count} Soldaten eingeschifft!` });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'DISEMBARK_SOLDIERS': {
+      if (!world) return;
+      const res = world.disembarkSoldiers(msg.shipId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: `⚔ ${res.count} Soldaten an Land gegangen!` });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
       break;
     }
     case 'RECRUIT_SOLDIER': {

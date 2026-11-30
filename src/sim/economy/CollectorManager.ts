@@ -182,12 +182,16 @@ export class CollectorManager {
     econBuildings: ReadonlyMap<number, EconomyBuilding>,
     settlement: SettlementInventory,
   ): void {
+    if (home.underConstruction || home.paused) {
+      unit.waitTicksLeft = 16;
+      return;
+    }
     if (unit.unitTypeId === UNITS.LUMBERJACK_COLLECTOR) {
       this.dispatchLumberjack(unit, home, econBuildings);
     } else if (unit.unitTypeId === UNITS.FIELD_COLLECTOR) {
       this.dispatchFieldCollector(unit, home, econBuildings);
     } else if (unit.unitTypeId === UNITS.STORAGE_COLLECTOR) {
-      this.dispatchMarketCart(unit, home, grid, pathfinder, econBuildings);
+      this.dispatchMarketCart(unit, home, grid, pathfinder, econBuildings, settlement);
     } else if (unit.unitTypeId === UNITS.BUILDING_COLLECTOR) {
       this.dispatchCompanyInputCollector(unit, home, grid, pathfinder, econBuildings, settlement);
     } else if (unit.unitTypeId === UNITS.SETTLER_COLLECTOR) {
@@ -274,6 +278,7 @@ export class CollectorManager {
     grid: WorldGrid,
     pathfinder: RoadPathfinder,
     econBuildings: ReadonlyMap<number, EconomyBuilding>,
+    settlement: SettlementInventory,
   ): void {
     const homeRoads = collectAdjacentRoadTiles(grid, home.instance);
     if (homeRoads.length === 0) {
@@ -288,9 +293,11 @@ export class CollectorManager {
     let bestScore = -1;
 
     for (const candidate of econBuildings.values()) {
+      if (candidate.underConstruction) continue;
       if (this.reservedTargets.has(candidate.instance.id)) continue;
       const avail = findAvailableOutputResource(candidate);
       if (!avail) continue;
+      if (settlement.getFree(avail.resId) <= 0) continue;
       if (distanceBetweenBuildings(home.instance, candidate.instance) > range) continue;
 
       const targetRoads = collectAdjacentRoadTiles(grid, candidate.instance);
@@ -422,6 +429,7 @@ export class CollectorManager {
     let bestHub: EconomyBuilding | null = null;
     let bestPath: Array<[number, number]> | null = null;
     for (const candidate of econBuildings.values()) {
+      if (candidate.underConstruction) continue;
       if (!STORAGE_HUB_IDS.has(candidate.instance.buildingId)) continue;
       const hubRoads = collectAdjacentRoadTiles(grid, candidate.instance);
       if (hubRoads.length === 0) continue;
@@ -461,7 +469,11 @@ export class CollectorManager {
     if (unit.unitTypeId === UNITS.STORAGE_COLLECTOR) {
       const resId = unit.requestedResId;
       if (resId > 0) {
-        const taken = target.storage.remove(resId, unit.capacity);
+        const freeInSettlement = settlement.getFree(resId);
+        const cap = Number.isFinite(freeInSettlement)
+          ? Math.min(unit.capacity, freeInSettlement)
+          : unit.capacity;
+        const taken = cap > 0 ? target.storage.remove(resId, cap) : 0;
         unit.carryResource = resId;
         unit.carryAmount = taken;
       }

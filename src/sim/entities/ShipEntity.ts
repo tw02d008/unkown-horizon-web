@@ -1,5 +1,5 @@
 import { FACTIONS, UNIT_ACTION_CODE, UNIT_STRIDE, UNITS } from '../../shared/constants';
-import type { SavedShipState, ShipSummary, TradeRouteConfig } from '../../shared/types';
+import type { EmbarkedSoldierData, SavedShipState, ShipSummary, TradeRouteConfig } from '../../shared/types';
 import { deltaToWorldFacingDeg } from './UnitEntity';
 
 export type ShipState = 'IDLE' | 'SAILING' | 'TRADING';
@@ -11,12 +11,19 @@ export function defaultMaxHpForShip(unitTypeId: number): number {
   return 150;
 }
 
+export function defaultTroopCapacityForShip(unitTypeId: number): number {
+  if (unitTypeId === UNITS.FRIGATE) return 6;
+  if (unitTypeId === UNITS.HUKER_SHIP) return 4;
+  return 0;
+}
+
 export class ShipEntity {
   readonly id: number;
   readonly ownerId: number;
   readonly unitTypeId: number;
   readonly name: string;
   readonly capacity = 120;
+  readonly troopCapacity: number;
   readonly maxHp: number;
   hp: number;
 
@@ -27,6 +34,7 @@ export class ShipEntity {
   actionCode: number = UNIT_ACTION_CODE.IDLE;
 
   readonly cargo = new Map<number, number>();
+  readonly embarkedSoldiers: EmbarkedSoldierData[] = [];
   tradeRoute: TradeRouteConfig | null = null;
   routeStopIndex = 0;
   tradeWaitTicks = 0;
@@ -65,6 +73,7 @@ export class ShipEntity {
     this.name = name;
     this.x = startX;
     this.y = startY;
+    this.troopCapacity = defaultTroopCapacityForShip(unitTypeId);
     this.maxHp = defaultMaxHpForShip(unitTypeId);
     this.hp = this.maxHp;
   }
@@ -159,6 +168,9 @@ export class ShipEntity {
         ? { enabled: this.tradeRoute.enabled, stops: this.tradeRoute.stops.map((s) => ({ ...s })) }
         : null,
       ...(this.repairing ? { repairing: true, repairProgress } : {}),
+      ...(this.troopCapacity > 0
+        ? { embarkedCount: this.embarkedSoldiers.length, troopCapacity: this.troopCapacity }
+        : {}),
     };
   }
 
@@ -169,7 +181,7 @@ export class ShipEntity {
     out[offset + 3] = this.y;
     out[offset + 4] = this.facingDeg;
     out[offset + 5] = this.actionCode;
-    out[offset + 6] = this.getTotalCargo() > 0 ? 1 : 0;
+    out[offset + 6] = this.getTotalCargo() > 0 || this.embarkedSoldiers.length > 0 ? 1 : 0;
   }
 
   private beginNextSegment(): void {
@@ -209,6 +221,9 @@ export class ShipEntity {
       state: this.state,
       actionCode: this.actionCode,
       cargo: cargoObj,
+      ...(this.embarkedSoldiers.length > 0
+        ? { embarkedSoldiers: this.embarkedSoldiers.map((s) => ({ ...s })) }
+        : {}),
       tradeRoute: this.tradeRoute
         ? { enabled: this.tradeRoute.enabled, stops: this.tradeRoute.stops.map((s) => ({ ...s })) }
         : null,
@@ -257,6 +272,9 @@ export class ShipEntity {
     for (const [key, amt] of Object.entries(saved.cargo)) {
       const resId = Number.parseInt(key, 10);
       if (Number.isFinite(resId) && amt > 0) ship.cargo.set(resId, amt);
+    }
+    if (saved.embarkedSoldiers) {
+      for (const s of saved.embarkedSoldiers) ship.embarkedSoldiers.push({ ...s });
     }
     ship.tradeRoute = saved.tradeRoute
       ? { enabled: saved.tradeRoute.enabled, stops: saved.tradeRoute.stops.map((s) => ({ ...s })) }

@@ -88,9 +88,17 @@ export interface CombatContext {
   buildings: ReadonlyMap<number, BuildingInstanceData>;
   diplomacy: DiplomacyManager;
   prng: SeededPRNG;
+  armyStance?: import('../../shared/types').ArmyStance;
   getWallet: (ownerId: number) => PlayerWallet | undefined;
   onBuildingDamaged?: (building: BuildingInstanceData) => void;
   onBuildingDestroyed?: (building: BuildingInstanceData) => void;
+  onGroundAutoAdvance?: (
+    unit: GroundUnitEntity,
+    targetX: number,
+    targetY: number,
+    targetUnitId?: number,
+    targetBuildingId?: number,
+  ) => void;
 }
 
 /**
@@ -209,7 +217,7 @@ export class CombatManager {
 
     // 2. Coastal defense towers (WOODEN_TOWER, LOOKOUT)
     for (const b of ctx.buildings.values()) {
-      if (b.ownerId <= 0) continue;
+      if (b.ownerId <= 0 || b.underConstruction) continue;
       const weapon = getBuildingWeapon(b.buildingId);
       if (!weapon) continue;
 
@@ -614,6 +622,65 @@ export class CombatManager {
         } else {
           unit.targetBuildingId = 0;
           ctx.onBuildingDestroyed?.(targetBuilding);
+        }
+        continue;
+      }
+
+      // 3. Autonomous stance engagement (defend: intercept nearby enemies; attack: seek enemies & hostile structures)
+      if (
+        unit.state === 'IDLE' &&
+        ctx.onGroundAutoAdvance &&
+        ctx.tick % 16 === 0
+      ) {
+        const stance = unit.ownerId === FACTIONS.PLAYER ? (ctx.armyStance ?? 'defend') : 'defend';
+        if (stance === 'hold') continue;
+
+        const searchRadius = stance === 'attack' ? 38 : 10;
+        let nearEnemy: GroundUnitEntity | null = null;
+        let nearEnemyDist = searchRadius;
+        for (const cand of groundUnits.values()) {
+          if (cand.ownerId === unit.ownerId) continue;
+          if (!ctx.diplomacy.areEnemies(unit.ownerId, cand.ownerId)) continue;
+          const d = Math.hypot(cand.x - unit.x, cand.y - unit.y);
+          if (d <= nearEnemyDist) {
+            nearEnemyDist = d;
+            nearEnemy = cand;
+          }
+        }
+        if (nearEnemy) {
+          ctx.onGroundAutoAdvance(unit, Math.round(nearEnemy.x), Math.round(nearEnemy.y), nearEnemy.id, undefined);
+          continue;
+        }
+
+        if (stance === 'attack') {
+          let nearB: BuildingInstanceData | null = null;
+          let bestScore = Infinity;
+          for (const b of ctx.buildings.values()) {
+            if (b.ownerId <= 0 || b.ownerId === unit.ownerId || (b.maxHp ?? 0) <= 0) continue;
+            if (!ctx.diplomacy.areEnemies(unit.ownerId, b.ownerId)) continue;
+            const d = distanceToFootprint(unit.x, unit.y, b);
+            if (d > searchRadius) continue;
+            const priorityPenalty =
+              b.buildingId === BUILDINGS.WOODEN_TOWER || b.buildingId === BUILDINGS.BARRACKS
+                ? -6
+                : b.buildingId === BUILDINGS.WAREHOUSE
+                  ? -4
+                  : 0;
+            const score = d + priorityPenalty;
+            if (score < bestScore) {
+              bestScore = score;
+              nearB = b;
+            }
+          }
+          if (nearB) {
+            ctx.onGroundAutoAdvance(
+              unit,
+              Math.floor(nearB.x + nearB.sizeX * 0.5),
+              Math.floor(nearB.y + nearB.sizeY * 0.5),
+              undefined,
+              nearB.id,
+            );
+          }
         }
       }
     }
