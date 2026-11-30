@@ -62,8 +62,77 @@ export const BUILDING_DE_NAMES: Record<number, string> = {
   [BUILDINGS.BREWERY]: 'Brauerei',
   [BUILDINGS.HOP_FIELD]: 'Hopfenfeld',
   [BUILDINGS.STONE_DEPOSIT]: 'Steinvorkommen',
+  [BUILDINGS.BARRIER]: 'Palisade',
+  [BUILDINGS.AMBIENT]: 'Landschaftsobjekt',
   [BUILDINGS.SALINE]: 'Saline',
   [BUILDINGS.PUBLIC_BATH]: 'Badehaus',
+};
+
+export const BUILDING_DE_TOOLTIPS: Record<number, string> = {
+  [BUILDINGS.WAREHOUSE]: 'Errichtet ein Kontor an der Küste, beansprucht Inselland und lagert Siedlungswaren.',
+  [BUILDINGS.STORAGE]: 'Vergrößert das Lager, erweitert den Siedlungsbereich und stellt Marktkarren bereit.',
+  [BUILDINGS.RESIDENTIAL]: 'Bietet Wohnraum für Eure Einwohner und steigt bei guter Versorgung auf.',
+  [BUILDINGS.MAIN_SQUARE]: 'Versorgt Einwohner mit Gütern und deckt das Bedürfnis nach Gemeinschaft.',
+  [BUILDINGS.PAVILION]: 'Erfüllt das religiöse Bedürfnis Eurer Matrosen und Siedler.',
+  [BUILDINGS.SIGNAL_FIRE]: 'Ermöglicht den automatischen Handel mit dem Freihändler an Eurem Kontor.',
+  [BUILDINGS.WEAVER]: 'Verarbeitet Wolle zu Textilien.',
+  [BUILDINGS.LUMBERJACK]: 'Fällt umliegende Bäume und sägt daraus Bretter.',
+  [BUILDINGS.HUNTER]: 'Jagt Wildtiere im Wald und produziert Nahrung.',
+  [BUILDINGS.SETTLER_RUIN]: 'Verfallenes Wohnhaus nach einem Brand oder einer Epidemie.',
+  [BUILDINGS.FISHER]: 'Fängt Fische im Küstengewässer und produziert Nahrung.',
+  [BUILDINGS.BOAT_BUILDER]: 'Baut Boote und Schiffe an der Küste und repariert beschädigte Schiffe.',
+  [BUILDINGS.LOOKOUT]: 'Erweitert den eigenen Siedlungsbereich ins Landesinnere.',
+  [BUILDINGS.TRAIL]: 'Verbindet Betriebe und Häuser für den Warentransport durch Marktkarren.',
+  [BUILDINGS.TREE]: 'Liefert Bauholz und wächst automatisch nach.',
+  [BUILDINGS.PASTURE]: 'Züchtet Schafe und liefert Wolle für den Weber (benötigt Farm in Reichweite).',
+  [BUILDINGS.POTATO_FIELD]: 'Erntet Kartoffeln zur Nahrungsversorgung (benötigt Farm in Reichweite).',
+  [BUILDINGS.FARM]: 'Bewirtschaftet umliegende Felder und Weiden mit Landwirten.',
+  [BUILDINGS.VILLAGE_SCHOOL]: 'Versorgt Pioniere und Siedler mit Bildung.',
+  [BUILDINGS.SUGARCANE_FIELD]: 'Baut Zuckerrohr für die Brennerei an (benötigt Farm in Reichweite).',
+  [BUILDINGS.CLAY_DEPOSIT]: 'Natürliches Lehmvorkommen für den Bau einer Lehmgrube.',
+  [BUILDINGS.BRICKYARD]: 'Brennt Rohlehm aus der Lehmgrube zu Ziegeln.',
+  [BUILDINGS.CLAY_PIT]: 'Gewinnt Rohlehm direkt auf einem Lehmvorkommen.',
+  [BUILDINGS.DISTILLERY]: 'Verarbeitet Zuckerrohr zu Spirituosen.',
+  [BUILDINGS.MINE]: 'Fördert Eisenerz direkt aus einem Bergvorkommen.',
+  [BUILDINGS.SMELTERY]: 'Schmilzt Eisenerz mit Holzkohle zu Eisenbarren.',
+  [BUILDINGS.TOOLMAKER]: 'Schmiedet aus Eisenbarren und Holzkohle dringend benötigte Werkzeuge.',
+  [BUILDINGS.CHARCOAL_BURNER]: 'Verkohlt Bretter zu Holzkohle für Schmelzen und Schmieden.',
+  [BUILDINGS.TAVERN]: 'Sorgt für Geselligkeit bei Siedlern und Bürgern.',
+  [BUILDINGS.FISH_DEPOSIT]: 'Fischreiche Küstenstelle für Fischerhütten.',
+  [BUILDINGS.MOUNTAIN]: 'Erzreiches Bergmassiv als Bauplatz für eine Eisenmine.',
+  [BUILDINGS.SALT_PONDS]: 'Gewinnt Salz durch Verdunstung an der Meeresküste.',
+  [BUILDINGS.TOBACCO_FIELD]: 'Baut Tabakpflanzen an (benötigt Farm in Reichweite).',
+  [BUILDINGS.TOBACCONIST]: 'Verarbeitet Tabak zu Tabakwaren für Siedler und Bürger.',
+  [BUILDINGS.CATTLE_RUN]: 'Züchtet Rinder für die Fleischerei (benötigt Farm in Reichweite).',
+  [BUILDINGS.PIGSTY]: 'Züchtet Schweine für die Fleischerei (benötigt Farm in Reichweite).',
+  [BUILDINGS.HERBARY]: 'Züchtet Heilkräuter gegen Krankheiten (benötigt Farm in Reichweite).',
+  [BUILDINGS.BUTCHERY]: 'Verarbeitet Rinder oder Schweine zu hochwertiger Nahrung.',
+  [BUILDINGS.DOCTOR]: 'Heilt Pest- und Krankheitsausbrüche mithilfe von Heilkräutern.',
+  [BUILDINGS.GRAVEL_PATH]: 'Befestigte Straße für schnellen Warentransport.',
+  [BUILDINGS.WOODEN_TOWER]: 'Verteidigt Eure Küste und Schiffe mit Kanonenbeschuss.',
+  [BUILDINGS.FIRE_STATION]: 'Schickt Löschtrupps aus, um Brände in der Siedlung zu löschen.',
+  [BUILDINGS.CORN_FIELD]: 'Baut Getreide für die Windmühle an (benötigt Farm in Reichweite).',
+  [BUILDINGS.WINDMILL]: 'Mahlt Korn aus der Farm zu feinem Mehl.',
+  [BUILDINGS.BAKERY]: 'Backt aus Mehl Nahrung für größere Städte.',
+  [BUILDINGS.SPICE_FIELD]: 'Baut exotische Gewürze an (benötigt Farm in Reichweite).',
+  [BUILDINGS.BLENDER]: 'Mischt Gewürze zu edler Speisewürze.',
+  [BUILDINGS.BARRACKS]: 'Rekrutiert Schwertkämpfer zur Verteidigung und Eroberung an Land.',
+  [BUILDINGS.STONE_PIT]: 'Bricht Rohstein direkt auf einem Steinvorkommen ab.',
+  [BUILDINGS.STONEMASON]: 'Behaut Bruchstein zu feinen Mauersteinen und Ziegeln.',
+  [BUILDINGS.COCOA_FIELD]: 'Baut Kakaobohnen für die Konditorei an (benötigt Farm in Reichweite).',
+  [BUILDINGS.VINEYARD]: 'Baut Weintrauben für die Kelterei an (benötigt Farm in Reichweite).',
+  [BUILDINGS.ALVEARIES]: 'Hält Bienen für Honigwaben (benötigt Farm in Reichweite).',
+  [BUILDINGS.PASTRY_SHOP]: 'Stellt feine Süßwaren aus Kakao und Honig für Kaufleute her.',
+  [BUILDINGS.WINERY]: 'Keltert edlen Wein aus Trauben.',
+  [BUILDINGS.WEAPONSMITH]: 'Schmiedet Schwerter aus Eisenbarren und Holzkohle.',
+  [BUILDINGS.CANNON_FOUNDRY]: 'Gießt schwere Kanonen für Kriegsschiffe und Verteidigungstürme.',
+  [BUILDINGS.BREWERY]: 'Braut aus Hopfen erfrischendes Bier.',
+  [BUILDINGS.HOP_FIELD]: 'Baut Hopfen für die Brauerei an (benötigt Farm in Reichweite).',
+  [BUILDINGS.STONE_DEPOSIT]: 'Natürliches Steinvorkommen für einen Steinbruch.',
+  [BUILDINGS.BARRIER]: 'Schützt Siedlungen mit einer Verteidigungspalisade.',
+  [BUILDINGS.AMBIENT]: 'Dekoratives Landschaftsobjekt auf der Insel.',
+  [BUILDINGS.SALINE]: 'Siedet aus Sole und Holzkohle reines Salz.',
+  [BUILDINGS.PUBLIC_BATH]: 'Fördert die Hygiene und Zufriedenheit in großen Siedlungen.',
 };
 
 export const RESOURCE_DE_NAMES: Record<number, string> = {
@@ -136,6 +205,12 @@ export function getGermanBuildingName(
   if (!def) return `Gebäude #${buildingId}`;
   if (typeof def.name === 'string') return def.name;
   return def.name[level] ?? Object.values(def.name)[0] ?? `Gebäude #${buildingId}`;
+}
+
+export function getGermanBuildingTooltip(buildingId: number, gameData?: GameData): string | null {
+  const de = BUILDING_DE_TOOLTIPS[buildingId];
+  if (de) return de;
+  return gameData?.buildings[buildingId]?.tooltipText ?? null;
 }
 
 export function getGermanResourceName(resId: number, gameData?: GameData): string {

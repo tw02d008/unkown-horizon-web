@@ -291,6 +291,7 @@ async function bootstrap(): Promise<void> {
     const mapData = currentMap?.id === entry.id ? currentMap : await loadMapByEntry(entry);
     currentMap = mapData;
     hud.setSelectedMap(entry.id);
+    startOverlay.syncSelections(entry.id, activeScenarioId);
     worldMirror = new WorldMirror(mapData, rawGameData);
     viewSync.clear();
     unitsDirty = false;
@@ -393,6 +394,7 @@ async function bootstrap(): Promise<void> {
             resourceBar.showMessage('Kein gespeicherter Spielstand in IndexedDB gefunden.', true);
             return;
           }
+          startOverlay.hide();
           return importSnapshotIntoWorker(snap, 'Spielstand aus IndexedDB');
         })
         .catch((err: unknown) => {
@@ -408,6 +410,7 @@ async function bootstrap(): Promise<void> {
     onImportJson: (jsonText) => {
       try {
         const snap = parseImportedSnapshot(jsonText);
+        startOverlay.hide();
         importSnapshotIntoWorker(snap, 'JSON-Spielstand').catch((err: unknown) => {
           resourceBar.showMessage(err instanceof Error ? err.message : 'Import fehlgeschlagen.', true);
         });

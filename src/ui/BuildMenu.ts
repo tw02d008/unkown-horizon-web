@@ -1,4 +1,5 @@
 import { BUILDINGS } from '../shared/constants';
+import { getGermanBuildingTooltip } from '../shared/deNames';
 import type { GameData } from '../shared/types';
 
 export type ActiveTool =
@@ -216,7 +217,8 @@ export class BuildMenu {
         if (def.tool.kind === 'build' && this.gameData) {
           const bDef = this.gameData.buildings[def.tool.buildingId];
           if (bDef) {
-            const desc = bDef.tooltipText ? ` | ${bDef.tooltipText}` : '';
+            const tooltipDe = getGermanBuildingTooltip(def.tool.buildingId, this.gameData);
+            const desc = tooltipDe ? ` | ${tooltipDe}` : '';
             const upkeep = bDef.cost > 0 ? ` · Unterhalt: ${bDef.cost * 2} G/Min` : '';
             detail = `${def.label} (${bDef.sizeX}×${bDef.sizeY}) — ${def.costHint}${upkeep}${desc}`;
           }

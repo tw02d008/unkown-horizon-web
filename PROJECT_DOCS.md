@@ -252,6 +252,10 @@
    - **SQLite-Kachelrotation (`(tileRot + 270) % 360`):** Wie bei Straßen besitzen die `.sqlite`-Terrain-Rotationen (`ts_grass-beach0`, `ts_beach-shallow0`, `ts_shallow-deep0`) in `uh-original` einen `+90°`-Versatz gegenüber `IsoMath`; das `-90°`-Mapping in `MapRenderer.ts` verbindet alle Insel- und Binnenseeküsten nahtlos ohne Zickzack-Stufen.
    - **Getrennte Küstenschicht & Binnenseen:** `coastTilemap` (`BEACH_SHALLOW`) liegt in einem eigenen `coast`-Layer mit `COAST_FEATHER_FRAG` (weicher Sand-zu-Wasser-Alphaübergang ohne dunklen Backdrop-Bleed), und `buildCoastalDistanceField` isoliert per Außenrand-BFS offene Meeresküsten (`oceanFactor = 1`) von ruhigen Binnenseen (`oceanFactor = 0`, ohne helle Brandung).
    - **Sub-Pixel-Animation:** `roundPixels: false` in `app.init()` und auf Vegetations-/Schiffs-Sprites verhindert `1px`-Treppensprünge beim leichten Baum-Windwiegen (`skew.x`/`rotation`) und Schiffs-Wippen.
+15. **Entschlacktes In-Game-HUD, Untermenü & Vollständige Deutsche Lokalisierung (`index.html`, `StartOverlay.ts`, `deNames.ts`, `BuildMenu.ts`):**
+   - **Fokussierte Top-Bar (`#hud`):** Zeigt während des Spielens ausschließlich Spielressourcen, Warn-Pills (`🔥`/`☣`), Spielfenster (`Bilanz`, `Szenario`, `Diplomatie`), Zeitraffer (`⏸`/`1×`/`2×`/`4×`), Kamera (`Q`/`E`/Zoom) und `☰ Menü`.
+   - **Verwaltungs-Untermenü (`#start-overlay`):** Bündelt Karten- & Szenarioauswahl, IndexedDB-Speichern/Laden, JSON-Export/Import, Grafik-Qualität, Ton-Umschaltung und technischen Map-/Tick-Status (`#hud-status`); schließbar per `✕ Weiter`, `Esc` oder Klick außerhalb des Dialogs.
+   - **Deutsche Gebäude-Erklärungen (`deNames.ts`):** `BUILDING_DE_TOOLTIPS` und `getGermanBuildingTooltip()` übersetzen sämtliche `BUILDINGS`-Tooltips vollständig ins Deutsche (verifiziert durch `tests/build-system.test.ts`).
 
 ---
 

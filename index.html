@@ -83,6 +83,12 @@
         background: #2c4b6e;
         border-color: #f4d35e;
       }
+      .hud-divider {
+        width: 1px;
+        height: 18px;
+        background: rgba(224, 225, 221, 0.22);
+        margin: 0 2px;
+      }
       #build-toast {
         position: fixed;
         top: var(--hud-bottom, 126px);
@@ -97,7 +103,7 @@
         opacity: 0;
         transition: opacity 0.2s ease;
         pointer-events: none;
-        z-index: 15;
+        z-index: 40;
       }
       #build-toast[data-kind='error'] {
         border-color: rgba(238, 68, 68, 0.75);
@@ -431,25 +437,62 @@
         z-index: 30;
       }
       .start-modal {
-        width: min(440px, 92vw);
+        width: min(500px, 94vw);
+        max-height: 90dvh;
+        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 12px;
-        padding: 20px 22px;
+        padding: 18px 20px;
         background: rgba(13, 27, 42, 0.96);
         border: 1px solid rgba(244, 211, 94, 0.4);
         border-radius: 12px;
         box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+      }
+      .start-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
       }
       .start-modal h1 {
         margin: 0;
         font-size: 20px;
         color: #f4d35e;
       }
+      .start-close-btn {
+        background: #1b263b;
+        color: #cbd5e1;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .start-close-btn:hover {
+        background: #273755;
+        color: #fff;
+      }
       .start-sub {
         margin: 0;
         font-size: 12px;
         color: #cbd5e1;
+      }
+      .start-section {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: rgba(27, 38, 59, 0.52);
+        border: 1px solid rgba(224, 225, 221, 0.14);
+      }
+      .start-section-title {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #f4d35e;
       }
       .start-field {
         display: flex;
@@ -457,7 +500,8 @@
         gap: 4px;
         font-size: 12px;
       }
-      .start-field select {
+      .start-field select,
+      .start-row select {
         background: #1b263b;
         color: #e0e1dd;
         border: 1px solid rgba(224, 225, 221, 0.28);
@@ -465,11 +509,24 @@
         padding: 6px 8px;
         font-size: 12px;
       }
+      .start-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        font-size: 12px;
+      }
       .start-actions {
         display: flex;
         gap: 8px;
         flex-wrap: wrap;
-        margin-top: 4px;
+        margin-top: 2px;
+      }
+      .start-grid-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
       }
       .start-primary {
         flex: 1;
@@ -490,9 +547,20 @@
         color: #e0e1dd;
         border: 1px solid rgba(224, 225, 221, 0.28);
         border-radius: 6px;
-        padding: 8px 12px;
+        padding: 7px 10px;
         font-size: 12px;
         cursor: pointer;
+      }
+      .start-secondary:hover {
+        background: #273755;
+      }
+      .start-secondary.active {
+        background: #2c4b6e;
+        border-color: #f4d35e;
+      }
+      .start-status-line {
+        font-size: 11px;
+        color: #cbd5e1;
       }
       .start-hints {
         font-size: 11px;
@@ -528,9 +596,6 @@
     <div id="app"></div>
     <div id="hud">
       <div class="hud-group">
-        <span id="hud-status">Unknown Horizons Web — Initialisiere...</span>
-      </div>
-      <div class="hud-group">
         <span class="res-pill">Gold:<strong id="res-gold">0</strong></span>
         <span class="res-pill">Bretter:<strong id="res-boards">0</strong></span>
         <span class="res-pill">Ziegel:<strong id="res-bricks">0</strong></span>
@@ -542,31 +607,20 @@
         <span id="res-plague" class="res-pill plague-pill" title="Pestausbruch (Klick: Kamera zum Haus)">☣ 0</span>
       </div>
       <div class="hud-group">
-        <button id="btn-main-menu" type="button" title="Start- &amp; Szenario-Menü">☰ Menü</button>
-        <button id="btn-stats" type="button" title="Wirtschafts-Bilanz & Engpässe (K)">📊 Bilanz</button>
-        <button id="btn-scenario" type="button" title="Szenario-Aufgaben & Logbuch (J)">📜 Szenario</button>
-        <button id="btn-diplomacy" type="button" title="Diplomatie & Fraktionen (U)">⚖ Diplomatie</button>
-        <button id="btn-audio" type="button" class="active" title="Audio Stummschaltung (M)">🔊 Ton</button>
-        <button id="btn-save-idb" type="button" title="Spielstand lokal in IndexedDB speichern">💾 Speichern</button>
-        <button id="btn-load-idb" type="button" title="Spielstand aus IndexedDB laden">📂 Laden</button>
-        <button id="btn-export-json" type="button" title="Spielstand als .json exportieren">⬇ JSON</button>
-        <button id="btn-import-json" type="button" title="Spielstand-.json importieren">⬆ JSON</button>
-        <input id="import-file-input" type="file" accept=".json,application/json" style="display: none" />
-        <button id="speed-0" data-speed="0" type="button" title="Pause">⏸</button>
-        <button id="speed-1" data-speed="1" type="button" class="active" title="Normal (16 TPS)">1×</button>
-        <button id="speed-2" data-speed="2" type="button" title="Schnell">2×</button>
-        <button id="speed-4" data-speed="4" type="button" title="Sehr schnell">4×</button>
-        <label for="map-select">Karte:</label>
-        <select id="map-select"></select>
-        <label for="graphics-quality">Grafik:</label>
-        <select id="graphics-quality" title="Grafik-Qualität (Wasser-Shader, Wolkenschatten, Glow)">
-          <option value="high">Hoch</option>
-          <option value="medium">Mittel</option>
-          <option value="low">Niedrig</option>
-        </select>
+        <button id="btn-stats" type="button" title="Wirtschafts-Bilanz &amp; Engpässe (K)">📊 Bilanz</button>
+        <button id="btn-scenario" type="button" title="Szenario-Aufgaben &amp; Logbuch (J)">📜 Szenario</button>
+        <button id="btn-diplomacy" type="button" title="Diplomatie &amp; Fraktionen (U)">⚖ Diplomatie</button>
+        <span class="hud-divider" aria-hidden="true"></span>
+        <button id="speed-0" data-speed="0" type="button" title="Pause (Space)">⏸</button>
+        <button id="speed-1" data-speed="1" type="button" class="active" title="Normal (1)">1×</button>
+        <button id="speed-2" data-speed="2" type="button" title="Schnell (2)">2×</button>
+        <button id="speed-4" data-speed="4" type="button" title="Sehr schnell (3)">4×</button>
+        <span class="hud-divider" aria-hidden="true"></span>
         <button id="btn-rotate-left" type="button" title="Kamera links drehen (Q)">⟲ Q</button>
         <button id="btn-rotate-right" type="button" title="Kamera rechts drehen (E)">⟳ E</button>
         <span id="hud-camera">45° · 1.00×</span>
+        <span class="hud-divider" aria-hidden="true"></span>
+        <button id="btn-main-menu" type="button" title="Spiel-, Speicher- &amp; Einstellungsmenü (Esc)">☰ Menü</button>
       </div>
     </div>
     <div id="build-toast"></div>
@@ -665,22 +719,70 @@
     </div>
     <div id="start-overlay">
       <div class="start-modal">
-        <h1>Unknown Horizons</h1>
-        <p class="start-sub">Deterministische Aufbaustrategie im Browser · WebGL &amp; Web Worker</p>
-        <div class="start-field">
-          <label for="start-map-select">Karte wählen</label>
-          <select id="start-map-select"></select>
+        <div class="start-header">
+          <div>
+            <h1>Unknown Horizons</h1>
+            <p class="start-sub">Spiel-, Speicher- &amp; Einstellungsmenü</p>
+          </div>
+          <button id="btn-menu-close" type="button" class="start-close-btn" style="display: none" title="Menü schließen (Esc)">
+            ✕ Weiter
+          </button>
         </div>
-        <div class="start-field">
-          <label for="start-scenario-select">Modus / Szenario</label>
-          <select id="start-scenario-select"></select>
+
+        <div class="start-section">
+          <div class="start-section-title">Spiel &amp; Welt</div>
+          <div class="start-field">
+            <label for="start-map-select">Karte wählen</label>
+            <select id="start-map-select"></select>
+          </div>
+          <div class="start-field">
+            <label for="start-scenario-select">Modus / Szenario</label>
+            <select id="start-scenario-select"></select>
+          </div>
+          <div class="start-actions">
+            <button id="btn-start-play" type="button" class="start-primary">▶ Spiel starten</button>
+            <button id="btn-start-load" type="button" class="start-secondary" style="display: none">📂 Letzten Stand laden</button>
+          </div>
         </div>
-        <div class="start-actions">
-          <button id="btn-start-play" type="button" class="start-primary">▶ Spiel starten</button>
-          <button id="btn-start-load" type="button" class="start-secondary" style="display: none">📂 Letzten Stand laden</button>
+
+        <div class="start-section">
+          <div class="start-section-title">Spielstand &amp; Export</div>
+          <div class="start-grid-actions">
+            <button id="btn-save-idb" type="button" class="start-secondary" title="Spielstand lokal in IndexedDB speichern">
+              💾 Speichern
+            </button>
+            <button id="btn-load-idb" type="button" class="start-secondary" title="Spielstand aus IndexedDB laden">
+              📂 Laden
+            </button>
+            <button id="btn-export-json" type="button" class="start-secondary" title="Spielstand als .json exportieren">
+              ⬇ JSON exportieren
+            </button>
+            <button id="btn-import-json" type="button" class="start-secondary" title="Spielstand-.json importieren">
+              ⬆ JSON importieren
+            </button>
+          </div>
+          <input id="import-file-input" type="file" accept=".json,application/json" style="display: none" />
         </div>
+
+        <div class="start-section">
+          <div class="start-section-title">Einstellungen &amp; System</div>
+          <div class="start-row">
+            <label for="graphics-quality">Grafik-Qualität (Shader &amp; Glow)</label>
+            <select id="graphics-quality" title="Grafik-Qualität (Wasser-Shader, Wolkenschatten, Glow)">
+              <option value="high">Hoch</option>
+              <option value="medium">Mittel</option>
+              <option value="low">Niedrig</option>
+            </select>
+          </div>
+          <div class="start-row">
+            <span>Sound &amp; Effekte (Taste M)</span>
+            <button id="btn-audio" type="button" class="start-secondary active" title="Audio Stummschaltung (M)">🔊 Ton</button>
+          </div>
+          <div class="start-status-line" id="hud-status">Unknown Horizons Web — Initialisiere...</div>
+        </div>
+
         <div class="start-hints">
-          <strong>Steuerung:</strong> Linksklick auf Wasser/Insel oder Minimap navigiert, Rechtklick schickt Schiffe,
+          <strong>Steuerung:</strong> Linksklick auf Wasser/Insel oder Minimap navigiert, Rechtsklick schickt Schiffe,
           <strong>WASD</strong> Kamera, <strong>Q/E</strong> Drehen, <strong>B</strong> Baumenü, <strong>K/J/U</strong> Panels.
         </div>
       </div>

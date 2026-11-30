@@ -15,6 +15,7 @@ export class StartOverlay {
   private readonly scenSel = document.getElementById('start-scenario-select') as HTMLSelectElement | null;
   private readonly startBtn = document.getElementById('btn-start-play') as HTMLButtonElement | null;
   private readonly loadBtn = document.getElementById('btn-start-load') as HTMLButtonElement | null;
+  private readonly closeBtn = document.getElementById('btn-menu-close') as HTMLButtonElement | null;
   private readonly openMenuBtn = document.getElementById('btn-main-menu') as HTMLButtonElement | null;
   private visible = true;
   private hasPlayed = false;
@@ -69,6 +70,18 @@ export class StartOverlay {
       };
     }
 
+    if (this.closeBtn) {
+      this.closeBtn.onclick = () => this.hide();
+    }
+
+    if (this.root) {
+      this.root.onclick = (e) => {
+        if (this.hasPlayed && e.target === this.root) {
+          this.hide();
+        }
+      };
+    }
+
     if (this.openMenuBtn) {
       this.openMenuBtn.onclick = () => {
         if (this.visible) this.hide();
@@ -93,8 +106,10 @@ export class StartOverlay {
   show(): void {
     this.visible = true;
     if (this.root) this.root.style.display = 'flex';
+    if (this.openMenuBtn) this.openMenuBtn.classList.add('active');
+    if (this.closeBtn) this.closeBtn.style.display = this.hasPlayed ? 'inline-block' : 'none';
     if (this.startBtn) {
-      this.startBtn.textContent = this.hasPlayed ? '▶ Spiel anwenden / fortsetzen' : '▶ Spiel starten';
+      this.startBtn.textContent = this.hasPlayed ? '▶ Anwenden / Fortsetzen' : '▶ Spiel starten';
     }
   }
 
@@ -102,5 +117,6 @@ export class StartOverlay {
     this.visible = false;
     this.hasPlayed = true;
     if (this.root) this.root.style.display = 'none';
+    if (this.openMenuBtn) this.openMenuBtn.classList.remove('active');
   }
 }

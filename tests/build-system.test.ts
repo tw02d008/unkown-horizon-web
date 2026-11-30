@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS, CAMERA_ROTATIONS, RES } from '../src/shared/constants';
+import { getGermanBuildingName, getGermanBuildingTooltip } from '../src/shared/deNames';
 import { getViewSpriteRotation } from '../src/render/iso/IsoMath';
 import { isGameData, isMapData } from '../src/shared/guards';
 import type { GameData, MapData } from '../src/shared/types';
@@ -169,5 +170,20 @@ describe('SimWorld build validation, settlement radius, and resource deduction',
     // Rotating camera by 90 deg (camRot=135, viewRot=225) swaps screen axes seamlessly
     expect(asTrail['bd']?.[getViewSpriteRotation(315, 135)]?.frames[0]).toContain('/ac/315/');
     expect(asTrail['ac']?.[getViewSpriteRotation(315, 135)]?.frames[0]).toContain('/ac/45/');
+  });
+
+  it('provides localized German names and tooltips for all buildable structures', () => {
+    const { gameData } = loadAssets();
+    for (const id of Object.values(BUILDINGS)) {
+      const def = gameData.buildings[id];
+      const deName = getGermanBuildingName(id, gameData);
+      const deTip = getGermanBuildingTooltip(id, gameData);
+      expect(deName.length).toBeGreaterThan(0);
+      expect(deTip).not.toBeNull();
+      expect((deTip ?? '').length).toBeGreaterThan(3);
+      if (def?.tooltipText) {
+        expect(deTip).not.toBe(def.tooltipText);
+      }
+    }
   });
 });
