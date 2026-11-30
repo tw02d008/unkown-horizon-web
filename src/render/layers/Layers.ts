@@ -5,6 +5,7 @@ export interface RenderLayers {
   root: Container;
   water: Container;
   waterTilemap: CompositeTilemap;
+  coastTilemap: CompositeTilemap;
   terrain: Container;
   terrainTilemap: CompositeTilemap;
   decal: Container;
@@ -17,7 +18,8 @@ export function createRenderLayers(): RenderLayers {
   const root = new Container({ label: 'world-root' });
   const water = new Container({ label: 'layer-water' });
   const waterTilemap = new CompositeTilemap();
-  water.addChild(waterTilemap);
+  const coastTilemap = new CompositeTilemap();
+  water.addChild(waterTilemap, coastTilemap);
 
   const terrain = new Container({ label: 'layer-terrain' });
   const terrainTilemap = new CompositeTilemap();
@@ -33,6 +35,7 @@ export function createRenderLayers(): RenderLayers {
     root,
     water,
     waterTilemap,
+    coastTilemap,
     terrain,
     terrainTilemap,
     decal,

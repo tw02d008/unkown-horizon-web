@@ -1,6 +1,6 @@
 import type { Application, Container } from 'pixi.js';
 import { Viewport } from 'pixi-viewport';
-import type { CameraRotation } from '../shared/constants';
+import { ASSET_SCALE, type CameraRotation } from '../shared/constants';
 import { gridToScreen, screenToGrid, stepCameraRotation, type IsoPoint } from './iso/IsoMath';
 
 /**
@@ -37,7 +37,8 @@ export class CameraController {
       .pinch()
       .wheel({ smooth: 5, trackpadPinch: true })
       .decelerate({ friction: 0.9 })
-      .clampZoom({ minScale: 0.25, maxScale: 2.0 });
+      .clampZoom({ minScale: 0.25 / ASSET_SCALE, maxScale: 2.0 });
+    this.viewport.setZoom(1 / ASSET_SCALE, true);
 
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
     this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
@@ -119,7 +120,7 @@ export class CameraController {
     if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) dx += 1;
 
     if (dx !== 0 || dy !== 0) {
-      const panSpeed = (650 / this.viewport.scaled) * dtSeconds;
+      const panSpeed = ((650 * ASSET_SCALE) / this.viewport.scaled) * dtSeconds;
       const c = this.viewport.center;
       this.viewport.moveCenter(c.x + dx * panSpeed, c.y + dy * panSpeed);
     }

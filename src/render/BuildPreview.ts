@@ -1,8 +1,8 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
-import { BUILDINGS, FACTIONS, TIER, type CameraRotation } from '../shared/constants';
+import { ASSET_SCALE, BUILDINGS, FACTIONS, TIER, TILE_HALF_HEIGHT, TILE_HALF_WIDTH, type CameraRotation } from '../shared/constants';
 import type { ActiveFireInfo, BuildingInstanceData, FlotsamView, GameData, GroundUnitSummary, ProjectileView, ShipSummary } from '../shared/types';
 import type { AssetLoader } from './AssetLoader';
-import type { InterpolatedUnitSlot } from './ViewSync';
+import type { InterpolatedProjectileSlot, InterpolatedUnitSlot } from './ViewSync';
 import { footprintScreenCenter, getViewSpriteRotation, gridToScreen, type IsoPoint } from './iso/IsoMath';
 
 export interface PreviewTileSpan {
@@ -48,7 +48,7 @@ export class BuildPreview {
   }
 
   updateCombatVisuals(
-    projectiles: readonly ProjectileView[],
+    projectiles: readonly (ProjectileView | InterpolatedProjectileSlot)[],
     flotsam: readonly FlotsamView[],
     ships: readonly ShipSummary[],
     unitSlots: readonly InterpolatedUnitSlot[],
@@ -63,23 +63,29 @@ export class BuildPreview {
       const f = flotsam[i];
       if (!f) continue;
       gridToScreen(f.x, f.y, camRotation, this.tempPt);
-      const bob = Math.sin(elapsedMs * 0.005 + f.id) * 2.5;
+      const bob = Math.sin(elapsedMs * 0.005 + f.id) * 2.5 * ASSET_SCALE;
+      const boxW = 12 * ASSET_SCALE;
+      const boxH = 8 * ASSET_SCALE;
       this.combatGfx
-        .rect(this.tempPt.x - 6, this.tempPt.y - 4 + bob, 12, 8)
+        .rect(this.tempPt.x - boxW * 0.5, this.tempPt.y - boxH * 0.5 + bob, boxW, boxH)
         .fill({ color: 0xa16207, alpha: 0.95 })
-        .stroke({ width: 1.5, color: 0xfde047, alpha: 0.9 });
+        .stroke({ width: 1.5 * ASSET_SCALE, color: 0xfde047, alpha: 0.9 });
     }
 
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
       if (!p) continue;
-      gridToScreen(p.x, p.y, camRotation, this.tempPt);
+      const px = 'interpX' in p ? p.interpX : p.x;
+      const py = 'interpY' in p ? p.interpY : p.y;
+      const rawArc = 'interpArc' in p ? p.interpArc : p.arcHeight;
+      gridToScreen(px, py, camRotation, this.tempPt);
+      const arc = rawArc * ASSET_SCALE;
       this.combatGfx
-        .ellipse(this.tempPt.x, this.tempPt.y + 2, 4, 2)
+        .ellipse(this.tempPt.x, this.tempPt.y + 2 * ASSET_SCALE, 4 * ASSET_SCALE, 2 * ASSET_SCALE)
         .fill({ color: 0x0f172a, alpha: 0.45 })
-        .circle(this.tempPt.x, this.tempPt.y - p.arcHeight, 3.5)
+        .circle(this.tempPt.x, this.tempPt.y - arc, 3.5 * ASSET_SCALE)
         .fill({ color: 0x1e293b, alpha: 1 })
-        .circle(this.tempPt.x - 1, this.tempPt.y - p.arcHeight - 1, 1.5)
+        .circle(this.tempPt.x - ASSET_SCALE, this.tempPt.y - arc - ASSET_SCALE, 1.5 * ASSET_SCALE)
         .fill({ color: 0xfbbf24, alpha: 0.9 });
     }
 
@@ -100,7 +106,7 @@ export class BuildPreview {
       gridToScreen(sx, sy, camRotation, this.tempPt);
       const ratio = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
       const fillCol = s.ownerId === FACTIONS.PIRATES ? 0xef4444 : s.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : 0x22c55e;
-      this.drawHpBar(this.tempPt.x, this.tempPt.y - 44, 32, ratio, fillCol);
+      this.drawHpBar(this.tempPt.x, this.tempPt.y - 44 * ASSET_SCALE, 32 * ASSET_SCALE, ratio, fillCol);
     }
 
     if (buildings) {
@@ -109,7 +115,7 @@ export class BuildPreview {
         footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
         const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));
         const fillCol = b.ownerId === FACTIONS.AI_OPPONENT ? 0xc084fc : b.ownerId === FACTIONS.PLAYER ? 0x22c55e : 0xf59e0b;
-        this.drawHpBar(this.tempPt.x, this.tempPt.y - 38, 36, ratio, fillCol);
+        this.drawHpBar(this.tempPt.x, this.tempPt.y - 38 * ASSET_SCALE, 36 * ASSET_SCALE, ratio, fillCol);
       }
     }
 
@@ -129,16 +135,18 @@ export class BuildPreview {
       gridToScreen(gx, gy, camRotation, this.tempPt);
       const ratio = gu.maxHp > 0 ? Math.max(0, Math.min(1, gu.hp / gu.maxHp)) : 0;
       const fillCol = gu.ownerId === FACTIONS.PLAYER ? 0x38bdf8 : 0xef4444;
-      this.drawHpBar(this.tempPt.x, this.tempPt.y - 34, 24, ratio, fillCol);
+      this.drawHpBar(this.tempPt.x, this.tempPt.y - 34 * ASSET_SCALE, 24 * ASSET_SCALE, ratio, fillCol);
     }
   }
 
   private drawHpBar(cx: number, topY: number, width: number, ratio: number, fillCol: number): void {
     const barX = cx - width * 0.5;
+    const h = 4 * ASSET_SCALE;
+    const pad = ASSET_SCALE;
     this.combatGfx
-      .rect(barX - 1, topY - 1, width + 2, 6)
+      .rect(barX - pad, topY - pad, width + pad * 2, h + pad * 2)
       .fill({ color: 0x0f172a, alpha: 0.85 })
-      .rect(barX, topY, width * ratio, 4)
+      .rect(barX, topY, width * ratio, h)
       .fill({ color: fillCol, alpha: 0.95 });
   }
 
@@ -158,9 +166,9 @@ export class BuildPreview {
       this.drawIsoRect(this.fireGfx, f.x, f.y, f.sizeX, f.sizeY, camRotation, 0xff5500, pulse);
       footprintScreenCenter(f.x, f.y, f.sizeX, f.sizeY, camRotation, this.tempPt);
       this.fireGfx
-        .circle(this.tempPt.x, this.tempPt.y - 26 - Math.sin(elapsedMs * 0.014 + i) * 4, 12)
+        .circle(this.tempPt.x, this.tempPt.y - (26 + Math.sin(elapsedMs * 0.014 + i) * 4) * ASSET_SCALE, 12 * ASSET_SCALE)
         .fill({ color: 0xff9900, alpha: 0.78 })
-        .circle(this.tempPt.x, this.tempPt.y - 24, 6)
+        .circle(this.tempPt.x, this.tempPt.y - 24 * ASSET_SCALE, 6 * ASSET_SCALE)
         .fill({ color: 0xffe066, alpha: 0.9 });
     }
 
@@ -169,11 +177,11 @@ export class BuildPreview {
       if (!p) continue;
       this.drawIsoRect(this.fireGfx, p.x, p.y, p.sizeX, p.sizeY, camRotation, 0x65a30d, pulse * 0.85);
       footprintScreenCenter(p.x, p.y, p.sizeX, p.sizeY, camRotation, this.tempPt);
-      const floatY = Math.sin(elapsedMs * 0.008 + i) * 4;
+      const floatY = Math.sin(elapsedMs * 0.008 + i) * 4 * ASSET_SCALE;
       this.fireGfx
-        .circle(this.tempPt.x - 5, this.tempPt.y - 24 + floatY, 7)
+        .circle(this.tempPt.x - 5 * ASSET_SCALE, this.tempPt.y - 24 * ASSET_SCALE + floatY, 7 * ASSET_SCALE)
         .fill({ color: 0x84cc16, alpha: 0.72 })
-        .circle(this.tempPt.x + 6, this.tempPt.y - 30 - floatY * 0.7, 5)
+        .circle(this.tempPt.x + 6 * ASSET_SCALE, this.tempPt.y - 30 * ASSET_SCALE - floatY * 0.7, 5 * ASSET_SCALE)
         .fill({ color: 0xbef264, alpha: 0.85 });
     }
   }
@@ -183,8 +191,8 @@ export class BuildPreview {
     if (x === null || y === null) return;
     gridToScreen(x, y, camRotation, this.tempPt);
     this.selectionGfx
-      .ellipse(this.tempPt.x, this.tempPt.y, 44, 22)
-      .stroke({ width: 2.5, color: 0xf4d35e, alpha: 0.9 });
+      .ellipse(this.tempPt.x, this.tempPt.y, 44 * ASSET_SCALE, 22 * ASSET_SCALE)
+      .stroke({ width: 2.5 * ASSET_SCALE, color: 0xf4d35e, alpha: 0.9 });
   }
 
   clearHover(): void {
@@ -208,8 +216,8 @@ export class BuildPreview {
     if (span.radius > 0) {
       footprintScreenCenter(span.x, span.y, span.sizeX, span.sizeY, camRotation, this.tempPt);
       this.footprintGfx
-        .ellipse(this.tempPt.x, this.tempPt.y, span.radius * 32, span.radius * 16)
-        .stroke({ width: 1.5, color: 0xf4d35e, alpha: 0.55 });
+        .ellipse(this.tempPt.x, this.tempPt.y, span.radius * TILE_HALF_WIDTH, span.radius * TILE_HALF_HEIGHT)
+        .stroke({ width: 1.5 * ASSET_SCALE, color: 0xf4d35e, alpha: 0.55 });
     }
 
     const def = this.gameData.buildings[buildingId];

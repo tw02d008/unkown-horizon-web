@@ -8,8 +8,10 @@ export const UNIT_ACTION_CODE = {
   WORK: 2,
 } as const;
 
-export const TILE_WIDTH = 64;
-export const TILE_HEIGHT = 32;
+export const ASSET_SCALE = 2;
+
+export const TILE_WIDTH = 64 * ASSET_SCALE;
+export const TILE_HEIGHT = 32 * ASSET_SCALE;
 export const TILE_HALF_WIDTH = TILE_WIDTH / 2;
 export const TILE_HALF_HEIGHT = TILE_HEIGHT / 2;
 

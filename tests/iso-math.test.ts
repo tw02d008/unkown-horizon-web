@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAMERA_ROTATIONS } from '../src/shared/constants';
+import { CAMERA_ROTATIONS, TILE_HALF_HEIGHT, TILE_HALF_WIDTH } from '../src/shared/constants';
 import {
   footprintScreenCenter,
   footprintToViewBounds,
@@ -13,8 +13,8 @@ describe('IsoMath', () => {
   it('matches the 2:1 projection formula at 45 degrees', () => {
     const out = { x: 0, y: 0 };
     gridToScreen(3, 1, 45, out);
-    expect(out.x).toBe((3 - 1) * 32);
-    expect(out.y).toBe((3 + 1) * 16);
+    expect(out.x).toBe((3 - 1) * TILE_HALF_WIDTH);
+    expect(out.y).toBe((3 + 1) * TILE_HALF_HEIGHT);
   });
 
   it('round-trips gridToScreen and screenToGrid across all 4 rotations', () => {
@@ -44,8 +44,8 @@ describe('IsoMath', () => {
       footprintScreenCenter(10, 20, 3, 5, rot, center);
       const expectedVx = (bounds.vx0 + bounds.vx1 - 1) * 0.5;
       const expectedVy = (bounds.vy0 + bounds.vy1 - 1) * 0.5;
-      expect(center.x).toBe((expectedVx - expectedVy) * 32);
-      expect(center.y).toBe((expectedVx + expectedVy) * 16);
+      expect(center.x).toBe((expectedVx - expectedVy) * TILE_HALF_WIDTH);
+      expect(center.y).toBe((expectedVx + expectedVy) * TILE_HALF_HEIGHT);
     }
   });
 });

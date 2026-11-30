@@ -8,7 +8,7 @@
 
 - **Aktiver Stand:** Meilenstein 13 abgeschlossen ✅ — bereit für **Meilenstein 14 (Deterministischer WebRTC-Lockstep-Multiplayer)**
 - **Abgeschlossen:** Meilenstein 1–9, QoL-Politur, Meilensteine 10–13 (Gebäude-Beschuss, Pest & Arzt, Kontor-Handelslimits, Tier 5 Aristokraten + Kaserne & Landkampf)
-- **Letzte Verifikation:** `tsc --noEmit` (0 Fehler), Vitest (`35/35` Tests über 16 Testsuiten grün), `vite build` + `verify:cf-limits` sauber, Live-Browser-Checks für zusammenhängende Straßen (`45°`/`135°`) sowie Kamera-Zoom (`45° · 1.73×`) & kompaktes Zoom-HUD (`760×480`, `0` Konsolenfehler).
+- **Letzte Verifikation:** `tsc --noEmit` (0 Fehler), Vitest (`39/39` Tests über 17 Testsuiten grün), `vite build` + `verify:cf-limits` sauber, Live-Browser-Checks für 2×-HD-Atlanten (`4096×4096`), Smooth-Ship-Heading, GLSL-Wasser-Shader mit Küstentiefe/Brandung, Wolkenschatten, Hafen-Glow und `#graphics-quality`-Toggle (`Hoch` ↔ `Niedrig`, `0` Konsolen-/WebGL-Fehler).
 - **Nächster Schritt:** Meilenstein 14 — Deterministischer WebRTC-Lockstep-Multiplayer.
 
 ---
@@ -164,6 +164,18 @@
   - `COOP`/`COEP`-Header in `public/_headers` (wird nach `dist/_headers` kopiert) + `Cache-Control` (`immutable` für `/assets/*`).
   - GitHub-Actions-Pipeline nutzt **Node.js 24 LTS** (`actions/checkout@v6`, `actions/setup-node@v6`, `actions/cache@v5`, `cloudflare/wrangler-action@v4`, passend zu `engines.node >= 24.0.0` und `@types/node` v24), baut/cached `public/assets` aus `uh-original`, führt `typecheck`, `test`, `build` & `verify:cf-limits` aus und lädt `dist/` auf `unknown-horizons-web` hoch.
 
+### Grafik-Remastering: HD-Pipeline, Smooth-Motion & GLSL-Shader (Abgeschlossen)
+- **AP 1 — HD-Pipeline & HiDPI (`constants.ts`, `scripts/build-assets.ts`, `CameraController.ts`, `BuildPreview.ts`, `main.ts`):**
+  - `ASSET_SCALE = 2` (`128×64 px` Kacheln), angepasste Viewport-Zoomgrenzen (`0.125×..2.0×`, Startzoom `0.50×`), gescalte UI-/Combat-Overlays sowie `autoDensity: true` / HiDPI-Canvas (`resolution <= 2`).
+  - `npm run build:assets` skaliert Sprites automatisch (primär `realesrgan-ncnn-vulkan`, garantierter Node-Fallback via `sharp` Lanczos3 + Unsharp-Masking), skaliert XML-Offsets falls vorhanden und packt `4096×4096` PNG-Atlanten mit Cloudflare-25-MiB-Prüfung (`src/sim/` unverändert).
+- **AP 2 — Smooth-Motion & prozedurale Mikro-Animation (`ViewSync.ts`, `AssetLoader.ts`, `MapRenderer.ts`):**
+  - Gedämpfte Kürzestbogen-Winkelinterpolation (`lerpAngleDeg` / `visualHeading`), Sub-Tick-Projektilinterpolation und dynamische Richtungsauflösung (`resolveClosestAngleKey` für `8`–`64+` Winkel) ohne per-Frame-Allokationen.
+  - Prozedurales Wellen-Wippen & Kurven-Neigung für Schiffe sowie Viewport-gecullter Wind-Sway (`skew.x`) für Bäume/Vegetation.
+- **AP 3 — GLSL-Wasser-Shader, Wolkenschatten & Glow (`WaterLayer.ts`, `AtmosphereLayer.ts`, `Layers.ts`, `Hud.ts`, `index.html`):**
+  - PixiJS v8 `Filter` auf `layers.water` mit welt-synchronisierten Doppel-Wellen, `uDepthTex`-Küstendistanzfeld (Türkis-Tiefenverlauf & animierte Brandung) und getrenntem `coastTilemap`-Sandübergang.
+  - Ziehende Wolkenschatten, warmes `ColorMatrixFilter`-Daylight-Grading, gepoolter additiver Feuer-/Schmiede-/Hafenlaternen-Glow mit `BlurFilter`-Bloom und live umschaltbarem `#graphics-quality`-Menü (`Niedrig / Mittel / Hoch`).
+- **Tests:** `tests/iso-math.test.ts` auf `TILE_HALF_WIDTH`/`TILE_HALF_HEIGHT` umgestellt + neue Suite `tests/render-motion.test.ts` (gesamt 17 Testsuiten / 39 Tests grün).
+
 ---
 
 ## 3. Roadmap & Ausführungsplan (Streng sequenziell)
@@ -234,6 +246,10 @@
 13. **Chrome-Zoom, Trackpad-Pinch & Responsive Fixed-HUD (`CameraController.ts`, `Hud.ts`, `index.html`):**
    - `pixi-viewport` nutzt standardmäßig `passiveWheel: true` (`trackpadPinch: false`), wodurch Chrome bei Trackpad-Pinch oder `Ctrl+Mausrad` den Browser-Visual-Viewport zoomt und `position: fixed`-UI-Leisten aus dem Bild schiebt.
    - **Lösung:** `passiveWheel: false`, `trackpadPinch: true`, globaler nicht-passiver `ctrlKey`-Wheel-Guard, `touch-action: none` auf `#app canvas`, `autoDensity: true` sowie dynamische `--hud-bottom`-Positionierung per `ResizeObserver` und kompakte Breakpoints für stark gezoomte Viewports.
+
+14. **PixiJS v8 `Filter` & Küsten-Distance-Field (`WaterLayer.ts`, `FilterSystem.mjs`):**
+   - `container.filterArea` wird in PixiJS v8 durch `container.worldTransform` transformiert (lokale Weltkoordinaten, nicht Screen-Pixel); ohne `filterArea` nutzt PixiJS automatisch die kamerasynchrone Backdrop-Bounds mit `clipToViewport: true`.
+   - Qualitäts-Toggles schalten Filter über `filter.enabled` statt `container.filters = null` um, und `waterTilemap` (`DEEP_WATER`/`SHALLOW_WATER`/`SHALLOW_DEEP`) wird getrennt von `coastTilemap` (`BEACH_SHALLOW`) gerendert, sodass Flachwasser-Kachelquadrate im Shader verschwinden.
 
 ---
 

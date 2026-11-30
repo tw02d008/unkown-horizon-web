@@ -1,6 +1,14 @@
 import type { CompositeTilemap } from '@pixi/tilemap';
 import { Sprite, type Texture } from 'pixi.js';
-import { BUILDINGS, FACTIONS, GROUND_ID, UNIT_ACTION_CODE, type CameraRotation } from '../shared/constants';
+import {
+  ASSET_SCALE,
+  BUILDINGS,
+  FACTIONS,
+  GROUND_ID,
+  UNIT_ACTION_CODE,
+  UNITS,
+  type CameraRotation,
+} from '../shared/constants';
 import type { BuildingInstanceData, GameData, MapData, MapTileTuple } from '../shared/types';
 import type { AssetLoader } from './AssetLoader';
 import type { InterpolatedUnitSlot } from './ViewSync';
@@ -35,18 +43,18 @@ function hashCoords(x: number, y: number, count: number): number {
   return ((h ^ (h >>> 16)) >>> 0) % count;
 }
 
-function addAlignedTile(tilemap: CompositeTilemap, tex: Texture, sx: number, sy: number): void {
+function addAlignedTile(tilemap: CompositeTilemap, tex: Texture, sx: number, sy: number, bleedPx = 0): void {
   const origW = tex.orig.width;
   const origH = tex.orig.height;
   const anchorX = tex.defaultAnchor?.x ?? 0.5;
   const anchorY = tex.defaultAnchor?.y ?? 0.5;
   const trimX = tex.trim ? tex.trim.x : 0;
   const trimY = tex.trim ? tex.trim.y : 0;
-  const drawX = sx - anchorX * origW + trimX;
-  const drawY = sy - anchorY * origH + trimY;
+  const drawX = sx - anchorX * origW + trimX - bleedPx * 0.5;
+  const drawY = sy - anchorY * origH + trimY - bleedPx * 0.5;
   tilemap.tile(tex, drawX, drawY, {
-    tileWidth: tex.frame.width,
-    tileHeight: tex.frame.height,
+    tileWidth: tex.frame.width + bleedPx,
+    tileHeight: tex.frame.height + bleedPx,
   });
 }
 
@@ -54,6 +62,17 @@ function resolveUnitActionName(actionCode: number, carryFlag: number): string {
   if (actionCode === UNIT_ACTION_CODE.WORK) return 'work';
   if (actionCode === UNIT_ACTION_CODE.MOVE) return carryFlag > 0 ? 'move_full' : 'move';
   return carryFlag > 0 ? 'idle_full' : 'idle';
+}
+
+function isShipUnitType(unitTypeId: number): boolean {
+  return (
+    unitTypeId === UNITS.HUKER_SHIP ||
+    unitTypeId === UNITS.FISHER_BOAT ||
+    unitTypeId === UNITS.PIRATE_SHIP ||
+    unitTypeId === UNITS.TRADER_SHIP ||
+    unitTypeId === UNITS.USABLE_FISHER_BOAT ||
+    unitTypeId === UNITS.FRIGATE
+  );
 }
 
 /**
@@ -68,6 +87,7 @@ export class MapRenderer {
   private readonly gameData: GameData;
   private readonly depthSorter = new DepthSorter();
   private readonly entities: RenderedEntity[] = [];
+  private readonly vegetationEntities: RenderedEntity[] = [];
   private readonly roadSprites = new Map<number, RenderedEntity>();
   private readonly entityById = new Map<number, RenderedEntity>();
   private readonly unitSprites = new Map<number, RenderedUnit>();
@@ -119,6 +139,8 @@ export class MapRenderer {
         ent.sprite.destroy();
         const idx = this.entities.indexOf(ent);
         if (idx >= 0) this.entities.splice(idx, 1);
+        const vIdx = this.vegetationEntities.indexOf(ent);
+        if (vIdx >= 0) this.vegetationEntities.splice(vIdx, 1);
       }
       const road = this.roadSprites.get(id);
       if (road) {
@@ -182,7 +204,19 @@ export class MapRenderer {
       }
 
       gridToScreen(slot.interpX, slot.interpY, rot, this.tempScreen);
-      rec.sprite.position.set(this.tempScreen.x, this.tempScreen.y);
+      const isShip = isShipUnitType(slot.unitTypeId);
+      const heaveY = isShip ? Math.sin(elapsedMs * 0.0026 + slot.id * 1.7) * 1.3 * ASSET_SCALE : 0;
+      rec.sprite.position.set(this.tempScreen.x, this.tempScreen.y + heaveY);
+
+      if (isShip) {
+        const swellScale = 1 + Math.sin(elapsedMs * 0.0021 + slot.id * 2.3) * 0.008;
+        const turnCompress = 1 - Math.abs(slot.turnTilt) * 0.02;
+        rec.sprite.rotation = slot.turnTilt * 0.045;
+        rec.sprite.scale.set(swellScale * turnCompress, swellScale);
+      } else {
+        rec.sprite.rotation = 0;
+        rec.sprite.scale.set(1, 1);
+      }
 
       const gx = Math.round(slot.currX);
       const gy = Math.round(slot.currY);
@@ -191,7 +225,7 @@ export class MapRenderer {
       const unitDef = this.gameData.units[slot.unitTypeId];
       const setId = unitDef?.actionsets[0]?.[0]?.setId ?? 'as_carrier0';
       const actionName = resolveUnitActionName(slot.actionCode, slot.carryFlag);
-      const viewRot = getViewSpriteRotation(slot.facingDeg, rot);
+      const viewRot = getViewSpriteRotation(slot.visualHeading, rot);
       const tex = this.assets.resolveActionTexture(
         this.gameData.actionSetIndex,
         setId,
@@ -237,6 +271,7 @@ export class MapRenderer {
     for (const child of this.layers.entity.removeChildren()) child.destroy();
     for (const child of this.layers.decal.removeChildren()) child.destroy();
     this.entities.length = 0;
+    this.vegetationEntities.length = 0;
     this.entityById.clear();
     this.roadSprites.clear();
     this.unitSprites.clear();
@@ -269,12 +304,46 @@ export class MapRenderer {
       this.layers.entity.addChild(sprite);
       this.entities.push(record);
       this.entityById.set(b.id, record);
+      if (b.buildingId === BUILDINGS.TREE || b.buildingId === BUILDINGS.AMBIENT) {
+        this.vegetationEntities.push(record);
+      }
+    }
+  }
+
+  /**
+   * Zero-allocation procedural wind sway for visible vegetation (`TREE` & `AMBIENT`),
+   * leaving trunks grounded at their anchor while swaying canopies smoothly.
+   */
+  updateAmbientAnimations(
+    elapsedMs: number,
+    minWorldX = -Infinity,
+    maxWorldX = Infinity,
+    minWorldY = -Infinity,
+    maxWorldY = Infinity,
+  ): void {
+    const pad = 128 * ASSET_SCALE;
+    const x0 = minWorldX - pad;
+    const x1 = maxWorldX + pad;
+    const y0 = minWorldY - pad;
+    const y1 = maxWorldY + pad;
+
+    for (let i = 0; i < this.vegetationEntities.length; i++) {
+      const ent = this.vegetationEntities[i];
+      if (!ent || !ent.sprite.visible) continue;
+      const sx = ent.sprite.x;
+      const sy = ent.sprite.y;
+      if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
+      const phase = ent.data.x * 0.67 + ent.data.y * 0.43;
+      const wave = Math.sin(elapsedMs * 0.0017 + phase);
+      ent.sprite.skew.x = wave * 0.024;
+      ent.sprite.scale.y = 1 + Math.cos(elapsedMs * 0.0021 + phase) * 0.007;
     }
   }
 
   private renderTerrainAndWater(map: MapData): void {
-    const { waterTilemap, terrainTilemap } = this.layers;
+    const { waterTilemap, coastTilemap, terrainTilemap } = this.layers;
     waterTilemap.clear();
+    coastTilemap.clear();
     terrainTilemap.clear();
 
     const rot = this.rotation;
@@ -322,13 +391,13 @@ export class MapRenderer {
       if (!tex) continue;
 
       gridToScreen(gx, gy, rot, this.tempScreen);
-      const target =
+      const isDeepOrShallow =
         groundId === GROUND_ID.DEEP_WATER ||
         groundId === GROUND_ID.SHALLOW_WATER ||
-        groundId === GROUND_ID.SHALLOW_DEEP
-          ? waterTilemap
-          : terrainTilemap;
-      addAlignedTile(target, tex, this.tempScreen.x, this.tempScreen.y);
+        groundId === GROUND_ID.SHALLOW_DEEP;
+      const isCoastTransition = groundId === GROUND_ID.BEACH_SHALLOW;
+      const target = isDeepOrShallow ? waterTilemap : isCoastTransition ? coastTilemap : terrainTilemap;
+      addAlignedTile(target, tex, this.tempScreen.x, this.tempScreen.y, isDeepOrShallow ? 0 : 1);
     }
   }
 

@@ -1,5 +1,24 @@
 import { Assets, Spritesheet, Texture } from 'pixi.js';
-import type { ActionSetMap, AtlasManifest, TileSetMap } from '../shared/types';
+import type { ActionSetMap, AnimSequence, AtlasManifest, TileSetMap } from '../shared/types';
+
+/**
+ * Selects the closest available angle key (in degrees `[0, 360)`) along the shortest circular arc.
+ * Works dynamically for 4-, 8-, 16-, 32-, or 64-angle spritesheets without per-frame allocations.
+ */
+export function resolveClosestAngleKey(availableAngles: readonly number[], targetDeg: number): number | undefined {
+  if (availableAngles.length === 0) return undefined;
+  let best = availableAngles[0]!;
+  let bestDist = 360;
+  for (let i = 0; i < availableAngles.length; i++) {
+    const deg = availableAngles[i]!;
+    const dist = Math.abs((((deg - targetDeg) % 360) + 540) % 360 - 180);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = deg;
+    }
+  }
+  return best;
+}
 
 /**
  * Loads categorized PixiJS v8 Spritesheet atlases and provides fast frame lookup
@@ -8,6 +27,7 @@ import type { ActionSetMap, AtlasManifest, TileSetMap } from '../shared/types';
 export class AssetLoader {
   private readonly textures = new Map<string, Texture>();
   private readonly loadedCategories = new Set<string>();
+  private readonly angleKeysCache = new WeakMap<Record<number, AnimSequence>, number[]>();
 
   async loadCategories(manifest: AtlasManifest, categories: readonly string[]): Promise<void> {
     const urls: string[] = [];
@@ -74,9 +94,25 @@ export class AssetLoader {
     }
     if (!actionEntry) return undefined;
 
-    const seq = actionEntry[rotation] ?? actionEntry[45] ?? Object.values(actionEntry)[0];
+    let seq = actionEntry[rotation];
+    if (!seq) {
+      const angles = this.getSortedAngleKeys(actionEntry);
+      const closest = resolveClosestAngleKey(angles, rotation);
+      seq = closest !== undefined ? actionEntry[closest] : undefined;
+    }
     if (!seq || seq.frames.length === 0) return undefined;
     const frameKey = seq.frames[frameIndex % seq.frames.length];
     return frameKey ? this.textures.get(frameKey) : undefined;
+  }
+
+  private getSortedAngleKeys(actionEntry: Record<number, AnimSequence>): number[] {
+    const cached = this.angleKeysCache.get(actionEntry);
+    if (cached) return cached;
+    const keys = Object.keys(actionEntry)
+      .map((k) => Number.parseFloat(k))
+      .filter((n) => Number.isFinite(n))
+      .sort((a, b) => a - b);
+    this.angleKeysCache.set(actionEntry, keys);
+    return keys;
   }
 }

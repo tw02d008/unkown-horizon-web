@@ -65,7 +65,7 @@ export function rotateGridToView(
 const tempRotated: IsoPoint = { x: 0, y: 0 };
 
 /**
- * Projects grid coordinates `(gx, gy)` into 2:1 isometric screen coordinates (`64x32` base tile)
+ * Projects grid coordinates `(gx, gy)` into 2:1 isometric screen coordinates (`64x32 * ASSET_SCALE` tile)
  * and writes into `out` without allocating.
  */
 export function gridToScreen(

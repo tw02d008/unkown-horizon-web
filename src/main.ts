@@ -33,6 +33,8 @@ import { MapRenderer } from './render/MapRenderer';
 import { ViewSync } from './render/ViewSync';
 import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
+import { AtmosphereLayer } from './render/layers/AtmosphereLayer';
+import { WaterLayer } from './render/layers/WaterLayer';
 import { BuildMenu, type ActiveTool } from './ui/BuildMenu';
 import { DiplomacyPanel } from './ui/DiplomacyPanel';
 import { Hud } from './ui/Hud';
@@ -119,6 +121,8 @@ async function bootstrap(): Promise<void> {
   ]);
 
   const mapRenderer = new MapRenderer(layers, assets, rawGameData);
+  const waterLayer = new WaterLayer(layers.water, layers.waterTilemap);
+  const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
   const viewSync = new ViewSync();
   const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -260,6 +264,8 @@ async function bootstrap(): Promise<void> {
 
     const focusBounds = mapData.islands[0] ?? mapData.bounds;
     camera.centerOnGrid((focusBounds.minX + focusBounds.maxX) * 0.5, (focusBounds.minY + focusBounds.maxY) * 0.5);
+    waterLayer.setMap(mapData);
+    atmosphereLayer.setMapBounds(mapData, camera.getRotation());
     minimap.setMap(mapData);
     startOverlay.syncSelections(entry.id, activeScenarioId);
     inspectedBuildingId = null;
@@ -293,6 +299,8 @@ async function bootstrap(): Promise<void> {
     setTool({ kind: 'none' });
     const focusBounds = mapData.islands[0] ?? mapData.bounds;
     camera.centerOnGrid((focusBounds.minX + focusBounds.maxX) * 0.5, (focusBounds.minY + focusBounds.maxY) * 0.5);
+    waterLayer.setMap(mapData);
+    atmosphereLayer.setMapBounds(mapData, camera.getRotation());
     minimap.setMap(mapData);
     worker.postMessage({ type: 'IMPORT_SAVE', snapshot, mapData, gameData: rawGameData } satisfies MainToSimMessage);
     resourceBar.showMessage(`${label} (Tick ${snapshot.tick}) geladen.`);
@@ -367,6 +375,10 @@ async function bootstrap(): Promise<void> {
     onRotateLeft: () => camera.rotateBy(-1),
     onRotateRight: () => camera.rotateBy(1),
     onSpeedChange: (speed) => applySpeed(speed),
+    onQualityChange: (quality) => {
+      waterLayer.setQuality(quality);
+      atmosphereLayer.setQuality(quality);
+    },
     onToggleAudio: () => audio.toggleMuted(),
     onSaveIndexedDb: () => {
       if (!currentMap) return;
@@ -508,6 +520,8 @@ async function bootstrap(): Promise<void> {
 
   camera.setOnRotate((rotation) => {
     mapRenderer.setRotation(rotation);
+    if (currentMap) atmosphereLayer.setMapBounds(currentMap, rotation);
+    atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, rotation);
     hud.setCamera(rotation, camera.getZoom());
     buildPreview.showRoadPath(lastPathResult, rotation);
     refreshHoverPreview();
@@ -745,11 +759,13 @@ async function bootstrap(): Promise<void> {
       activeFires = msg.activeFires;
       activePlagues = msg.activePlagues ?? [];
       currentProjectiles = msg.projectiles;
+      viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
+        atmosphereLayer.syncLightSources(worldMirror.buildings, activeFires, camera.getRotation());
       }
       resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
       currentDiplomacy = msg.diplomacy;
@@ -777,6 +793,7 @@ async function bootstrap(): Promise<void> {
       activeFires = msg.activeFires;
       activePlagues = msg.activePlagues ?? [];
       currentProjectiles = msg.projectiles;
+      viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
       activeIslandId = msg.activeIslandId;
       if (worldMirror) {
@@ -791,6 +808,7 @@ async function bootstrap(): Promise<void> {
         buildingCount = worldMirror.buildings.size;
       }
       mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
+      atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, camera.getRotation());
       resourceBar.update(msg.resources, msg.inhabitants, msg.tierCounts, msg.activeFires, activePlagues);
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents);
@@ -854,13 +872,19 @@ async function bootstrap(): Promise<void> {
 
   app.ticker.add((ticker) => {
     elapsedMs += ticker.deltaMS;
+    const nowMs = performance.now();
     camera.update(ticker.deltaMS * 0.001);
-    const interpolatedUnits = viewSync.updateAtTime(performance.now());
+    const interpolatedUnits = viewSync.updateAtTime(nowMs);
     lastUnitSlots = interpolatedUnits;
     if (interpolatedUnits.length > 0 || unitsDirty) {
       mapRenderer.renderUnits(interpolatedUnits, elapsedMs, unitsDirty);
       unitsDirty = false;
     }
+    const vp = camera.viewport;
+    waterLayer.update(elapsedMs, camera.getRotation(), vp, app.screen.width, app.screen.height);
+    atmosphereLayer.update(elapsedMs);
+    mapRenderer.updateAmbientAnimations(elapsedMs, vp.left, vp.right, vp.top, vp.bottom);
+    const interpolatedProjectiles = viewSync.updateProjectilesAtTime(nowMs);
     const highlightUnitId = selectedGroundUnitId ?? shipPanel.getSelectedShipId();
     let selSlot = undefined;
     if (highlightUnitId !== null) {
@@ -878,7 +902,7 @@ async function bootstrap(): Promise<void> {
     );
     buildPreview.updateDisasterOverlays(activeFires, activePlagues, camera.getRotation(), elapsedMs);
     buildPreview.updateCombatVisuals(
-      currentProjectiles,
+      interpolatedProjectiles.length > 0 ? interpolatedProjectiles : currentProjectiles,
       currentFlotsam,
       currentShips,
       lastUnitSlots,

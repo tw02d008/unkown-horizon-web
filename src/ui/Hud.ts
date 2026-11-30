@@ -1,11 +1,20 @@
 import type { CameraRotation } from '../shared/constants';
 import type { MapIndexEntry } from '../shared/types';
+import type { GraphicsQuality } from '../render/layers/WaterLayer';
+
+const QUALITY_STORAGE_KEY = 'uh_graphics_quality';
+
+export function parseGraphicsQuality(raw: string | null | undefined): GraphicsQuality {
+  if (raw === 'low' || raw === 'medium' || raw === 'high') return raw;
+  return 'high';
+}
 
 export interface HudCallbacks {
   onSelectMap: (mapId: string) => void;
   onRotateLeft: () => void;
   onRotateRight: () => void;
   onSpeedChange: (speed: number) => void;
+  onQualityChange: (quality: GraphicsQuality) => void;
   onSaveIndexedDb: () => void;
   onLoadIndexedDb: () => void;
   onExportJson: () => void;
@@ -17,6 +26,7 @@ export class Hud {
   private readonly statusEl = document.getElementById('hud-status');
   private readonly cameraEl = document.getElementById('hud-camera');
   private readonly mapSelectEl: HTMLSelectElement | null;
+  private readonly qualitySelectEl: HTMLSelectElement | null;
   private readonly btnLeft: HTMLButtonElement | null;
   private readonly btnRight: HTMLButtonElement | null;
   private readonly btnSaveIdb: HTMLButtonElement | null;
@@ -30,6 +40,8 @@ export class Hud {
   constructor() {
     const sel = document.getElementById('map-select');
     this.mapSelectEl = sel instanceof HTMLSelectElement ? sel : null;
+    const qSel = document.getElementById('graphics-quality');
+    this.qualitySelectEl = qSel instanceof HTMLSelectElement ? qSel : null;
     const left = document.getElementById('btn-rotate-left');
     this.btnLeft = left instanceof HTMLButtonElement ? left : null;
     const right = document.getElementById('btn-rotate-right');
@@ -78,6 +90,18 @@ export class Hud {
       }
       this.mapSelectEl.onchange = () => {
         if (this.mapSelectEl) callbacks.onSelectMap(this.mapSelectEl.value);
+      };
+    }
+
+    if (this.qualitySelectEl) {
+      const savedQuality = parseGraphicsQuality(localStorage.getItem(QUALITY_STORAGE_KEY));
+      this.qualitySelectEl.value = savedQuality;
+      callbacks.onQualityChange(savedQuality);
+      this.qualitySelectEl.onchange = () => {
+        if (!this.qualitySelectEl) return;
+        const nextQuality = parseGraphicsQuality(this.qualitySelectEl.value);
+        localStorage.setItem(QUALITY_STORAGE_KEY, nextQuality);
+        callbacks.onQualityChange(nextQuality);
       };
     }
 
