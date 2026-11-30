@@ -29,6 +29,15 @@ export interface EconomyBuilding {
   underConstruction: boolean;
   buildTicksLeft: number;
   buildTotalTicks: number;
+  // Live logistics & efficiency telemetry (transient, ticks @ 16/s)
+  inputWaitTicks: number;
+  avgInputWaitTicks: number;
+  inputWaitSamples: number;
+  outputWaitTicks: number;
+  avgPickupWaitTicks: number;
+  pickupSamples: number;
+  recentActiveTicks: number;
+  recentTotalTicks: number;
 }
 
 export interface EconomyStepOptions {
@@ -208,7 +217,36 @@ export function createEconomyBuilding(
     underConstruction: Boolean(instance.underConstruction),
     buildTicksLeft: 0,
     buildTotalTicks: 0,
+    inputWaitTicks: 0,
+    avgInputWaitTicks: 0,
+    inputWaitSamples: 0,
+    outputWaitTicks: 0,
+    avgPickupWaitTicks: 0,
+    pickupSamples: 0,
+    recentActiveTicks: 0,
+    recentTotalTicks: 0,
   };
+}
+
+function hasAnyProducedOutputInStorage(eb: EconomyBuilding): boolean {
+  const lines = eb.def.productionLines;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+    for (let j = 0; j < line.produces.length; j++) {
+      const pair = line.produces[j];
+      if (pair && pair[0] !== RES.GOLD && eb.storage.get(pair[0]) > 0) return true;
+    }
+  }
+  return false;
+}
+
+function isLineOutputFull(eb: EconomyBuilding, line: ProductionLineDef): boolean {
+  for (let i = 0; i < line.produces.length; i++) {
+    const pair = line.produces[i];
+    if (pair && eb.storage.getFree(pair[0]) < pair[1]) return true;
+  }
+  return false;
 }
 
 function canRunProductionLine(
@@ -250,6 +288,20 @@ function stepProductionBuilding(
     eb.storage.add(RES.DEER_MEAT, 1);
   }
 
+  // Track output pickup wait time whenever finished goods sit in local storage
+  if (hasAnyProducedOutputInStorage(eb)) {
+    eb.outputWaitTicks++;
+  } else {
+    eb.outputWaitTicks = 0;
+  }
+
+  // Rolling 2-minute utilization interval
+  eb.recentTotalTicks++;
+  if (eb.recentTotalTicks > 1920) {
+    eb.recentTotalTicks *= 0.5;
+    eb.recentActiveTicks *= 0.5;
+  }
+
   let changed = false;
 
   if (!eb.producing) {
@@ -273,8 +325,17 @@ function stepProductionBuilding(
         if (pair[0] === RES.GOLD) settlement.consume(RES.GOLD, amt);
         else eb.storage.remove(pair[0], amt);
       }
+      if (eb.inputWaitTicks > 0) {
+        eb.avgInputWaitTicks =
+          eb.inputWaitSamples === 0
+            ? eb.inputWaitTicks
+            : eb.avgInputWaitTicks * 0.7 + eb.inputWaitTicks * 0.3;
+        eb.inputWaitSamples++;
+        eb.inputWaitTicks = 0;
+      }
       eb.activeLineIndex = chosenIdx;
       eb.producing = true;
+      eb.recentActiveTicks++;
       eb.progressTicks = 0;
       eb.totalTicks = Math.max(1, Math.round(line.time * TICK_RATE));
       if (eb.instance.action !== 'work' && gameData.actionSetIndex[eb.instance.actionSetId]?.['work']) {
@@ -282,10 +343,18 @@ function stepProductionBuilding(
         updatedOut.push({ ...eb.instance });
         changed = true;
       }
+    } else {
+      const refLine = lines[eb.activeLineIndex] ?? lines[0];
+      if (refLine && !isLineOutputFull(eb, refLine)) {
+        eb.inputWaitTicks++;
+      } else {
+        eb.inputWaitTicks = 0;
+      }
     }
     return changed;
   }
 
+  eb.recentActiveTicks++;
   eb.progressTicks++;
   if (eb.progressTicks >= eb.totalTicks) {
     const line = lines[eb.activeLineIndex] ?? lines[0];

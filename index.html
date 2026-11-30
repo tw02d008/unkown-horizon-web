@@ -562,27 +562,251 @@
         cursor: pointer;
       }
       .bottleneck-btn:hover { background: rgba(153, 27, 27, 0.9); }
+      .logistics-wait-btn {
+        background: rgba(30, 41, 59, 0.85);
+        color: #e2e8f0;
+        border: 1px solid rgba(251, 191, 36, 0.35);
+        border-radius: 5px;
+        padding: 4px 7px;
+        font-size: 10px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .logistics-wait-btn:hover { background: rgba(51, 65, 85, 0.95); }
+      .mini-progress-fill.warn {
+        background: linear-gradient(90deg, #ea580c, #ef4444);
+      }
       #inspector-box {
         position: fixed;
         right: 12px;
         bottom: 14px;
-        width: 245px;
+        width: 326px;
+        max-width: calc(100vw - 24px);
+        max-height: min(64dvh, 490px);
+        overflow-y: auto;
+        overflow-x: hidden;
+        box-sizing: border-box;
         display: none;
         flex-direction: column;
-        gap: 4px;
-        padding: 9px 10px;
-        background: rgba(13, 27, 42, 0.94);
-        border: 1px solid rgba(244, 211, 94, 0.35);
-        border-radius: 8px;
-        font-size: 11px;
-        z-index: 11;
-      }
-      #inspector-box button {
-        background: transparent;
-        color: #e0e1dd;
-        border: none;
-        cursor: pointer;
+        gap: 7px;
+        padding: 11px 12px;
+        background: rgba(11, 22, 36, 0.96);
+        border: 1px solid rgba(224, 225, 221, 0.24);
+        border-top: 3px solid #f4d35e;
+        border-radius: 10px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+        backdrop-filter: blur(8px);
         font-size: 12px;
+        z-index: 16;
+      }
+      #inspector-box[data-category='production'] { border-top-color: #4ade80; }
+      #inspector-box[data-category='hub'] { border-top-color: #f4d35e; }
+      #inspector-box[data-category='residential'] { border-top-color: #a78bfa; }
+      #inspector-box[data-category='service'] { border-top-color: #38bdf8; }
+      #inspector-box[data-category='combat'] { border-top-color: #f87171; }
+      #inspector-box[data-category='unit'] { border-top-color: #22d3ee; }
+      #inspector-box[data-category='construction'] { border-top-color: #fbbf24; }
+      .insp-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .insp-title-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+      .insp-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #f8fafc;
+        line-height: 1.2;
+      }
+      .insp-subtitle {
+        font-size: 10px;
+        color: #94a3b8;
+      }
+      .insp-head-btns {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .insp-icon-btn {
+        background: #1b263b;
+        color: #e2e8f0;
+        border: 1px solid rgba(224, 225, 221, 0.24);
+        border-radius: 5px;
+        padding: 3px 7px;
+        font-size: 12px;
+        cursor: pointer;
+        line-height: 1.2;
+      }
+      .insp-icon-btn:hover { background: #2c4b6e; color: #f4d35e; }
+      .insp-status-banner {
+        padding: 5px 8px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        border: 1px solid rgba(224, 225, 221, 0.16);
+        background: rgba(27, 38, 59, 0.78);
+        color: #e2e8f0;
+      }
+      .insp-status-banner.ok {
+        background: rgba(20, 83, 45, 0.45);
+        border-color: rgba(74, 222, 128, 0.45);
+        color: #dcfce7;
+      }
+      .insp-status-banner.warn {
+        background: rgba(120, 53, 15, 0.48);
+        border-color: rgba(251, 191, 36, 0.5);
+        color: #fef3c7;
+      }
+      .insp-status-banner.danger {
+        background: rgba(127, 29, 29, 0.55);
+        border-color: rgba(248, 113, 113, 0.55);
+        color: #fee2e2;
+      }
+      .insp-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px;
+      }
+      .insp-kpi {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        padding: 5px 7px;
+        border-radius: 6px;
+        background: rgba(27, 38, 59, 0.72);
+        border: 1px solid rgba(224, 225, 221, 0.12);
+        min-width: 0;
+      }
+      .insp-kpi-label {
+        font-size: 9px;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        color: #94a3b8;
+      }
+      .insp-kpi-val {
+        font-size: 13px;
+        font-weight: 700;
+        color: #f8fafc;
+        font-variant-numeric: tabular-nums;
+      }
+      .insp-kpi-sub {
+        font-size: 10px;
+        color: #cbd5e1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .insp-recipe-line {
+        font-size: 11px;
+        color: #cbd5e1;
+        padding: 3px 6px;
+        border-radius: 5px;
+        background: rgba(15, 23, 42, 0.65);
+        border: 1px solid rgba(148, 163, 184, 0.18);
+      }
+      .insp-slots-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .insp-slot-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(48px, 1fr) 36px;
+        align-items: center;
+        gap: 6px;
+        font-size: 10px;
+        color: #cbd5e1;
+      }
+      .insp-slot-row strong {
+        text-align: right;
+        color: #f8fafc;
+        font-variant-numeric: tabular-nums;
+      }
+      .insp-cart-tasks {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 5px 7px;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.68);
+        border: 1px solid rgba(148, 163, 184, 0.16);
+      }
+      .insp-stock-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .insp-stock-chip {
+        font-size: 10px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgba(27, 38, 59, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        color: #e2e8f0;
+      }
+      .insp-stock-chip.full {
+        border-color: rgba(251, 191, 36, 0.65);
+        color: #fde68a;
+      }
+      .insp-range-pill {
+        font-size: 10px;
+        padding: 4px 7px;
+        border-radius: 5px;
+        border: 1px solid rgba(244, 211, 94, 0.35);
+        background: rgba(244, 211, 94, 0.1);
+        color: #fde68a;
+      }
+      .insp-range-pill.kind-harvest {
+        border-color: rgba(74, 222, 128, 0.4);
+        background: rgba(20, 83, 45, 0.32);
+        color: #bbf7d0;
+      }
+      .insp-range-pill.kind-service {
+        border-color: rgba(56, 189, 248, 0.42);
+        background: rgba(12, 74, 110, 0.36);
+        color: #bae6fd;
+      }
+      .insp-range-pill.kind-combat {
+        border-color: rgba(248, 113, 113, 0.45);
+        background: rgba(127, 29, 29, 0.38);
+        color: #fecaca;
+      }
+      .insp-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        padding-top: 2px;
+      }
+      .insp-btn {
+        flex: 1;
+        min-width: 96px;
+        background: #1b263b;
+        color: #e2e8f0;
+        border: 1px solid rgba(224, 225, 221, 0.26);
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .insp-btn:hover:not(:disabled) { background: #273755; }
+      .insp-btn:disabled { opacity: 0.45; cursor: default; }
+      .insp-btn.primary {
+        background: #2c4b6e;
+        border-color: #f4d35e;
+        color: #f4d35e;
+      }
+      .insp-btn.success {
+        background: #14532d;
+        border-color: #4ade80;
+        color: #dcfce7;
       }
       #context-tooltip {
         display: none;
@@ -1517,15 +1741,17 @@
       html.touch-ui #inspector-box {
         right: max(8px, var(--sar));
         bottom: calc(max(8px, var(--sab)) + 116px);
-        width: 270px;
+        width: 316px;
         max-width: calc(100vw - 16px - var(--sal) - var(--sar));
+        max-height: calc(100dvh - var(--hud-bottom, 120px) - 134px - var(--sab));
         font-size: 12px;
-        z-index: 14;
+        -webkit-overflow-scrolling: touch;
+        z-index: 16;
       }
       html.touch-ui #inspector-box button {
         min-height: 36px;
         min-width: 36px;
-        font-size: 13px;
+        font-size: 12px;
       }
       html.touch-ui .event-jump-btn {
         min-height: 36px;
@@ -1557,7 +1783,7 @@
         #build-menu { padding: 4px 6px; gap: 4px; max-height: 30dvh; }
         .build-btn { min-width: 60px; padding: 3px 6px; }
         #ship-panel { right: max(4px, var(--sar)); width: 220px; padding: 6px; }
-        #inspector-box { right: max(4px, var(--sar)); bottom: max(4px, var(--sab)); width: 220px; padding: 6px; }
+        #inspector-box { right: max(4px, var(--sar)); bottom: max(4px, var(--sab)); width: 280px; padding: 8px; }
       }
     </style>
   </head>
@@ -1663,6 +1889,8 @@
       <div id="stats-view-overview" class="stats-view">
         <strong>Finanzen</strong>
         <div id="stats-balance" style="display: flex; flex-direction: column; gap: 3px"></div>
+        <strong>Logistik &amp; Marktkarren</strong>
+        <div id="stats-logistics" style="display: flex; flex-direction: column; gap: 5px"></div>
         <strong>Bevölkerung &amp; Versorgung</strong>
         <div id="stats-population" style="display: flex; flex-direction: column; gap: 5px"></div>
         <div id="stats-tiers" class="diplo-meta"></div>
@@ -1891,8 +2119,8 @@
               </ul>
             </div>
             <div class="help-card">
-              <h3>Was bedeuten die farbigen Kreise beim Platzieren?</h3>
-              <p>Ein Kreis wird nur noch bei Gebäuden angezeigt, deren Radius im Spiel eine echte Funktion hat:</p>
+              <h3>Reichweiten-Kreise beim Auswählen &amp; Planen</h3>
+              <p>Beim <strong>Auswählen</strong> oder <strong>Platzieren</strong> eines Gebäudes siehst du seinen Wirkungskreis (durchgezogen) sowie <strong>gestrichelt alle anderen Gebäude desselben Typs</strong> — ideal, um Überschneidungen und Lücken (z. B. bei Farmen, Marktplätzen oder Feuerwehren) sofort zu erkennen:</p>
               <div class="help-legend-grid">
                 <div><span class="help-dot" style="background: #f4d35e"></span><strong>Gold — Gebiet &amp; Abholung:</strong> Kontor, Lagerzelt &amp; Spähposten erweitern dein Siedlungsgebiet; Kontor/Lagerzelt holen im Kreis Waren von Betrieben per Straße ab.</div>
                 <div><span class="help-dot" style="background: #4ade80"></span><strong>Grün — Direkte Ernte:</strong> Holzfäller fällt Bäume im Kreis; Farm erntet umliegende Felder &amp; Weiden (z. B. Schafsweide, Kartoffelfeld) direkt querfeldein ab.</div>
@@ -1901,11 +2129,12 @@
               </div>
             </div>
             <div class="help-card">
-              <h3>Straßenbetriebe &amp; Warenketten (Beispiel: Weber)</h3>
+              <h3>Inspektor, Wartezeiten &amp; Marktkarren-Logistik</h3>
               <p>Weiterverarbeitende Betriebe wie <strong>Weber, Ziegelei, Schmelze, Werkzeugschmiede oder Bäckerei</strong> haben bewusst <em>keinen</em> Kreis: Sie holen ihre Rohstoffe <strong>über die Straße vom nächsten Kontor, Lagerzelt oder Marktplatz</strong>.</p>
               <ul>
+                <li><strong>Objekt-Inspektor:</strong> Klicke ein Gebäude, Schiff oder einen Soldaten an — bei Betrieben siehst du live die <strong>Auslastung</strong>, wie lange auf <strong>Rohstoffe</strong> oder <strong>Abholung durch Marktkarren</strong> gewartet wird, das Rezept sowie Eingangs-/Ausgangslager.</li>
+                <li><strong>Logistik-Statistik (<span class="kbd">K</span>):</strong> Unter <em>Bilanz &amp; Volk → Logistik &amp; Marktkarren</em> prüfst du die Karren-Auslastung und die durchschnittliche Abhol-Wartezeit deiner Insel, um zu erkennen, ob du weitere Lagerzelte oder Marktplätze brauchst.</li>
                 <li><strong>Textil-Kette:</strong> <code>Schafsweide</code> → <em>(Farm erntet im grünen Kreis)</em> → <code>Farm</code> produziert Wolle → <em>(Marktkarren per Straße)</em> → <code>Insellager</code> → <em>(Weber-Träger per Straße)</em> → <code>Weber</code> macht Textilien.</li>
-                <li><strong>Wirtschafts-Übersicht (<span class="kbd">K</span>):</strong> Prüfe unter <em>Bilanz &amp; Volk</em> deine Finanzen &amp; Wohnraumkapazität, unter <em>Prod. ↔ Bedarf</em> ob genug Nahrung (1,0/Min je Wohnhaus) produziert wird, und unter <em>Ketten</em> alle Produktionsketten inkl. Live-Gebäudezahlen.</li>
               </ul>
             </div>
           </div>

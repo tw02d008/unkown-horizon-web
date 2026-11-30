@@ -1,7 +1,14 @@
-import { BUILDINGS, FACTIONS, RES, TIER } from '../shared/constants';
+import { BUILDINGS, FACTIONS, RES, TIER, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
 import { getTierNameDe, PRODUCTION_CHAINS, TIER_UNLOCK_HINTS_DE } from '../shared/progression';
-import type { BuildingInspectorInfo, EconomyStats, GameData } from '../shared/types';
+import type {
+  ArmyStance,
+  BuildingInspectorInfo,
+  EconomyStats,
+  GameData,
+  GroundUnitSummary,
+  ShipSummary,
+} from '../shared/types';
 
 export interface StatsPanelCallbacks {
   onFocusLocation: (x: number, y: number) => void;
@@ -11,6 +18,12 @@ export interface StatsPanelCallbacks {
   onTogglePauseBuilding?: (buildingInstanceId: number) => void;
   onSetTaxRate?: (taxRate: number) => void;
   onSetUpgradeLock?: (locked: boolean) => void;
+  onCommandShip?: (shipId: number) => void;
+  onEmbarkSoldiers?: (shipId: number) => void;
+  onDisembarkSoldiers?: (shipId: number) => void;
+  onRepairShip?: (shipId: number) => void;
+  onCommandArmy?: () => void;
+  onSetArmyStance?: (stance: ArmyStance) => void;
 }
 
 const DIFFICULTY_LABELS: Record<string, string> = {
@@ -39,6 +52,12 @@ function fmtRate(v: number): string {
   return v.toFixed(1).replace('.', ',');
 }
 
+function fmtSec(v: number): string {
+  if (v <= 0) return '0 s';
+  if (v < 10) return `${v.toFixed(1).replace('.', ',')} s`;
+  return `${Math.round(v)} s`;
+}
+
 export class StatsPanel {
   private readonly panelEl = document.getElementById('stats-panel');
   private readonly tabsEl = document.getElementById('stats-tabs');
@@ -46,6 +65,7 @@ export class StatsPanel {
   private readonly flowsEl = document.getElementById('stats-view-flows');
   private readonly chainsEl = document.getElementById('stats-view-chains');
   private readonly balanceEl = document.getElementById('stats-balance');
+  private readonly logisticsEl = document.getElementById('stats-logistics');
   private readonly populationEl = document.getElementById('stats-population');
   private readonly tiersEl = document.getElementById('stats-tiers');
   private readonly bottlenecksEl = document.getElementById('stats-bottlenecks');
@@ -101,15 +121,252 @@ export class StatsPanel {
         stats.population &&
         stats.population.foodDemandPerMin > 0 &&
         stats.population.foodProductionPerMin < stats.population.foodDemandPerMin;
+      const logCongested = stats.logistics?.status === 'congested';
       if (warnCount > 0) {
         this.toggleBtn.textContent = `📊 Wirtschaft (${warnCount} ⚠)`;
       } else if (foodDeficit) {
         this.toggleBtn.textContent = '📊 Wirtschaft (🍽 ⚠)';
+      } else if (logCongested) {
+        this.toggleBtn.textContent = '📊 Wirtschaft (🚚 ⚠)';
       } else {
         this.toggleBtn.textContent = '📊 Wirtschaft';
       }
     }
     if (this.visible) this.render();
+  }
+
+  private createInspectorHeader(
+    icon: string,
+    titleText: string,
+    subtitleText: string,
+    focusPos?: { x: number; y: number },
+  ): HTMLDivElement {
+    const head = document.createElement('div');
+    head.className = 'insp-header';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'insp-title-wrap';
+    const title = document.createElement('div');
+    title.className = 'insp-title';
+    title.textContent = `${icon} ${titleText}`;
+    const sub = document.createElement('div');
+    sub.className = 'insp-subtitle';
+    sub.textContent = subtitleText;
+    titleWrap.append(title, sub);
+
+    const btns = document.createElement('div');
+    btns.className = 'insp-head-btns';
+    if (focusPos) {
+      const focusBtn = document.createElement('button');
+      focusBtn.type = 'button';
+      focusBtn.className = 'insp-icon-btn';
+      focusBtn.title = 'Kamera zentrieren';
+      focusBtn.textContent = '⌖';
+      focusBtn.onclick = () => this.callbacks?.onFocusLocation(focusPos.x, focusPos.y);
+      btns.appendChild(focusBtn);
+    }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'insp-icon-btn';
+    closeBtn.title = 'Schließen';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => this.callbacks?.onCloseInspector();
+    btns.appendChild(closeBtn);
+
+    head.append(titleWrap, btns);
+    return head;
+  }
+
+  private createKpiTile(label: string, value: string, sub?: string, valClass = ''): HTMLDivElement {
+    const tile = document.createElement('div');
+    tile.className = 'insp-kpi';
+    const l = document.createElement('span');
+    l.className = 'insp-kpi-label';
+    l.textContent = label;
+    const v = document.createElement('strong');
+    v.className = `insp-kpi-val${valClass ? ` ${valClass}` : ''}`;
+    v.textContent = value;
+    tile.append(l, v);
+    if (sub) {
+      const s = document.createElement('span');
+      s.className = 'insp-kpi-sub';
+      s.textContent = sub;
+      tile.appendChild(s);
+    }
+    return tile;
+  }
+
+  showShipInspector(ship: ShipSummary, playerSoldiersOnLand: number): void {
+    if (!this.inspectorEl) return;
+    this.inspectorEl.style.display = 'flex';
+    this.inspectorEl.dataset['category'] = 'unit';
+    this.inspectorEl.replaceChildren();
+
+    const isFrigate = ship.unitTypeId === UNITS.FRIGATE;
+    const kindLabel = isFrigate ? 'Kriegsschiff (Fregatte)' : 'Handelsschiff (Huker)';
+    this.inspectorEl.appendChild(
+      this.createInspectorHeader(
+        isFrigate ? '⚓' : '⛵',
+        ship.name,
+        `${kindLabel} · Pos (${Math.round(ship.x)}, ${Math.round(ship.y)})`,
+        { x: ship.x, y: ship.y },
+      ),
+    );
+
+    const hpRatio = ship.maxHp > 0 ? Math.max(0, Math.min(1, ship.hp / ship.maxHp)) : 1;
+    const hpRow = document.createElement('div');
+    hpRow.className = 'econ-kv';
+    hpRow.innerHTML = `<span>Zustand (TP)</span><strong>${ship.hp} / ${ship.maxHp}</strong>`;
+    const hpTrack = document.createElement('div');
+    hpTrack.className = 'mini-progress-track';
+    const hpFill = document.createElement('div');
+    hpFill.className = 'mini-progress-fill';
+    hpFill.style.width = `${Math.round(hpRatio * 100)}%`;
+    hpTrack.appendChild(hpFill);
+    this.inspectorEl.append(hpRow, hpTrack);
+
+    const statePill = document.createElement('div');
+    statePill.className = `insp-status-banner ${ship.repairing ? 'warn' : ship.state === 'SAILING' ? 'ok' : 'neutral'}`;
+    statePill.textContent = ship.repairing
+      ? `🔧 In Werftreparatur (${Math.round((ship.repairProgress ?? 0) * 100)}%)`
+      : ship.state === 'SAILING'
+        ? '⛵ Auf See — segelt zum Ziel'
+        : ship.state === 'TRADING'
+          ? '📦 Verlädt Waren am Kontor'
+          : ship.tradeRoute?.enabled
+            ? '🔄 Automatische Handelsroute aktiv'
+            : '⚓ Vor Anker — bereit für Befehle';
+    this.inspectorEl.appendChild(statePill);
+
+    const embarked = ship.embarkedCount ?? 0;
+    const cap = ship.troopCapacity ?? 0;
+    const cargoEntries = Object.entries(ship.cargo)
+      .filter(([, amt]) => amt > 0)
+      .map(([k, amt]) => `${amt} ${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}`);
+    const kpiGrid = document.createElement('div');
+    kpiGrid.className = 'insp-kpi-grid';
+    kpiGrid.append(
+      this.createKpiTile('⚔ Truppen an Bord', `${embarked} / ${cap}`, cap > 0 ? 'Landungsfähig' : 'Kein Transport'),
+      this.createKpiTile('📦 Ladung', cargoEntries.length > 0 ? `${cargoEntries.length} Arten` : 'Leer', cargoEntries.slice(0, 2).join(', ') || 'Keine Fracht'),
+    );
+    this.inspectorEl.appendChild(kpiGrid);
+
+    const actions = document.createElement('div');
+    actions.className = 'insp-actions';
+    const cmdBtn = document.createElement('button');
+    cmdBtn.type = 'button';
+    cmdBtn.className = 'insp-btn primary';
+    cmdBtn.textContent = '⚓ Ziel wählen';
+    cmdBtn.onclick = () => this.callbacks?.onCommandShip?.(ship.id);
+    actions.appendChild(cmdBtn);
+
+    if (cap > 0) {
+      const embBtn = document.createElement('button');
+      embBtn.type = 'button';
+      embBtn.className = 'insp-btn';
+      embBtn.textContent = '⬆ Einschiffen';
+      embBtn.disabled = embarked >= cap || playerSoldiersOnLand <= 0;
+      embBtn.onclick = () => this.callbacks?.onEmbarkSoldiers?.(ship.id);
+      actions.appendChild(embBtn);
+    }
+    if (embarked > 0) {
+      const disBtn = document.createElement('button');
+      disBtn.type = 'button';
+      disBtn.className = 'insp-btn primary';
+      disBtn.textContent = '⬇ Anlanden';
+      disBtn.onclick = () => this.callbacks?.onDisembarkSoldiers?.(ship.id);
+      actions.appendChild(disBtn);
+    }
+    if (!ship.repairing && ship.hp < ship.maxHp) {
+      const repBtn = document.createElement('button');
+      repBtn.type = 'button';
+      repBtn.className = 'insp-btn';
+      repBtn.textContent = '🔧 Reparieren';
+      repBtn.onclick = () => this.callbacks?.onRepairShip?.(ship.id);
+      actions.appendChild(repBtn);
+    }
+    this.inspectorEl.appendChild(actions);
+  }
+
+  showSoldierInspector(
+    soldier: GroundUnitSummary | null,
+    totalLandSoldiers: number,
+    armyStance: ArmyStance,
+  ): void {
+    if (!this.inspectorEl) return;
+    if (!soldier && totalLandSoldiers <= 0) {
+      this.inspectorEl.style.display = 'none';
+      return;
+    }
+    this.inspectorEl.style.display = 'flex';
+    this.inspectorEl.dataset['category'] = 'combat';
+    this.inspectorEl.replaceChildren();
+
+    const title = soldier ? soldier.name : `Insel-Armee (${totalLandSoldiers} Soldaten)`;
+    const sub = soldier
+      ? `Schwertkämpfer · Pos (${Math.round(soldier.x)}, ${Math.round(soldier.y)}) · Sold: 10 G/Min`
+      : `Gruppenbefehl aktiv · Sold gesamt: ${totalLandSoldiers * 10} G/Min`;
+    this.inspectorEl.appendChild(
+      this.createInspectorHeader(
+        '⚔',
+        title,
+        sub,
+        soldier ? { x: soldier.x, y: soldier.y } : undefined,
+      ),
+    );
+
+    if (soldier) {
+      const hpRatio = soldier.maxHp > 0 ? Math.max(0, Math.min(1, soldier.hp / soldier.maxHp)) : 1;
+      const hpRow = document.createElement('div');
+      hpRow.className = 'econ-kv';
+      hpRow.innerHTML = `<span>Trefferpunkte</span><strong>${soldier.hp} / ${soldier.maxHp}</strong>`;
+      const hpTrack = document.createElement('div');
+      hpTrack.className = 'mini-progress-track';
+      const hpFill = document.createElement('div');
+      hpFill.className = 'mini-progress-fill';
+      hpFill.style.width = `${Math.round(hpRatio * 100)}%`;
+      hpTrack.appendChild(hpFill);
+      this.inspectorEl.append(hpRow, hpTrack);
+
+      const statusBanner = document.createElement('div');
+      statusBanner.className = `insp-status-banner ${soldier.state === 'FIGHTING' ? 'danger' : soldier.state === 'MARCHING' ? 'ok' : 'neutral'}`;
+      statusBanner.textContent =
+        soldier.state === 'FIGHTING'
+          ? '⚔ Im Nahkampf!'
+          : soldier.state === 'MARCHING'
+            ? '🥾 Marschiert zum Ziel'
+            : '🛡 Bereit (Rechtsklick / Tippen für Ziel)';
+      this.inspectorEl.appendChild(statusBanner);
+    }
+
+    const stanceLabel = document.createElement('div');
+    stanceLabel.className = 'diplo-meta';
+    stanceLabel.textContent = 'Armee-Haltung (alle Soldaten):';
+    const stanceRow = document.createElement('div');
+    stanceRow.className = 'army-stance-row';
+    const stances: ReadonlyArray<{ id: ArmyStance; label: string }> = [
+      { id: 'defend', label: '🛡 Vert.' },
+      { id: 'attack', label: '⚔ Offens.' },
+      { id: 'hold', label: '✋ Halten' },
+    ];
+    for (const st of stances) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `insp-btn${armyStance === st.id ? ' primary' : ''}`;
+      b.textContent = st.label;
+      b.onclick = () => this.callbacks?.onSetArmyStance?.(st.id);
+      stanceRow.appendChild(b);
+    }
+    this.inspectorEl.append(stanceLabel, stanceRow);
+
+    if (totalLandSoldiers > 1 && soldier) {
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'insp-btn primary';
+      allBtn.textContent = `⚔ Alle ${totalLandSoldiers} Soldaten gemeinsam befehlen`;
+      allBtn.onclick = () => this.callbacks?.onCommandArmy?.();
+      this.inspectorEl.appendChild(allBtn);
+    }
   }
 
   showInspector(info: BuildingInspectorInfo | null): void {
@@ -121,37 +378,60 @@ export class StatsPanel {
     this.inspectorEl.style.display = 'flex';
     this.inspectorEl.replaceChildren();
 
-    const header = document.createElement('div');
-    header.className = 'ship-row';
-    const title = document.createElement('strong');
-    title.textContent = info.name;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.textContent = '✕';
-    close.onclick = () => this.callbacks?.onCloseInspector();
-    header.append(title, close);
+    const category = info.underConstruction
+      ? 'construction'
+      : info.residentialDetails
+        ? 'residential'
+        : info.hubInfo
+          ? 'hub'
+          : info.productionDetails
+            ? 'production'
+            : info.radiusInfo?.kind === 'combat' || info.buildingId === BUILDINGS.BARRACKS
+              ? 'combat'
+              : 'service';
+    this.inspectorEl.dataset['category'] = category;
 
-    const meta = document.createElement('div');
-    meta.className = 'diplo-meta';
-    const parts: string[] = [`Pos (${info.x}, ${info.y})`, `Stufe ${info.level}`];
-    if (info.maxHp > 0) parts.push(`TP: ${info.hp}/${info.maxHp}`);
-    if (info.residentialDetails) {
-      parts.push(`Einwohner: ${info.inhabitants}/${info.residentialDetails.maxInhabitants}`);
-    } else if (info.inhabitants > 0) {
-      parts.push(`Einwohner: ${info.inhabitants}`);
-    }
-    if (info.underConstruction) {
-      parts.push('🏗 IM BAU');
-    } else if (info.paused) {
-      parts.push('⏸ PAUSIERT');
-    } else if (info.producing) {
-      parts.push(`Produziert (${Math.round(info.progressRatio * 100)}%)`);
-    }
-    if (info.onFire) parts.push('🔥 BRENNT!');
-    if (info.plagued) parts.push('☣ PEST!');
-    meta.textContent = parts.join(' · ');
+    const icon =
+      category === 'construction'
+        ? '🏗'
+        : category === 'residential'
+          ? '🏠'
+          : category === 'hub'
+            ? '🏛'
+            : category === 'production'
+              ? '⚙'
+              : category === 'combat'
+                ? '⚔'
+                : '🏛';
+    const catLabel =
+      category === 'construction'
+        ? 'Baustelle'
+        : category === 'residential'
+          ? `Wohnhaus · ${getTierNameDe(info.level)}`
+          : category === 'hub'
+            ? 'Lager & Marktkarren'
+            : category === 'production'
+              ? 'Produktionsbetrieb'
+              : category === 'combat'
+                ? 'Militär & Verteidigung'
+                : 'Versorgung & Infrastruktur';
 
-    this.inspectorEl.append(header, meta);
+    const subtitleParts = [catLabel, `Pos (${info.x}, ${info.y})`];
+    if (info.maxHp > 0 && info.hp < info.maxHp) {
+      subtitleParts.push(`TP ${info.hp}/${info.maxHp}`);
+    }
+    this.inspectorEl.appendChild(
+      this.createInspectorHeader(icon, info.name, subtitleParts.join(' · '), { x: info.x, y: info.y }),
+    );
+
+    if (info.onFire || info.plagued) {
+      const alertBanner = document.createElement('div');
+      alertBanner.className = 'insp-status-banner danger';
+      alertBanner.textContent = info.onFire
+        ? '🔥 ACHTUNG: Gebäude brennt! Feuerwehr in Reichweite nötig.'
+        : '☣ ACHTUNG: Pest ausgebrochen! Arzt + Heilkräuter nötig.';
+      this.inspectorEl.appendChild(alertBanner);
+    }
 
     if (info.underConstruction) {
       const pct = Math.round((info.constructionProgress ?? 0) * 100);
@@ -161,7 +441,7 @@ export class StatsPanel {
       const label = document.createElement('div');
       label.className = 'diplo-meta';
       label.style.color = '#fbbf24';
-      label.textContent = `🏗 Baustelle im Bau… ${pct}% (~${secLeft}s)`;
+      label.textContent = `🏗 Baustelle im Bau… ${pct}% (noch ~${secLeft} s)`;
       const track = document.createElement('div');
       track.className = 'mini-progress-track';
       const fill = document.createElement('div');
@@ -172,10 +452,107 @@ export class StatsPanel {
       this.inspectorEl.appendChild(wrap);
     }
 
+    if (info.productionDetails && !info.underConstruction) {
+      const pd = info.productionDetails;
+      const bannerTone =
+        pd.status === 'producing'
+          ? 'ok'
+          : pd.status === 'storage_full' || pd.status === 'no_road'
+            ? 'danger'
+            : 'warn';
+      const banner = document.createElement('div');
+      banner.className = `insp-status-banner ${bannerTone}`;
+      banner.textContent = pd.statusLabel;
+      this.inspectorEl.appendChild(banner);
+
+      if (pd.status === 'producing') {
+        const track = document.createElement('div');
+        track.className = 'mini-progress-track';
+        const fill = document.createElement('div');
+        fill.className = 'mini-progress-fill';
+        fill.style.width = `${Math.round(info.progressRatio * 100)}%`;
+        track.appendChild(fill);
+        this.inspectorEl.appendChild(track);
+      }
+
+      const effCls = pd.utilizationPct >= 70 ? 'bal-pos' : pd.utilizationPct >= 40 ? '' : 'bal-neg';
+      const upkeepVal = info.paused
+        ? `-${info.upkeepInactivePerMin ?? 0} G/Min`
+        : `-${info.upkeepPerMin ?? 0} G/Min`;
+      const upkeepSub =
+        info.upkeepInactivePerMin !== undefined && info.upkeepPerMin !== undefined && info.upkeepPerMin > info.upkeepInactivePerMin
+          ? info.paused
+            ? `Aktiv: -${info.upkeepPerMin} G/Min`
+            : `Pausiert: -${info.upkeepInactivePerMin} G/Min`
+          : pd.ratePerMin > 0
+            ? `Leistung: ${fmtRate(pd.ratePerMin)}/Min`
+            : undefined;
+
+      const inputWaitCls = pd.inputWaitSeconds >= 10 ? 'bal-neg' : pd.inputWaitSeconds > 0 ? '' : 'bal-pos';
+      const inputWaitSub =
+        pd.avgInputWaitSeconds > 0 ? `Ø Wartezeit: ${fmtSec(pd.avgInputWaitSeconds)}` : 'Versorgung flüssig';
+
+      const outWaitCls = pd.outputWaitSeconds >= 18 ? 'bal-neg' : pd.outputWaitSeconds >= 8 ? '' : 'bal-pos';
+      const pickupSub = pd.cartEnRoute
+        ? '🚚 Marktkarren unterwegs!'
+        : pd.pickupSamples > 0
+          ? `Ø Abholung: ${fmtSec(pd.avgPickupWaitSeconds)}`
+          : pd.outputWaitSeconds > 0
+            ? 'Wartet auf freien Karren'
+            : 'Keine Ware wartend';
+
+      const grid = document.createElement('div');
+      grid.className = 'insp-kpi-grid';
+      grid.append(
+        this.createKpiTile('Auslastung', `${pd.utilizationPct}%`, pd.ratePerMin > 0 ? `${fmtRate(pd.ratePerMin)}/Min max.` : undefined, effCls),
+        this.createKpiTile('Unterhalt', upkeepVal, upkeepSub),
+        this.createKpiTile('Wartet auf Rohstoff', fmtSec(pd.inputWaitSeconds), inputWaitSub, inputWaitCls),
+        this.createKpiTile('Wartet auf Abholung', fmtSec(pd.outputWaitSeconds), pickupSub, outWaitCls),
+      );
+      this.inspectorEl.appendChild(grid);
+
+      if (pd.recipeText) {
+        const rec = document.createElement('div');
+        rec.className = 'insp-recipe-line';
+        rec.textContent = `Rezept: ${pd.recipeText}`;
+        this.inspectorEl.appendChild(rec);
+      }
+
+      if (pd.slots.length > 0) {
+        const slotsWrap = document.createElement('div');
+        slotsWrap.className = 'insp-slots-list';
+        for (const sl of pd.slots) {
+          const row = document.createElement('div');
+          row.className = 'insp-slot-row';
+          const lbl = document.createElement('span');
+          const prefix = sl.role === 'input' ? 'Eingang' : 'Ausgang';
+          lbl.textContent = `${prefix}: ${getGermanResourceName(sl.resId, this.lastGameData ?? undefined)}`;
+          const bar = document.createElement('div');
+          bar.className = 'mini-progress-track';
+          const fill = document.createElement('div');
+          fill.className = `mini-progress-fill${sl.role === 'output' && sl.amount >= sl.limit ? ' warn' : ''}`;
+          fill.style.width = `${Math.min(100, Math.round((sl.amount / Math.max(1, sl.limit)) * 100))}%`;
+          bar.appendChild(fill);
+          const cnt = document.createElement('strong');
+          cnt.textContent = `${sl.amount}/${sl.limit}`;
+          row.append(lbl, bar, cnt);
+          slotsWrap.appendChild(row);
+        }
+        this.inspectorEl.appendChild(slotsWrap);
+      }
+    }
+
     if (info.residentialDetails && !info.underConstruction) {
       const rd = info.residentialDetails;
       const trendSign = rd.happinessDeltaPerSec > 0 ? '+' : '';
       const trendCls = rd.happinessDeltaPerSec > 0 ? 'bal-pos' : rd.happinessDeltaPerSec < 0 ? 'bal-neg' : '';
+
+      const kpiGrid = document.createElement('div');
+      kpiGrid.className = 'insp-kpi-grid';
+      kpiGrid.append(
+        this.createKpiTile('Einwohner', `${info.inhabitants} / ${rd.maxInhabitants}`, `Stufe ${info.level}`),
+        this.createKpiTile('Steuereinnahmen', `+${rd.taxIncomePerMin ?? 0} G/Min`, rd.hasRoad ? 'Straße OK' : '⚠ Straße fehlt', 'bal-pos'),
+      );
 
       const happyRow = document.createElement('div');
       happyRow.className = 'econ-kv';
@@ -208,51 +585,107 @@ export class StatsPanel {
       upg.style.marginTop = '2px';
       upg.textContent = rd.upgradeHint;
 
-      this.inspectorEl.append(happyRow, hTrack, needsGrid, upg);
+      this.inspectorEl.append(kpiGrid, happyRow, hTrack, needsGrid, upg);
     }
 
     if (info.hubInfo) {
-      const hubNote = document.createElement('div');
-      hubNote.className = 'diplo-meta';
-      hubNote.style.color = '#93c5fd';
-      const capSuffix =
-        info.hubInfo.storageLimit && Number.isFinite(info.hubInfo.storageLimit)
-          ? ` · Limit: ${info.hubInfo.storageLimit}/Ware`
-          : '';
-      hubNote.textContent = `${info.hubInfo.note}${capSuffix}`;
+      const hi = info.hubInfo;
+      const busy = hi.busyCarts ?? 0;
+      const kpiGrid = document.createElement('div');
+      kpiGrid.className = 'insp-kpi-grid';
+      kpiGrid.append(
+        this.createKpiTile(
+          '🚚 Marktkarren',
+          `${busy} / ${hi.marketCarts} aktiv`,
+          busy >= hi.marketCarts ? 'Voll ausgelastet' : `${hi.marketCarts - busy} bereit`,
+          busy >= hi.marketCarts ? 'bal-neg' : 'bal-pos',
+        ),
+        this.createKpiTile(
+          'Ø Abholzeit (Insel)',
+          fmtSec(hi.avgPickupWaitSec ?? 0),
+          `${hi.waitingProducers ?? 0} Betriebe warten`,
+          (hi.avgPickupWaitSec ?? 0) >= 18 ? 'bal-neg' : 'bal-pos',
+        ),
+      );
+      this.inspectorEl.appendChild(kpiGrid);
 
-      const sharedEntries = Object.entries(info.hubInfo.sharedInventory)
+      if (hi.cartTasks && hi.cartTasks.length > 0) {
+        const tasksBox = document.createElement('div');
+        tasksBox.className = 'insp-cart-tasks';
+        for (const task of hi.cartTasks) {
+          const line = document.createElement('div');
+          line.className = 'diplo-meta';
+          line.textContent = `• ${task}`;
+          tasksBox.appendChild(line);
+        }
+        this.inspectorEl.appendChild(tasksBox);
+      }
+
+      const sharedEntries = Object.entries(hi.sharedInventory)
         .filter(([, amt]) => amt > 0)
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 10)
-        .map(([k, amt]) => `${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}: ${amt}`);
-      const stor = document.createElement('div');
-      stor.className = 'diplo-meta';
-      stor.textContent =
-        sharedEntries.length > 0
-          ? `Insellager: ${sharedEntries.join(', ')}`
-          : 'Insellager: leer';
-      this.inspectorEl.append(hubNote, stor);
-    } else if (!info.residentialDetails) {
-      const stor = document.createElement('div');
-      stor.className = 'diplo-meta';
+        .slice(0, 8);
+      if (sharedEntries.length > 0) {
+        const cap = hi.storageLimit && Number.isFinite(hi.storageLimit) ? hi.storageLimit : 0;
+        const capHint = document.createElement('div');
+        capHint.className = 'diplo-meta';
+        capHint.style.color = '#93c5fd';
+        capHint.textContent = cap > 0 ? `Gemeinsames Insellager (Limit: ${cap}/Ware):` : 'Gemeinsames Insellager:';
+        const stockGrid = document.createElement('div');
+        stockGrid.className = 'insp-stock-chips';
+        for (const [k, amt] of sharedEntries) {
+          const chip = document.createElement('span');
+          chip.className = cap > 0 && amt >= cap ? 'insp-stock-chip full' : 'insp-stock-chip';
+          chip.textContent = `${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}: ${cap > 0 ? `${amt}/${cap}` : amt}`;
+          stockGrid.appendChild(chip);
+        }
+        this.inspectorEl.append(capHint, stockGrid);
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'diplo-meta';
+        empty.textContent = 'Insellager: leer';
+        this.inspectorEl.appendChild(empty);
+      }
+    } else if (info.serviceDetails && !info.underConstruction) {
+      const sd = info.serviceDetails;
+      const callout = document.createElement('div');
+      callout.className = 'insp-status-banner ok';
+      callout.textContent = sd.note;
+      this.inspectorEl.appendChild(callout);
+      if ((info.upkeepPerMin ?? 0) > 0) {
+        const upk = document.createElement('div');
+        upk.className = 'diplo-meta';
+        upk.textContent = `Laufender Unterhalt: -${info.upkeepPerMin} G/Min`;
+        this.inspectorEl.appendChild(upk);
+      }
+    } else if (!info.residentialDetails && !info.productionDetails && !info.underConstruction) {
       const entries = Object.entries(info.storage)
         .filter(([, amt]) => amt > 0)
         .map(([k, amt]) => `${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}: ${amt}`);
-      stor.textContent = entries.length > 0 ? `Lager: ${entries.join(', ')}` : 'Lager: leer';
-      this.inspectorEl.appendChild(stor);
+      if (entries.length > 0) {
+        const stor = document.createElement('div');
+        stor.className = 'diplo-meta';
+        stor.textContent = `Lager: ${entries.join(', ')}`;
+        this.inspectorEl.appendChild(stor);
+      }
+      if ((info.upkeepPerMin ?? 0) > 0) {
+        const upk = document.createElement('div');
+        upk.className = 'diplo-meta';
+        upk.textContent = `Laufender Unterhalt: -${info.upkeepPerMin} G/Min`;
+        this.inspectorEl.appendChild(upk);
+      }
     }
 
-    if (info.ownerId === FACTIONS.PLAYER && info.canPause && !info.underConstruction) {
-      const pauseBtn = document.createElement('button');
-      pauseBtn.type = 'button';
-      pauseBtn.className = 'inspector-action-btn';
-      pauseBtn.textContent = info.paused ? '▶ Betrieb fortsetzen' : '⏸ Betrieb pausieren (spart Unterhalt)';
-      pauseBtn.style.cssText = info.paused
-        ? 'margin-top:4px;background:#14532d;border:1px solid #4ade80;border-radius:4px;padding:4px 7px;font-size:11px;color:#dcfce7;font-weight:600;'
-        : 'margin-top:4px;background:#1b263b;border:1px solid rgba(148,163,184,0.45);border-radius:4px;padding:4px 7px;font-size:11px;color:#cbd5e1;';
-      pauseBtn.onclick = () => this.callbacks?.onTogglePauseBuilding?.(info.id);
-      this.inspectorEl.appendChild(pauseBtn);
+    if (info.radiusInfo) {
+      const ri = info.radiusInfo;
+      const badge = document.createElement('div');
+      badge.className = `insp-range-pill kind-${ri.kind}`;
+      const sibText =
+        ri.siblingCount > 0
+          ? ` · +${ri.siblingCount} gleiche auf Karte markiert`
+          : '';
+      badge.textContent = `◉ ${ri.label} (Radius ${ri.radius})${sibText}`;
+      this.inspectorEl.appendChild(badge);
     }
 
     if (info.repairing) {
@@ -271,7 +704,24 @@ export class StatsPanel {
       track.appendChild(fill);
       wrap.append(label, track);
       this.inspectorEl.appendChild(wrap);
-    } else if (
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'insp-actions';
+    if (info.ownerId === FACTIONS.PLAYER && info.canPause && !info.underConstruction) {
+      const pauseBtn = document.createElement('button');
+      pauseBtn.type = 'button';
+      pauseBtn.className = info.paused ? 'insp-btn success' : 'insp-btn';
+      pauseBtn.textContent = info.paused ? '▶ Fortsetzen' : '⏸ Pausieren';
+      pauseBtn.title = info.paused
+        ? 'Betrieb wieder aufnehmen'
+        : 'Betrieb anhalten und Unterhalt sparen';
+      pauseBtn.onclick = () => this.callbacks?.onTogglePauseBuilding?.(info.id);
+      actions.appendChild(pauseBtn);
+    }
+
+    if (
+      !info.repairing &&
       !info.underConstruction &&
       info.ownerId === FACTIONS.PLAYER &&
       info.maxHp > 0 &&
@@ -280,25 +730,27 @@ export class StatsPanel {
     ) {
       const repairBtn = document.createElement('button');
       repairBtn.type = 'button';
+      repairBtn.className = 'insp-btn primary';
       const missing = info.maxHp - info.hp;
       const cost = Math.max(10, Math.ceil(missing * 0.25));
       const estSec = Math.max(4, Math.min(20, Math.round(missing / 20)));
       repairBtn.textContent = `🔧 Reparieren (-${cost} G · ~${estSec}s)`;
-      repairBtn.style.cssText =
-        'margin-top:4px;background:#1b263b;border:1px solid rgba(244,211,94,0.45);border-radius:4px;padding:4px 7px;font-size:11px;color:#f4d35e;';
       repairBtn.onclick = () => this.callbacks?.onRepairBuilding?.(info.id);
-      this.inspectorEl.appendChild(repairBtn);
+      actions.appendChild(repairBtn);
     }
 
     if (!info.underConstruction && info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.BARRACKS) {
       const recruitBtn = document.createElement('button');
       recruitBtn.type = 'button';
       recruitBtn.id = 'btn-recruit-soldier';
+      recruitBtn.className = 'insp-btn primary';
       recruitBtn.textContent = '⚔ Schwertkämpfer (300 G · 1 Schwert)';
-      recruitBtn.style.cssText =
-        'margin-top:4px;background:#2c4b6e;border:1px solid #f4d35e;border-radius:4px;padding:5px 7px;font-size:11px;color:#f4d35e;font-weight:600;';
       recruitBtn.onclick = () => this.callbacks?.onRecruitSoldier?.(info.id);
-      this.inspectorEl.appendChild(recruitBtn);
+      actions.appendChild(recruitBtn);
+    }
+
+    if (actions.childElementCount > 0) {
+      this.inspectorEl.appendChild(actions);
     }
   }
 
@@ -410,6 +862,91 @@ export class StatsPanel {
       lockBtn.title = 'Verhindert automatische Haus-Aufstiege, um Baumaterial & Versorgung zu schonen.';
       lockBtn.onclick = () => this.callbacks?.onSetUpgradeLock?.(!locked);
       this.balanceEl.appendChild(lockBtn);
+    }
+
+    if (this.logisticsEl) {
+      this.logisticsEl.replaceChildren();
+      const log = s.logistics;
+      if (!log || log.totalCarts === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'diplo-meta';
+        empty.textContent = 'Baue ein Kontor, um Marktkarren für den Warentransport einzusetzen.';
+        this.logisticsEl.appendChild(empty);
+      } else {
+        const card = document.createElement('div');
+        card.className =
+          log.status === 'congested'
+            ? 'econ-callout warn'
+            : log.status === 'busy'
+              ? 'diplo-card'
+              : 'econ-callout ok';
+
+        const head = document.createElement('div');
+        head.className = 'econ-kv';
+        const hL = document.createElement('strong');
+        hL.textContent = `🚚 Marktkarren: ${log.busyCarts} / ${log.totalCarts} aktiv`;
+        const hR = document.createElement('strong');
+        hR.className =
+          log.status === 'congested' ? 'bal-neg' : log.status === 'ok' ? 'bal-pos' : '';
+        hR.textContent =
+          log.status === 'congested'
+            ? '🔴 Stau!'
+            : log.status === 'busy'
+              ? '⚠ Ausgelastet'
+              : '✓ Genug Karren';
+        head.append(hL, hR);
+
+        const track = document.createElement('div');
+        track.className = 'mini-progress-track';
+        const fill = document.createElement('div');
+        fill.className = `mini-progress-fill${log.status === 'congested' ? ' warn' : ''}`;
+        fill.style.width = `${log.utilizationPct}%`;
+        track.appendChild(fill);
+
+        const metrics = document.createElement('div');
+        metrics.className = 'econ-kv';
+        const mL = document.createElement('span');
+        mL.textContent =
+          log.completedPickups > 0
+            ? `Ø Abhol-Wartezeit (${log.completedPickups}×)`
+            : 'Ø Abhol-Wartezeit';
+        const mR = document.createElement('strong');
+        mR.className = log.avgPickupWaitSec >= 20 ? 'bal-neg' : log.avgPickupWaitSec > 0 ? 'bal-pos' : '';
+        mR.textContent = log.completedPickups > 0 ? fmtSec(log.avgPickupWaitSec) : 'noch keine';
+        metrics.append(mL, mR);
+
+        const waitLine = document.createElement('div');
+        waitLine.className = 'diplo-meta';
+        waitLine.textContent =
+          log.waitingProducers > 0
+            ? `Aktuell warten ${log.waitingProducers} Betriebe auf Abholung (längste: ${fmtSec(log.currentMaxWaitSec)}).`
+            : 'Aktuell wartet kein Betrieb auf Abholung.';
+
+        const advice = document.createElement('div');
+        advice.className = 'diplo-meta';
+        advice.textContent =
+          log.status === 'congested'
+            ? 'Empfehlung: Baue ein weiteres Lagerzelt (+2 Karren) oder einen Marktplatz (+2 Karren) nahe den Betrieben.'
+            : log.status === 'busy'
+              ? 'Hinweis: Karren sind gut beschäftigt — bei weiterem Ausbau zusätzliches Lagerzelt einplanen.'
+              : 'Waren werden zügig abgeholt — genug Transportkapazität vorhanden.';
+
+        card.append(head, track, metrics, waitLine, advice);
+        this.logisticsEl.appendChild(card);
+
+        if (log.topWaiting.length > 0) {
+          for (const w of log.topWaiting.slice(0, 4)) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = w.waitSeconds >= 20 ? 'bottleneck-btn' : 'logistics-wait-btn';
+            const resName = getGermanResourceName(w.resId, this.lastGameData ?? undefined);
+            const cartTag = w.cartEnRoute ? ' · 🚚 unterwegs' : '';
+            btn.textContent = `📦 ${w.label}: ${w.amount}× ${resName} · wartet ${fmtSec(w.waitSeconds)}${cartTag}`;
+            btn.onclick = () => this.callbacks?.onFocusLocation(w.x, w.y);
+            this.logisticsEl.appendChild(btn);
+          }
+        }
+      }
     }
 
     if (this.populationEl && s.population) {

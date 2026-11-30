@@ -1,5 +1,6 @@
-import { BUILDINGS, RES, UNITS } from '../../shared/constants';
-import type { BuildingDef, BuildingInstanceData, SavedCollectorState } from '../../shared/types';
+import { BUILDINGS, FACTIONS, RES, TICK_RATE, UNITS } from '../../shared/constants';
+import { getGermanBuildingName, getGermanResourceName } from '../../shared/deNames';
+import type { BuildingDef, BuildingInstanceData, GameData, SavedCollectorState } from '../../shared/types';
 import type { EconomyBuilding } from '../economy/Production';
 import type { SettlementInventory } from '../economy/Storage';
 import { CollectorUnit, UNIT_BUFFER_STRIDE } from '../entities/UnitEntity';
@@ -22,10 +23,14 @@ const STORAGE_HUB_IDS = new Set<number>([
   BUILDINGS.MAIN_SQUARE,
 ]);
 
+const MAX_PICKUP_SAMPLES = 40;
+
 export class CollectorManager {
   readonly units = new Map<number, CollectorUnit>();
   nextUnitId = 1;
   private readonly reservedTargets = new Set<number>();
+  private recentPickupWaitTicks: number[] = [];
+  private completedPickups = 0;
 
   onBuildingAdded(inst: BuildingInstanceData, def?: BuildingDef): void {
     const cx = Math.floor(inst.x + inst.sizeX * 0.5);
@@ -68,6 +73,8 @@ export class CollectorManager {
   clear(): void {
     this.units.clear();
     this.reservedTargets.clear();
+    this.recentPickupWaitTicks = [];
+    this.completedPickups = 0;
     this.nextUnitId = 1;
   }
 
@@ -476,6 +483,24 @@ export class CollectorManager {
         const taken = cap > 0 ? target.storage.remove(resId, cap) : 0;
         unit.carryResource = resId;
         unit.carryAmount = taken;
+        if (taken > 0) {
+          const waitTicks = target.outputWaitTicks;
+          target.avgPickupWaitTicks =
+            target.pickupSamples === 0
+              ? waitTicks
+              : target.avgPickupWaitTicks * 0.7 + waitTicks * 0.3;
+          target.pickupSamples++;
+          if (home.instance.ownerId === FACTIONS.PLAYER) {
+            this.recentPickupWaitTicks.push(waitTicks);
+            if (this.recentPickupWaitTicks.length > MAX_PICKUP_SAMPLES) {
+              this.recentPickupWaitTicks.shift();
+            }
+            this.completedPickups++;
+          }
+          if (!findAvailableOutputResource(target)) {
+            target.outputWaitTicks = 0;
+          }
+        }
       }
       return false;
     }
@@ -538,5 +563,97 @@ export class CollectorManager {
       return false;
     }
     return false;
+  }
+
+  isMarketCartEnRouteTo(buildingId: number): boolean {
+    for (const unit of this.units.values()) {
+      if (
+        unit.unitTypeId === UNITS.STORAGE_COLLECTOR &&
+        unit.targetBuildingId === buildingId &&
+        (unit.state === 'MOVE_TO_TARGET' || unit.state === 'WORK_AT_TARGET')
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getHubCartSummary(
+    hubBuildingId: number,
+    econBuildings: ReadonlyMap<number, EconomyBuilding>,
+    gameData: GameData,
+  ): { total: number; busy: number; tasks: string[] } {
+    let total = 0;
+    let busy = 0;
+    const tasks: string[] = [];
+    for (const unit of this.units.values()) {
+      if (unit.unitTypeId !== UNITS.STORAGE_COLLECTOR || unit.homeBuildingId !== hubBuildingId) continue;
+      total++;
+      if (unit.state === 'IDLE') {
+        tasks.push(`Karren #${total}: Bereit`);
+      } else {
+        busy++;
+        const target = econBuildings.get(unit.targetBuildingId);
+        const targetName = target
+          ? getGermanBuildingName(target.instance.buildingId, gameData, target.instance.level)
+          : 'Betrieb';
+        const resId = unit.carryAmount > 0 ? unit.carryResource : unit.requestedResId;
+        const resName = resId > 0 ? getGermanResourceName(resId, gameData) : 'Waren';
+        if (unit.state === 'MOVE_HOME') {
+          tasks.push(`Karren #${total}: Liefert ${unit.carryAmount}× ${resName}`);
+        } else {
+          tasks.push(`Karren #${total}: Holt ${resName} (${targetName})`);
+        }
+      }
+    }
+    return { total, busy, tasks };
+  }
+
+  getLogisticsStats(
+    econBuildings: ReadonlyMap<number, EconomyBuilding>,
+    ownerId: number,
+  ): {
+    totalCarts: number;
+    busyCarts: number;
+    avgPickupWaitSec: number;
+    completedPickups: number;
+    enRouteTargets: Set<number>;
+  } {
+    let totalCarts = 0;
+    let busyCarts = 0;
+    const enRouteTargets = new Set<number>();
+
+    for (const unit of this.units.values()) {
+      if (unit.unitTypeId !== UNITS.STORAGE_COLLECTOR) continue;
+      const home = econBuildings.get(unit.homeBuildingId);
+      if (!home || home.instance.ownerId !== ownerId || home.underConstruction) continue;
+      totalCarts++;
+      if (unit.state !== 'IDLE') {
+        busyCarts++;
+        if (
+          unit.targetBuildingId > 0 &&
+          (unit.state === 'MOVE_TO_TARGET' || unit.state === 'WORK_AT_TARGET')
+        ) {
+          enRouteTargets.add(unit.targetBuildingId);
+        }
+      }
+    }
+
+    let avgPickupWaitSec = 0;
+    if (this.recentPickupWaitTicks.length > 0) {
+      let sum = 0;
+      for (let i = 0; i < this.recentPickupWaitTicks.length; i++) {
+        sum += this.recentPickupWaitTicks[i]!;
+      }
+      avgPickupWaitSec = Math.round((sum / this.recentPickupWaitTicks.length / TICK_RATE) * 10) / 10;
+    }
+
+    return {
+      totalCarts,
+      busyCarts,
+      avgPickupWaitSec,
+      completedPickups: this.completedPickups,
+      enRouteTargets,
+    };
   }
 }

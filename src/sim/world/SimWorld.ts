@@ -657,6 +657,7 @@ export class SimWorld {
     const inv = islandId >= 0 ? this.settlements.get(islandId) : undefined;
     const stock = inv?.toSnapshot();
     const storageLimit = inv ? inv.getCapacity() : undefined;
+    const profile = DIFFICULTY_PROFILES[this.difficulty];
     return buildInspectorInfo(
       instanceId,
       this.buildings,
@@ -668,6 +669,8 @@ export class SimWorld {
       {
         taxRate: this.taxRate,
         upgradesLocked: this.upgradesLocked,
+        upkeepMultiplier: profile.upkeepMultiplier,
+        collectors: this.collectors,
         ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
       },
     );
@@ -729,6 +732,7 @@ export class SimWorld {
         ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
         soldierCount: this.countPlayerSoldiers(),
         armyStance: this.armyStance,
+        collectors: this.collectors,
       },
     );
   }
@@ -1342,9 +1346,10 @@ export class SimWorld {
       scenarioChanged = this.evaluateScenarioStep(tick);
     }
 
-    if (econChanged || tierUnlocked || shipChanged || neutralChanged || aiChanged || combatChanged || repairChanged || scenarioChanged) {
+    const periodicStatsRefresh = tick % 32 === 0 && this.settledIslands.size > 0;
+    if (econChanged || tierUnlocked || shipChanged || neutralChanged || aiChanged || combatChanged || repairChanged || scenarioChanged || periodicStatsRefresh) {
       this.syncActiveResources();
-      if (tierUnlocked) this.refreshEconomyStats();
+      if (tierUnlocked || periodicStatsRefresh) this.refreshEconomyStats();
     }
 
     return {
@@ -1358,6 +1363,7 @@ export class SimWorld {
         combatChanged ||
         repairChanged ||
         scenarioChanged ||
+        periodicStatsRefresh ||
         this.combat.projectiles.length > 0 ||
         this.tickAddedBuffer.length > 0 ||
         this.tickUpdatedBuffer.length > 0 ||

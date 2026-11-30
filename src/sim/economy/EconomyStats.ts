@@ -1,18 +1,26 @@
 import { BUILDINGS, FACTIONS, RES, TICK_RATE, TIER } from '../../shared/constants';
-import { getGermanBuildingName } from '../../shared/deNames';
+import { getGermanBuildingName, getGermanResourceName } from '../../shared/deNames';
+import { getBuildingRadiusInfo } from '../../shared/progression';
 import type {
   ArmyStance,
   BottleneckWarning,
   BuildingInspectorInfo,
   BuildingInstanceData,
+  BuildingSlotEntry,
   DifficultyLevel,
   EconomyStats,
   GameData,
+  LogisticsOverview,
   PopulationOverview,
+  ProductionInspectorDetails,
   ProductionLineDef,
   ResourceFlowEntry,
+  ServiceInspectorDetails,
+  WaitingProducerInfo,
 } from '../../shared/types';
 import type { WorldGrid } from '../world/Grid';
+import { distanceBetweenBuildings, findAvailableOutputResource } from './CollectorHelpers';
+import type { CollectorManager } from './CollectorManager';
 import { canPauseBuilding, getTaxHappinessModifier, type EconomyBuilding } from './Production';
 
 const SKIP_BOTTLENECK_IDS = new Set<number>([
@@ -133,6 +141,7 @@ export interface EconomyStatsOptions {
   readonly storageLimit?: number;
   readonly soldierCount?: number;
   readonly armyStance?: ArmyStance;
+  readonly collectors?: CollectorManager;
 }
 
 export function computeEconomyStats(
@@ -337,6 +346,58 @@ export function computeEconomyStats(
     unlockedTier,
   };
 
+  let logistics: LogisticsOverview | undefined;
+  if (options?.collectors) {
+    const cartStats = options.collectors.getLogisticsStats(econBuildings, ownerId);
+    const waitingList: WaitingProducerInfo[] = [];
+    let currentMaxWaitSec = 0;
+
+    for (const eb of econBuildings.values()) {
+      const inst = eb.instance;
+      if (inst.ownerId !== ownerId || eb.underConstruction) continue;
+      const avail = findAvailableOutputResource(eb);
+      if (!avail) continue;
+      const waitSec = round1(eb.outputWaitTicks / TICK_RATE);
+      if (waitSec > currentMaxWaitSec) currentMaxWaitSec = waitSec;
+      waitingList.push({
+        buildingId: inst.id,
+        x: inst.x,
+        y: inst.y,
+        label: getGermanBuildingName(inst.buildingId, gameData, inst.level),
+        resId: avail.resId,
+        amount: avail.amount,
+        waitSeconds: waitSec,
+        cartEnRoute: cartStats.enRouteTargets.has(inst.id),
+      });
+    }
+    waitingList.sort((a, b) => b.waitSeconds - a.waitSeconds || b.amount - a.amount);
+
+    const utilizationPct =
+      cartStats.totalCarts > 0 ? Math.round((cartStats.busyCarts / cartStats.totalCarts) * 100) : 0;
+    const status: LogisticsOverview['status'] =
+      currentMaxWaitSec >= 25 ||
+      cartStats.avgPickupWaitSec >= 22 ||
+      (cartStats.totalCarts > 0 && waitingList.length >= cartStats.totalCarts + 2)
+        ? 'congested'
+        : currentMaxWaitSec >= 12 ||
+            cartStats.avgPickupWaitSec >= 12 ||
+            (cartStats.totalCarts > 0 && cartStats.busyCarts >= cartStats.totalCarts && waitingList.length > 0)
+          ? 'busy'
+          : 'ok';
+
+    logistics = {
+      totalCarts: cartStats.totalCarts,
+      busyCarts: cartStats.busyCarts,
+      utilizationPct,
+      waitingProducers: waitingList.length,
+      currentMaxWaitSec,
+      avgPickupWaitSec: cartStats.avgPickupWaitSec,
+      completedPickups: cartStats.completedPickups,
+      status,
+      topWaiting: waitingList.slice(0, 5),
+    };
+  }
+
   return {
     incomePerMin,
     upkeepPerMin,
@@ -346,6 +407,7 @@ export function computeEconomyStats(
     bottlenecks,
     resourceFlows,
     population,
+    ...(logistics ? { logistics } : {}),
     buildingCounts,
     ...(options?.difficulty ? { difficulty: options.difficulty } : {}),
     taxRate,
@@ -362,6 +424,8 @@ export interface InspectorOptions {
   readonly taxRate?: number;
   readonly upgradesLocked?: boolean;
   readonly storageLimit?: number;
+  readonly upkeepMultiplier?: number;
+  readonly collectors?: CollectorManager;
 }
 
 export function buildInspectorInfo(
@@ -529,12 +593,17 @@ export function buildInspectorInfo(
       upgradeHint = `Aufstieg zu Aristokraten: ab 80 % + Schule, Badehaus, Arzt + Gewürz/Süßwaren + 2 B, 3 Z.`;
     }
 
+    const tierDef = gameData.tiers[level];
+    const taxIncomePerMin =
+      tierDef && !eb.onFire ? Math.round(tierDef.taxIncome * eb.inhabitants * taxRate) * 2 : 0;
+
     residentialDetails = {
       happinessDeltaPerSec: delta,
       hasRoad,
-      maxInhabitants: gameData.tiers[level]?.inhabitantsMax ?? eb.inhabitants,
+      maxInhabitants: tierDef?.inhabitantsMax ?? eb.inhabitants,
       needs,
       upgradeHint,
+      taxIncomePerMin,
     };
   }
 
@@ -551,7 +620,15 @@ export function buildInspectorInfo(
         if (resId !== RES.GOLD && v > 0) sharedInventory[resId] = v;
       }
     }
-    const marketCarts = inst.buildingId === BUILDINGS.WAREHOUSE ? 3 : 2;
+    const cartSummary = inspectorOptions?.collectors?.getHubCartSummary(inst.id, econBuildings, gameData);
+    const islandLogistics = inspectorOptions?.collectors?.getLogisticsStats(econBuildings, inst.ownerId);
+    let waitingProducers = 0;
+    for (const other of econBuildings.values()) {
+      if (other.instance.ownerId === inst.ownerId && !other.underConstruction && findAvailableOutputResource(other)) {
+        waitingProducers++;
+      }
+    }
+    const marketCarts = cartSummary?.total ?? (inst.buildingId === BUILDINGS.WAREHOUSE ? 3 : 2);
     const storageLimit = inspectorOptions?.storageLimit;
     const limitSuffix =
       storageLimit !== undefined && Number.isFinite(storageLimit)
@@ -559,15 +636,199 @@ export function buildInspectorInfo(
         : '';
     const note =
       inst.buildingId === BUILDINGS.MAIN_SQUARE
-        ? `Verteilzentrum mit 2 Marktkarren · Gemeinsames Insellager${limitSuffix}.`
+        ? `Verteilzentrum mit ${marketCarts} Marktkarren · Gemeinsames Insellager${limitSuffix}.`
         : inst.buildingId === BUILDINGS.WAREHOUSE
-          ? `Insel-Kontor mit 3 Marktkarren · Gemeinsames Insellager & Seehandel${limitSuffix}.`
-          : `Lagerzelt mit 2 Marktkarren · Gemeinsames Insellager (+30 Limit)${limitSuffix}.`;
+          ? `Insel-Kontor mit ${marketCarts} Marktkarren · Gemeinsames Insellager & Seehandel${limitSuffix}.`
+          : `Lagerzelt mit ${marketCarts} Marktkarren · Gemeinsames Insellager (+30 Limit)${limitSuffix}.`;
     hubInfo = {
       marketCarts,
+      ...(cartSummary ? { busyCarts: cartSummary.busy, cartTasks: cartSummary.tasks } : {}),
+      ...(islandLogistics
+        ? { avgPickupWaitSec: islandLogistics.avgPickupWaitSec, waitingProducers }
+        : {}),
       sharedInventory,
       note,
       ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
+    };
+  }
+
+  const def = gameData.buildings[inst.buildingId];
+  const upkeepMultiplier = inspectorOptions?.upkeepMultiplier ?? 1.0;
+  const upkeepPerMin = def && def.cost > 0 ? Math.round(def.cost * 2 * upkeepMultiplier) : 0;
+  const upkeepInactivePerMin =
+    def && def.costInactive > 0 ? Math.round(def.costInactive * 2 * upkeepMultiplier) : 0;
+
+  let productionDetails: ProductionInspectorDetails | undefined;
+  if (
+    eb &&
+    def &&
+    def.productionLines.length > 0 &&
+    !SKIP_BOTTLENECK_IDS.has(inst.buildingId) &&
+    !eb.underConstruction
+  ) {
+    const repLine = selectRepresentativeLine(eb) ?? def.productionLines[eb.activeLineIndex] ?? def.productionLines[0];
+    const cycleSeconds = repLine && repLine.time > 0 ? round1(repLine.time) : 0;
+    const remainingSeconds =
+      eb.producing && eb.totalTicks > 0
+        ? Math.max(0, Math.ceil((eb.totalTicks - eb.progressTicks) / TICK_RATE))
+        : 0;
+    const primaryOut = repLine?.produces[0];
+    const ratePerMin =
+      repLine && repLine.time > 0 && primaryOut ? round1((60 / repLine.time) * primaryOut[1]) : 0;
+    const utilizationPct =
+      eb.recentTotalTicks >= 16
+        ? Math.max(0, Math.min(100, Math.round((eb.recentActiveTicks / eb.recentTotalTicks) * 100)))
+        : eb.producing
+          ? 100
+          : 0;
+
+    const needsRoad =
+      inst.buildingId !== BUILDINGS.LUMBERJACK &&
+      inst.buildingId !== BUILDINGS.FISHER &&
+      inst.buildingId !== BUILDINGS.HUNTER &&
+      inst.buildingId !== BUILDINGS.SALT_PONDS;
+    const hasRoad = grid ? hasRoadContact(grid, inst) : true;
+    const cartEnRoute = inspectorOptions?.collectors?.isMarketCartEnRouteTo(inst.id) ?? false;
+
+    let status: ProductionInspectorDetails['status'] = 'idle';
+    let statusLabel = 'Bereit';
+    let missingResId: number | undefined;
+    if (eb.paused) {
+      status = 'paused';
+      statusLabel = 'Pausiert (spart Unterhalt)';
+    } else if (needsRoad && !hasRoad) {
+      status = 'no_road';
+      statusLabel = 'Keine Straßenanbindung!';
+    } else if (eb.producing) {
+      status = 'producing';
+      statusLabel = `Produziert (${Math.round(progressRatio * 100)}% · noch ~${remainingSeconds} s)`;
+    } else if (repLine) {
+      const outFull = repLine.produces.some((p) => eb.storage.getFree(p[0]) < p[1]);
+      if (outFull) {
+        status = 'storage_full';
+        statusLabel = cartEnRoute
+          ? 'Ausgangslager voll — Marktkarren unterwegs!'
+          : 'Ausgangslager voll — wartet auf Abholung';
+      } else {
+        for (const c of repLine.consumes) {
+          if (c[0] !== RES.GOLD && !eb.storage.has(c[0], Math.abs(c[1]))) {
+            missingResId = c[0];
+            break;
+          }
+        }
+        if (missingResId !== undefined) {
+          status = 'waiting_input';
+          statusLabel = `Wartet auf ${getGermanResourceName(missingResId, gameData)}`;
+        }
+      }
+    }
+
+    const seenSlots = new Set<string>();
+    const slots: BuildingSlotEntry[] = [];
+    if (repLine) {
+      for (const c of repLine.consumes) {
+        const resId = c[0];
+        if (resId === RES.GOLD) continue;
+        const limit = eb.storage.getLimit(resId);
+        if (limit <= 0) continue;
+        const key = `in:${resId}`;
+        if (seenSlots.has(key)) continue;
+        seenSlots.add(key);
+        slots.push({ resId, amount: eb.storage.get(resId), limit, role: 'input' });
+      }
+      for (const p of repLine.produces) {
+        const resId = p[0];
+        if (resId === RES.GOLD) continue;
+        const limit = eb.storage.getLimit(resId);
+        if (limit <= 0) continue;
+        const key = `out:${resId}`;
+        if (seenSlots.has(key)) continue;
+        seenSlots.add(key);
+        slots.push({ resId, amount: eb.storage.get(resId), limit, role: 'output' });
+      }
+    }
+
+    const inText = repLine
+      ? repLine.consumes
+          .filter((c) => c[0] !== RES.GOLD)
+          .map((c) => `${Math.abs(c[1])}× ${getGermanResourceName(c[0], gameData)}`)
+          .join(' + ')
+      : '';
+    const outText = repLine
+      ? repLine.produces
+          .map((p) => `${p[1]}× ${getGermanResourceName(p[0], gameData)}`)
+          .join(' + ')
+      : '';
+    const recipeText =
+      inText && outText
+        ? `${inText} → ${outText} (${cycleSeconds} s)`
+        : outText
+          ? `Erzeugt ${outText} (${cycleSeconds} s)`
+          : '';
+
+    productionDetails = {
+      status,
+      statusLabel,
+      cycleSeconds,
+      remainingSeconds,
+      ratePerMin,
+      utilizationPct,
+      inputWaitSeconds: round1(eb.inputWaitTicks / TICK_RATE),
+      avgInputWaitSeconds: round1(eb.avgInputWaitTicks / TICK_RATE),
+      outputWaitSeconds: round1(eb.outputWaitTicks / TICK_RATE),
+      avgPickupWaitSeconds: round1(eb.avgPickupWaitTicks / TICK_RATE),
+      pickupSamples: eb.pickupSamples,
+      cartEnRoute,
+      ...(missingResId !== undefined ? { missingResId } : {}),
+      slots,
+      recipeText,
+    };
+  }
+
+  const rawRadius = getBuildingRadiusInfo(inst.buildingId, gameData);
+  let siblingCount = 0;
+  if (rawRadius) {
+    for (const other of buildings.values()) {
+      if (other.id !== inst.id && other.ownerId === inst.ownerId && other.buildingId === inst.buildingId) {
+        siblingCount++;
+      }
+    }
+  }
+  const radiusInfo: BuildingInspectorInfo['radiusInfo'] = rawRadius
+    ? {
+        radius: rawRadius.radius,
+        kind: rawRadius.kind,
+        label: rawRadius.label,
+        siblingCount,
+      }
+    : undefined;
+
+  let serviceDetails: ServiceInspectorDetails | undefined;
+  if (rawRadius && rawRadius.kind === 'service' && !eb?.underConstruction) {
+    let coveredHouses = 0;
+    for (const other of buildings.values()) {
+      if (
+        other.ownerId === inst.ownerId &&
+        other.buildingId === BUILDINGS.RESIDENTIAL &&
+        !other.underConstruction &&
+        distanceBetweenBuildings(inst, other) <= rawRadius.radius
+      ) {
+        coveredHouses++;
+      }
+    }
+    serviceDetails = {
+      coveredHouses,
+      radius: rawRadius.radius,
+      note:
+        coveredHouses === 1
+          ? `Versorgt 1 Wohnhaus im Radius ${rawRadius.radius}.`
+          : `Versorgt ${coveredHouses} Wohnhäuser im Radius ${rawRadius.radius}.`,
+    };
+  } else if (rawRadius && rawRadius.kind === 'combat' && !eb?.underConstruction) {
+    serviceDetails = {
+      coveredHouses: 0,
+      radius: rawRadius.radius,
+      note: `Beschießt feindliche Schiffe im Radius ${rawRadius.radius} Felder.`,
     };
   }
 
@@ -593,13 +854,18 @@ export function buildInspectorInfo(
     plagued: eb ? eb.diseaseTicksRemaining > 0 : false,
     hp: inst.hp ?? 0,
     maxHp: inst.maxHp ?? 0,
+    ...(upkeepPerMin > 0 ? { upkeepPerMin } : {}),
+    ...(upkeepInactivePerMin > 0 ? { upkeepInactivePerMin } : {}),
     ...(eb?.repairing ? { repairing: true, repairProgress } : {}),
     ...(eb?.paused ? { paused: true } : {}),
     ...(canPause ? { canPause: true } : {}),
     ...(eb?.underConstruction
       ? { underConstruction: true, constructionProgress, constructionSecondsLeft }
       : {}),
+    ...(radiusInfo ? { radiusInfo } : {}),
     ...(residentialDetails ? { residentialDetails } : {}),
     ...(hubInfo ? { hubInfo } : {}),
+    ...(productionDetails ? { productionDetails } : {}),
+    ...(serviceDetails ? { serviceDetails } : {}),
   };
 }

@@ -16,8 +16,46 @@ export interface PreviewTileSpan {
   radiusColor?: number;
 }
 
+export interface RangeCircleSpec {
+  readonly id: number;
+  readonly x: number;
+  readonly y: number;
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly radius: number;
+  readonly color: number;
+}
+
+export function collectSameTypeRangeCircles(
+  buildings: ReadonlyMap<number, BuildingInstanceData>,
+  buildingId: number,
+  ownerId: number,
+  excludeId: number | null,
+  radius: number,
+  color: number,
+): RangeCircleSpec[] {
+  if (radius <= 0) return [];
+  const out: RangeCircleSpec[] = [];
+  for (const b of buildings.values()) {
+    if (b.ownerId !== ownerId) continue;
+    if (b.buildingId !== buildingId) continue;
+    if (excludeId !== null && b.id === excludeId) continue;
+    out.push({
+      id: b.id,
+      x: b.x,
+      y: b.y,
+      sizeX: b.sizeX,
+      sizeY: b.sizeY,
+      radius,
+      color,
+    });
+  }
+  return out;
+}
+
 export class BuildPreview {
   private readonly container: Container;
+  private readonly rangeOverlayGfx = new Graphics();
   private readonly footprintGfx = new Graphics();
   private readonly pathGfx = new Graphics();
   private readonly selectionGfx = new Graphics();
@@ -39,6 +77,7 @@ export class BuildPreview {
     this.ghostSprite.alpha = 0.65;
     this.ghostSprite.visible = false;
     this.container.addChild(
+      this.rangeOverlayGfx,
       this.footprintGfx,
       this.pathGfx,
       this.selectionGfx,
@@ -212,6 +251,89 @@ export class BuildPreview {
     this.selectionGfx
       .ellipse(this.tempPt.x, this.tempPt.y, 44 * ASSET_SCALE, 22 * ASSET_SCALE)
       .stroke({ width: 2.5 * ASSET_SCALE, color: 0xf4d35e, alpha: 0.9 });
+  }
+
+  clearRangeOverlays(): void {
+    this.rangeOverlayGfx.clear();
+  }
+
+  updateSelectionAndSiblingRanges(
+    selectedBuilding: BuildingInstanceData | null,
+    primaryRadius: { radius: number; color: number } | null,
+    siblings: readonly RangeCircleSpec[],
+    camRotation: CameraRotation,
+  ): void {
+    this.rangeOverlayGfx.clear();
+
+    // 1. Draw same-type sibling circles in soft dashed style for overlap planning
+    for (let i = 0; i < siblings.length; i++) {
+      const s = siblings[i];
+      if (!s || s.radius <= 0) continue;
+      footprintScreenCenter(s.x, s.y, s.sizeX, s.sizeY, camRotation, this.tempPt);
+      const rx = s.radius * TILE_HALF_WIDTH;
+      const ry = s.radius * TILE_HALF_HEIGHT;
+      this.rangeOverlayGfx.ellipse(this.tempPt.x, this.tempPt.y, rx, ry).fill({
+        color: s.color,
+        alpha: 0.045,
+      });
+      this.drawDashedIsoEllipse(this.rangeOverlayGfx, this.tempPt.x, this.tempPt.y, rx, ry, s.color, 0.58);
+      this.drawIsoRect(this.rangeOverlayGfx, s.x, s.y, s.sizeX, s.sizeY, camRotation, s.color, 0.08);
+    }
+
+    // 2. Draw primary selected building footprint highlight & crisp solid range circle
+    if (selectedBuilding) {
+      const accent = primaryRadius?.color ?? 0xf4d35e;
+      if (primaryRadius && primaryRadius.radius > 0) {
+        footprintScreenCenter(
+          selectedBuilding.x,
+          selectedBuilding.y,
+          selectedBuilding.sizeX,
+          selectedBuilding.sizeY,
+          camRotation,
+          this.tempPt,
+        );
+        const rx = primaryRadius.radius * TILE_HALF_WIDTH;
+        const ry = primaryRadius.radius * TILE_HALF_HEIGHT;
+        this.rangeOverlayGfx
+          .ellipse(this.tempPt.x, this.tempPt.y, rx, ry)
+          .fill({ color: accent, alpha: 0.095 })
+          .stroke({ width: 2.3 * ASSET_SCALE, color: accent, alpha: 0.92 });
+      }
+      this.drawIsoRect(
+        this.rangeOverlayGfx,
+        selectedBuilding.x,
+        selectedBuilding.y,
+        selectedBuilding.sizeX,
+        selectedBuilding.sizeY,
+        camRotation,
+        accent,
+        0.2,
+      );
+    }
+  }
+
+  private drawDashedIsoEllipse(
+    gfx: Graphics,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    color: number,
+    alpha: number,
+  ): void {
+    const dashes = 32;
+    const step = (Math.PI * 2) / dashes;
+    const dashArc = step * 0.56;
+    for (let i = 0; i < dashes; i++) {
+      const a0 = i * step;
+      const a1 = a0 + dashArc;
+      const am = (a0 + a1) * 0.5;
+      gfx
+        .moveTo(cx + Math.cos(a0) * rx, cy + Math.sin(a0) * ry)
+        .lineTo(cx + Math.cos(am) * rx, cy + Math.sin(am) * ry)
+        .lineTo(cx + Math.cos(a1) * rx, cy + Math.sin(a1) * ry);
+    }
+    gfx.stroke({ width: 1.5 * ASSET_SCALE, color, alpha });
   }
 
   clearHover(): void {

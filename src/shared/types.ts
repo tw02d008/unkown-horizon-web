@@ -453,6 +453,29 @@ export interface PopulationOverview {
   readonly unlockedTier: number;
 }
 
+export interface WaitingProducerInfo {
+  readonly buildingId: number;
+  readonly x: number;
+  readonly y: number;
+  readonly label: string;
+  readonly resId: number;
+  readonly amount: number;
+  readonly waitSeconds: number;
+  readonly cartEnRoute: boolean;
+}
+
+export interface LogisticsOverview {
+  readonly totalCarts: number;
+  readonly busyCarts: number;
+  readonly utilizationPct: number;
+  readonly waitingProducers: number;
+  readonly currentMaxWaitSec: number;
+  readonly avgPickupWaitSec: number;
+  readonly completedPickups: number;
+  readonly status: 'ok' | 'busy' | 'congested';
+  readonly topWaiting: WaitingProducerInfo[];
+}
+
 export interface EconomyStats {
   readonly incomePerMin: number;
   readonly upkeepPerMin: number;
@@ -462,6 +485,7 @@ export interface EconomyStats {
   readonly bottlenecks: BottleneckWarning[];
   readonly resourceFlows?: ResourceFlowEntry[];
   readonly population?: PopulationOverview;
+  readonly logistics?: LogisticsOverview;
   readonly buildingCounts?: Record<number, number>;
   readonly difficulty?: DifficultyLevel;
   readonly taxRate?: number;
@@ -483,13 +507,56 @@ export interface ResidentialInspectorDetails {
   readonly maxInhabitants: number;
   readonly needs: ResidentialNeedItem[];
   readonly upgradeHint: string;
+  readonly taxIncomePerMin?: number;
 }
 
 export interface StorageHubInspectorInfo {
   readonly marketCarts: number;
+  readonly busyCarts?: number;
+  readonly cartTasks?: string[];
+  readonly avgPickupWaitSec?: number;
+  readonly waitingProducers?: number;
   readonly sharedInventory: Record<number, number>;
   readonly note: string;
   readonly storageLimit?: number;
+}
+
+export interface BuildingSlotEntry {
+  readonly resId: number;
+  readonly amount: number;
+  readonly limit: number;
+  readonly role: 'input' | 'output';
+}
+
+export interface ProductionInspectorDetails {
+  readonly status: 'producing' | 'waiting_input' | 'storage_full' | 'no_road' | 'paused' | 'idle';
+  readonly statusLabel: string;
+  readonly cycleSeconds: number;
+  readonly remainingSeconds: number;
+  readonly ratePerMin: number;
+  readonly utilizationPct: number;
+  readonly inputWaitSeconds: number;
+  readonly avgInputWaitSeconds: number;
+  readonly outputWaitSeconds: number;
+  readonly avgPickupWaitSeconds: number;
+  readonly pickupSamples: number;
+  readonly cartEnRoute: boolean;
+  readonly missingResId?: number;
+  readonly slots: BuildingSlotEntry[];
+  readonly recipeText: string;
+}
+
+export interface ServiceInspectorDetails {
+  readonly coveredHouses: number;
+  readonly radius: number;
+  readonly note: string;
+}
+
+export interface InspectorRadiusInfo {
+  readonly radius: number;
+  readonly kind: 'territory' | 'harvest' | 'service' | 'combat';
+  readonly label: string;
+  readonly siblingCount: number;
 }
 
 export interface BuildingInspectorInfo {
@@ -509,6 +576,8 @@ export interface BuildingInspectorInfo {
   readonly plagued: boolean;
   readonly hp: number;
   readonly maxHp: number;
+  readonly upkeepPerMin?: number;
+  readonly upkeepInactivePerMin?: number;
   readonly repairing?: boolean;
   readonly repairProgress?: number;
   readonly paused?: boolean;
@@ -516,8 +585,11 @@ export interface BuildingInspectorInfo {
   readonly underConstruction?: boolean;
   readonly constructionProgress?: number;
   readonly constructionSecondsLeft?: number;
+  readonly radiusInfo?: InspectorRadiusInfo;
   readonly residentialDetails?: ResidentialInspectorDetails;
   readonly hubInfo?: StorageHubInspectorInfo;
+  readonly productionDetails?: ProductionInspectorDetails;
+  readonly serviceDetails?: ServiceInspectorDetails;
 }
 
 export interface SoundEventCue {

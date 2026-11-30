@@ -1,6 +1,7 @@
 import { TilemapPipe } from '@pixi/tilemap';
 import { Matrix } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
+import { collectSameTypeRangeCircles } from '../src/render/BuildPreview';
 import { patchTilemapPipeUniforms } from '../src/render/layers/patchTilemapPipe';
 import { extractTerritoryBorderSegments } from '../src/render/TerritoryBorderOverlay';
 import { BUILDINGS, FACTIONS, GROUND_ID, RES, TIER } from '../src/shared/constants';
@@ -146,9 +147,11 @@ function createSyntheticFixtures(): { gameData: GameData; mapData: MapData } {
       [BUILDINGS.LUMBERJACK]: createMinimalBuildingDef(BUILDINGS.LUMBERJACK, 'lumberjack', {
         sizeX: 2,
         sizeY: 2,
+        radius: 8,
         cost: 5,
         costInactive: 1,
         buildingCosts: { [RES.GOLD]: 100, [RES.BOARDS]: 4 },
+        storage: { type: 'SlotsStorage', slotSizes: { [RES.TREES]: 5, [RES.BOARDS]: 5 } },
         productionLines: [
           { id: 'boards', time: 20, consumes: [[RES.TREES, -1]], produces: [[RES.BOARDS, 1]] },
         ],
@@ -647,5 +650,67 @@ describe('UX & Bugfix verification suite', () => {
     expect(restoredShip.embarkedSoldiers.length).toBe(0);
     expect(restored.groundUnits.size).toBe(2);
   });
+
+  it('tracks per-building input/pickup wait times, market cart logistics statistics, and same-type sibling range circles', () => {
+    const { gameData, mapData } = createSyntheticFixtures();
+    const world = new SimWorld(1602, mapData, gameData, false, null, false);
+
+    const whRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45);
+    expect(whRes.ok).toBe(true);
+    if (!whRes.ok) return;
+    const whId = whRes.diff.addedBuildings[0]!.id;
+
+    // Place 2 lumberjacks to test both sibling range circles and input/pickup wait telemetry
+    const lj1Res = world.placeBuilding(BUILDINGS.LUMBERJACK, 8, 8, 45);
+    const lj2Res = world.placeBuilding(BUILDINGS.LUMBERJACK, 12, 8, 45);
+    expect(lj1Res.ok).toBe(true);
+    expect(lj2Res.ok).toBe(true);
+    if (!lj1Res.ok || !lj2Res.ok) return;
+    const lj1Id = lj1Res.diff.addedBuildings[0]!.id;
+    const lj2Id = lj2Res.diff.addedBuildings[0]!.id;
+
+    // Connect warehouse (x=4..6, y=8..10) to lj1 (x=8..9, y=8..9) with a road tile at (7, 9)
+    expect(world.placeBuilding(BUILDINGS.TRAIL, 7, 9, 45).ok).toBe(true);
+
+    // Same-type sibling range extraction excludes selected building and finds the sibling
+    const siblings = collectSameTypeRangeCircles(
+      world.buildings,
+      BUILDINGS.LUMBERJACK,
+      FACTIONS.PLAYER,
+      lj1Id,
+      8,
+      0x4ade80,
+    );
+    expect(siblings).toHaveLength(1);
+    expect(siblings[0]?.id).toBe(lj2Id);
+
+    // Step 32 ticks (2s) with no trees: lj1 waits for input -> inputWaitSeconds > 0
+    for (let t = 0; t < 32; t++) world.stepTick();
+    const waitInsp = world.inspectBuilding(lj1Id);
+    expect(waitInsp?.radiusInfo?.siblingCount).toBe(1);
+    expect(waitInsp?.productionDetails?.status).toBe('waiting_input');
+    expect(waitInsp?.productionDetails?.inputWaitSeconds).toBeGreaterThanOrEqual(2);
+
+    // Provide trees and finished boards waiting for pickup -> market cart picks up boards & records pickup wait
+    const lj1Eb = world.econBuildings.get(lj1Id)!;
+    lj1Eb.storage.add(RES.TREES, 2);
+    lj1Eb.storage.add(RES.BOARDS, 3);
+    // Let goods wait briefly before pickup completes
+    for (let t = 0; t < 160; t++) world.stepTick();
+
+    const afterInsp = world.inspectBuilding(lj1Id);
+    expect(afterInsp?.productionDetails?.avgInputWaitSeconds).toBeGreaterThan(0);
+    expect(afterInsp?.productionDetails?.pickupSamples).toBeGreaterThanOrEqual(1);
+
+    const stats = world.getEconomyStats();
+    expect(stats.logistics).toBeDefined();
+    expect(stats.logistics?.totalCarts).toBe(3);
+    expect(stats.logistics?.completedPickups).toBeGreaterThanOrEqual(1);
+
+    const hubInsp = world.inspectBuilding(whId);
+    expect(hubInsp?.hubInfo?.marketCarts).toBe(3);
+    expect(hubInsp?.hubInfo?.cartTasks?.length).toBe(3);
+  });
 });
+
 
