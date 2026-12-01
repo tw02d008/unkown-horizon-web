@@ -171,7 +171,15 @@ export class WorldMirror {
 
     for (let i = 0; i < updated.length; i++) {
       const b = updated[i];
-      if (b) this.buildings.set(b.id, b);
+      if (!b) continue;
+      this.buildings.set(b.id, b);
+      if (b.buildingId === BUILDINGS.WAREHOUSE) {
+        const islandId = this.grid.getIslandId(b.x, b.y);
+        if (islandId >= 0) {
+          this.settledIslands.add(islandId);
+          this.islandOwners.set(islandId, b.ownerId);
+        }
+      }
     }
 
     for (let i = 0; i < claimedTiles.length; i++) {

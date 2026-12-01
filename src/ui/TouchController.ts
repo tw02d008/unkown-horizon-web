@@ -158,6 +158,9 @@ export type TouchActionBarState =
       targetLabel: string;
     }
   | {
+      kind: 'eyedropper';
+    }
+  | {
       kind: 'pathTest';
       hasStart: boolean;
     }
@@ -303,6 +306,14 @@ export class TouchActionBar {
         makeBtn('🗑 Abreißen', 'danger-solid', () => this.callbacks?.onConfirmDemolish(), !state.hasTarget),
         makeBtn('✕ Fertig', 'secondary', () => this.callbacks?.onCancelTool()),
       );
+    } else if (state.kind === 'eyedropper') {
+      const titleEl = document.createElement('strong');
+      titleEl.textContent = '📋 Pipette (Gebäude kopieren)';
+      const sub = document.createElement('div');
+      sub.className = 'touch-bar-sub';
+      sub.textContent = 'Tippe ein Gebäude auf der Karte an, um es direkt neu zu bauen';
+      info.append(titleEl, sub);
+      actions.append(makeBtn('✕ Fertig', 'secondary', () => this.callbacks?.onCancelTool()));
     } else if (state.kind === 'pathTest') {
       const titleEl = document.createElement('strong');
       titleEl.textContent = 'A*-Pfadtest';

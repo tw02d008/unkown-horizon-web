@@ -20,6 +20,18 @@ interface GlowRecord {
   isFire: boolean;
 }
 
+interface SmokePuffRecord {
+  readonly sprite: Sprite;
+  baseX: number;
+  baseY: number;
+  phaseOffset: number;
+  speed: number;
+  risePx: number;
+  driftX: number;
+  baseScale: number;
+  baseAlpha: number;
+}
+
 const GLOW_BUILDING_IDS = new Set<number>([
   BUILDINGS.SMELTERY,
   BUILDINGS.TOOLMAKER,
@@ -33,6 +45,46 @@ const GLOW_BUILDING_IDS = new Set<number>([
   BUILDINGS.WAREHOUSE,
   BUILDINGS.SIGNAL_FIRE,
 ]);
+
+const HEAVY_SMOKE_IDS = new Set<number>([
+  BUILDINGS.SMELTERY,
+  BUILDINGS.CHARCOAL_BURNER,
+  BUILDINGS.BRICKYARD,
+  BUILDINGS.TOOLMAKER,
+  BUILDINGS.WEAPONSMITH,
+  BUILDINGS.CANNON_FOUNDRY,
+  BUILDINGS.SIGNAL_FIRE,
+]);
+
+const LIGHT_SMOKE_IDS = new Set<number>([
+  BUILDINGS.BAKERY,
+  BUILDINGS.DISTILLERY,
+  BUILDINGS.BREWERY,
+  BUILDINGS.SALINE,
+  BUILDINGS.PASTRY_SHOP,
+  BUILDINGS.BUTCHERY,
+  BUILDINGS.PUBLIC_BATH,
+]);
+
+const MAX_SMOKE_PUFFS = 96;
+
+function createSmokePuffTexture(): Texture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const r = size * 0.5;
+    const grad = ctx.createRadialGradient(r, r, 2, r, r, r);
+    grad.addColorStop(0, 'rgba(245, 248, 252, 0.82)');
+    grad.addColorStop(0.5, 'rgba(218, 226, 236, 0.42)');
+    grad.addColorStop(1, 'rgba(200, 210, 224, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  return Texture.from(canvas);
+}
 
 function createCloudShadowTexture(): Texture {
   const size = 256;
@@ -84,21 +136,25 @@ function createWarmGlowTexture(): Texture {
 
 /**
  * Manages drifting cloud shadows, warm sunlit daylight color grading,
- * and glowing halos around fires, forges, and harbor lanterns with selectable quality.
+ * glowing halos around fires/forges/lanterns, and animated chimney smoke wisps.
  */
 export class AtmosphereLayer {
   private readonly rootContainer: Container;
   private readonly cloudContainer = new Container({ label: 'layer-clouds' });
+  private readonly smokeContainer = new Container({ label: 'layer-smoke' });
   private readonly glowContainer = new Container({ label: 'layer-glow' });
   private readonly cloudTexture: Texture;
+  private readonly smokeTexture: Texture;
   private readonly glowTexture: Texture;
   private readonly clouds: CloudRecord[] = [];
+  private readonly smokePool: SmokePuffRecord[] = [];
   private readonly glowPool: GlowRecord[] = [];
   private readonly gradingFilter: ColorMatrixFilter;
   private readonly glowBlurFilter: BlurFilter;
   private readonly tempPt: IsoPoint = { x: 0, y: 0 };
 
   private activeGlowCount = 0;
+  private activeSmokeCount = 0;
   private quality: GraphicsQuality = 'high';
   private worldMinX = -2048;
   private worldMaxX = 2048;
@@ -108,9 +164,10 @@ export class AtmosphereLayer {
 
   constructor(rootContainer: Container, particleContainer: Container) {
     this.rootContainer = rootContainer;
-    particleContainer.addChild(this.cloudContainer, this.glowContainer);
+    particleContainer.addChild(this.cloudContainer, this.smokeContainer, this.glowContainer);
 
     this.cloudTexture = createCloudShadowTexture();
+    this.smokeTexture = createSmokePuffTexture();
     this.glowTexture = createWarmGlowTexture();
 
     this.gradingFilter = new ColorMatrixFilter();
@@ -158,16 +215,19 @@ export class AtmosphereLayer {
   private applyQuality(): void {
     if (this.quality === 'low') {
       this.cloudContainer.visible = false;
+      this.smokeContainer.visible = false;
       this.glowContainer.visible = false;
       this.glowBlurFilter.enabled = false;
       this.gradingFilter.enabled = false;
     } else if (this.quality === 'medium') {
       this.cloudContainer.visible = true;
+      this.smokeContainer.visible = true;
       this.glowContainer.visible = true;
       this.glowBlurFilter.enabled = false;
       this.gradingFilter.enabled = false;
     } else {
       this.cloudContainer.visible = true;
+      this.smokeContainer.visible = true;
       this.glowContainer.visible = true;
       this.glowBlurFilter.enabled = true;
       this.gradingFilter.enabled = true;
@@ -238,31 +298,82 @@ export class AtmosphereLayer {
     return rec;
   }
 
-  /** Synchronizes glow sources from active buildings & fires without allocations after pool warmup. */
+  private acquireSmokeSlot(idx: number): SmokePuffRecord {
+    const existing = this.smokePool[idx];
+    if (existing) {
+      existing.sprite.visible = true;
+      return existing;
+    }
+    const sprite = new Sprite(this.smokeTexture);
+    sprite.anchor.set(0.5);
+    this.smokeContainer.addChild(sprite);
+    const rec: SmokePuffRecord = {
+      sprite,
+      baseX: 0,
+      baseY: 0,
+      phaseOffset: 0,
+      speed: 0.25,
+      risePx: 32 * ASSET_SCALE,
+      driftX: 12 * ASSET_SCALE,
+      baseScale: 0.5 * ASSET_SCALE,
+      baseAlpha: 0.32,
+    };
+    this.smokePool.push(rec);
+    return rec;
+  }
+
+  /** Synchronizes glow & chimney smoke sources from active buildings & fires without allocations after pool warmup. */
   syncLightSources(
     buildings: ReadonlyMap<number, BuildingInstanceData> | null,
     fires: readonly ActiveFireInfo[],
     camRot: CameraRotation,
   ): void {
     let idx = 0;
+    let smokeIdx = 0;
 
     if (buildings) {
       for (const b of buildings.values()) {
-        if (!GLOW_BUILDING_IDS.has(b.buildingId)) continue;
+        const active = !b.paused && !b.underConstruction;
+        const hasGlow = active && GLOW_BUILDING_IDS.has(b.buildingId);
+        const isHeavySmoke = active && HEAVY_SMOKE_IDS.has(b.buildingId);
+        const isLightSmoke =
+          active &&
+          (LIGHT_SMOKE_IDS.has(b.buildingId) || (b.buildingId === BUILDINGS.RESIDENTIAL && b.level >= 1));
+
+        if (!hasGlow && !isHeavySmoke && !isLightSmoke) continue;
         footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRot, this.tempPt);
-        const rec = this.acquireGlowSlot(idx++);
-        const isForge =
-          b.buildingId === BUILDINGS.SMELTERY ||
-          b.buildingId === BUILDINGS.TOOLMAKER ||
-          b.buildingId === BUILDINGS.BRICKYARD ||
-          b.buildingId === BUILDINGS.CANNON_FOUNDRY ||
-          b.buildingId === BUILDINGS.SIGNAL_FIRE;
-        rec.sprite.position.set(this.tempPt.x, this.tempPt.y - 16 * ASSET_SCALE);
-        rec.sprite.tint = isForge ? 0xff9a3c : 0xffd57e;
-        rec.baseAlpha = isForge ? 0.42 : 0.26;
-        rec.baseScale = (isForge ? 0.95 : 0.72) * ASSET_SCALE;
-        rec.phase = b.id * 1.13;
-        rec.isFire = isForge;
+
+        if (hasGlow) {
+          const rec = this.acquireGlowSlot(idx++);
+          const isForge =
+            b.buildingId === BUILDINGS.SMELTERY ||
+            b.buildingId === BUILDINGS.TOOLMAKER ||
+            b.buildingId === BUILDINGS.BRICKYARD ||
+            b.buildingId === BUILDINGS.CANNON_FOUNDRY ||
+            b.buildingId === BUILDINGS.SIGNAL_FIRE;
+          rec.sprite.position.set(this.tempPt.x, this.tempPt.y - 16 * ASSET_SCALE);
+          rec.sprite.tint = isForge ? 0xff9a3c : 0xffd57e;
+          rec.baseAlpha = isForge ? 0.42 : 0.26;
+          rec.baseScale = (isForge ? 0.95 : 0.72) * ASSET_SCALE;
+          rec.phase = b.id * 1.13;
+          rec.isFire = isForge;
+        }
+
+        if ((isHeavySmoke || isLightSmoke) && smokeIdx + 2 <= MAX_SMOKE_PUFFS) {
+          const puffCount = isHeavySmoke ? 2 : 1;
+          for (let p = 0; p < puffCount; p++) {
+            const s = this.acquireSmokeSlot(smokeIdx++);
+            s.baseX = this.tempPt.x + (p === 0 ? 2 : -3) * ASSET_SCALE;
+            s.baseY = this.tempPt.y - (isHeavySmoke ? 26 : 22) * ASSET_SCALE;
+            s.phaseOffset = ((b.id * 0.37 + p * 0.5) % 1 + 1) % 1;
+            s.speed = isHeavySmoke ? 0.24 : 0.18;
+            s.risePx = (isHeavySmoke ? 38 : 26) * ASSET_SCALE;
+            s.driftX = (isHeavySmoke ? 16 : 11) * ASSET_SCALE;
+            s.baseScale = (isHeavySmoke ? 0.36 : 0.24) * ASSET_SCALE;
+            s.baseAlpha = isHeavySmoke ? 0.42 : 0.26;
+            s.sprite.tint = isHeavySmoke ? 0xcbd5e1 : 0xf1f5f9;
+          }
+        }
       }
     }
 
@@ -277,16 +388,34 @@ export class AtmosphereLayer {
       rec.baseScale = 1.45 * ASSET_SCALE;
       rec.phase = f.buildingId * 1.7;
       rec.isFire = true;
+
+      for (let p = 0; p < 2 && smokeIdx < MAX_SMOKE_PUFFS; p++) {
+        const s = this.acquireSmokeSlot(smokeIdx++);
+        s.baseX = this.tempPt.x;
+        s.baseY = this.tempPt.y - 24 * ASSET_SCALE;
+        s.phaseOffset = ((f.buildingId * 0.29 + p * 0.5) % 1 + 1) % 1;
+        s.speed = 0.34;
+        s.risePx = 46 * ASSET_SCALE;
+        s.driftX = 18 * ASSET_SCALE;
+        s.baseScale = 0.48 * ASSET_SCALE;
+        s.baseAlpha = 0.55;
+        s.sprite.tint = 0x475569;
+      }
     }
 
     for (let i = idx; i < this.glowPool.length; i++) {
       const rec = this.glowPool[i];
       if (rec) rec.sprite.visible = false;
     }
+    for (let i = smokeIdx; i < this.smokePool.length; i++) {
+      const s = this.smokePool[i];
+      if (s) s.sprite.visible = false;
+    }
     this.activeGlowCount = idx;
+    this.activeSmokeCount = smokeIdx;
   }
 
-  /** Zero-allocation per-frame cloud drift and light flicker animation. */
+  /** Zero-allocation per-frame cloud drift, chimney smoke rise, and light flicker animation. */
   update(elapsedMs: number): void {
     if (this.quality === 'low') {
       this.lastTickMs = elapsedMs;
@@ -307,6 +436,17 @@ export class AtmosphereLayer {
       cl.sprite.position.set(cl.worldX, cl.worldY);
     }
 
+    const elapsedSec = elapsedMs * 0.001;
+    for (let i = 0; i < this.activeSmokeCount; i++) {
+      const s = this.smokePool[i];
+      if (!s || !s.sprite.visible) continue;
+      const t = (elapsedSec * s.speed + s.phaseOffset) % 1;
+      const sway = Math.sin(t * Math.PI * 2 + s.phaseOffset * 6.28) * 3.5 * ASSET_SCALE;
+      s.sprite.position.set(s.baseX + s.driftX * t + sway, s.baseY - s.risePx * t);
+      s.sprite.scale.set(s.baseScale * (0.45 + t * 1.05));
+      s.sprite.alpha = Math.sin(t * Math.PI) * s.baseAlpha;
+    }
+
     for (let i = 0; i < this.activeGlowCount; i++) {
       const g = this.glowPool[i];
       if (!g || !g.sprite.visible) continue;
@@ -322,6 +462,7 @@ export class AtmosphereLayer {
     this.rootContainer.filters = null;
     this.glowContainer.filters = null;
     this.cloudTexture.destroy(true);
+    this.smokeTexture.destroy(true);
     this.glowTexture.destroy(true);
     this.gradingFilter.destroy();
     this.glowBlurFilter.destroy();

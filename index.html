@@ -184,6 +184,102 @@
         border-color: rgba(238, 68, 68, 0.75);
         background: rgba(65, 20, 24, 0.94);
       }
+      #advisor-banner {
+        position: fixed;
+        top: calc(var(--hud-bottom, 126px) + 42px);
+        left: 50%;
+        transform: translate(-50%, -8px);
+        width: min(460px, calc(100vw - 24px - var(--sal) - var(--sar)));
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: rgba(11, 22, 36, 0.95);
+        border: 1px solid rgba(244, 211, 94, 0.45);
+        border-left: 4px solid #38bdf8;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(8px);
+        color: #f8fafc;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.22s ease, transform 0.22s ease;
+        z-index: 38;
+        box-sizing: border-box;
+      }
+      #advisor-banner.visible {
+        opacity: 1;
+        transform: translate(-50%, 0);
+        pointer-events: auto;
+      }
+      #advisor-banner[data-severity='good'] {
+        border-left-color: #4ade80;
+        border-color: rgba(74, 222, 128, 0.55);
+      }
+      #advisor-banner[data-severity='warn'] {
+        border-left-color: #fbbf24;
+        border-color: rgba(251, 191, 36, 0.55);
+      }
+      #advisor-banner[data-severity='danger'] {
+        border-left-color: #f87171;
+        border-color: rgba(248, 113, 113, 0.65);
+        background: rgba(45, 14, 20, 0.95);
+      }
+      .advisor-avatar {
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        background: rgba(27, 38, 59, 0.9);
+        border: 1px solid rgba(244, 211, 94, 0.35);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 19px;
+        flex-shrink: 0;
+      }
+      .advisor-body {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+      }
+      .advisor-head {
+        font-size: 11px;
+        font-weight: 700;
+        color: #f4d35e;
+        letter-spacing: 0.02em;
+      }
+      .advisor-text {
+        font-size: 12px;
+        color: #e2e8f0;
+        line-height: 1.35;
+      }
+      .advisor-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+      .advisor-btn {
+        background: #1b263b;
+        color: #f8fafc;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 6px;
+        min-width: 30px;
+        min-height: 30px;
+        padding: 3px 7px;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .advisor-btn:hover {
+        background: #2c4b6e;
+        color: #f4d35e;
+      }
+      html.touch-ui .advisor-btn {
+        min-width: 36px;
+        min-height: 36px;
+      }
       #bottom-dock {
         position: fixed;
         bottom: 10px;
@@ -2147,6 +2243,7 @@
       </div>
     </div>
     <div id="build-toast"></div>
+    <div id="advisor-banner" aria-live="polite"></div>
     <div id="diplomacy-panel">
       <div class="panel-header-row">
         <strong>Diplomatie &amp; Akteure</strong>
@@ -2303,7 +2400,7 @@
       <div id="context-tooltip"></div>
       <div id="touch-action-bar"></div>
       <div id="hud-controls-hint">
-        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · X: Abriss · B: Baumenü · G: Gebiet · K: Wirtschaft · L: Chronik · F1: Hilfe · Space: Pause
+        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · C: Pipette · X: Abriss · B: Baumenü · V: HUD · G: Gebiet · K: Wirtschaft · L: Chronik · F1: Hilfe · Space: Pause
       </div>
       <button id="btn-build-reopen" type="button" style="display: none">🔨 Baumenü öffnen</button>
       <div id="build-menu"></div>
@@ -2357,7 +2454,7 @@
                 <li><strong>Steuersatz &amp; Abwanderung:</strong> Unter <strong>📊 Wirtschaft (<span class="kbd">K</span>)</strong> kannst du den Steuersatz (50 %–150 %) steuern. Niedrige Steuern steigern die Zufriedenheit; hohe Steuern füllen die Staatskasse, drücken aber die Stimmung. Fällt ein Haus unter <strong>25 %</strong>, wandern Bewohner ab.</li>
                 <li><strong>Ab 70 % Zufriedenheit:</strong> Neue Bewohner ziehen ein, bis das Maximum der aktuellen Stufe erreicht ist.</li>
                 <li><strong>Ab 80 % Zufriedenheit &amp; Aufstiegs-Sperre:</strong> Das Haus steigt automatisch in die nächste Zivilisationsstufe auf, sobald Baumaterial (Bretter/Ziegel) vorhanden ist — außer du aktivierst unter <em>Wirtschaft</em> die <strong>🔒 Aufstiegs-Sperre</strong>.</li>
-                <li><strong>Freischaltung neuer Gebäude:</strong> Sobald dein erstes Wohnhaus eine neue Stufe erreicht, schaltet sich der nächste Tab im Baumenü dauerhaft frei (<em>Pioniere → Siedler → Bürger &amp; Kaufleute</em>).</li>
+                <li><strong>Freischaltung neuer Gebäude:</strong> Sobald dein erstes Wohnhaus eine neue Stufe erreicht, schaltet sich der nächste Tab im Baumenü dauerhaft frei (<em>Pioniere → Siedler → Bürger → Kaufleute</em>). Ab <strong>Kaufleuten (Stufe 4)</strong> wird der <em>Prachtplatz</em>-Ausbau des Marktplatzes freigeschaltet, ab <strong>Aristokraten (Stufe 5)</strong> der Ausbau zur <em>Handelsmetropole</em> am Kontor.</li>
                 <li><strong>Typische Gründe für 50 % Stillstand:</strong> Keine Straße vom Haus zum Kontor/Marktplatz, Nahrungslager leer, oder Kontor/Marktplatz außerhalb des Gemeinschafts-Radius.</li>
               </ul>
             </div>
@@ -2452,7 +2549,8 @@
               <ul>
                 <li><strong>Erweiterte Handelsrouten:</strong> Im Panel <strong>⛵ Flotte</strong> transportierst du bis zu 2 Waren gleichzeitig, aktivierst <em>⏳ Warten bis voll geladen</em> und kannst bei bestehendem Handelsvertrag/Allianz sogar direkt mit <strong>🤝 KI-Kontoren</strong> handeln (Allianz gibt 15 % Preisbonus!).</li>
                 <li><strong>Aktive KI &amp; Diplomatie (<span class="kbd">U</span>):</strong> Im Menü kannst du 0, 1 (<em>Vasco da Gama</em>) oder 2 KI-Gegner (+ <em>Admiral Barbarossa</em>) wählen. KI-Fraktionen expandieren auf Zweitinseln, bauen Kriegsschiffe, schicken diplomatische Angebote/Tributforderungen und verteidigen dich als Verbündete gegen Piraten.</li>
-                <li><strong>Armee &amp; Truppentransport:</strong> Schiffe Soldaten per <strong>⬆ Einschiffen / ⬇ Anlanden</strong> über das Meer und steuere die Armee-Haltung (<em>🛡 Vert. / ⚔ Offens. / ✋ Halten</em>).</li>
+                <li><strong>Armee, Truppentransport &amp; Insel-Eroberung:</strong> Schiffe Soldaten per <strong>⬆ Einschiffen / ⬇ Anlanden</strong> über das Meer und steuere die Armee-Haltung (<em>🛡 Vert. / ⚔ Offens. / ✋ Halten</em>). Schwächen deine <strong>Schwertkämpfer</strong> ein feindliches <strong>Kontor auf ≤ 20 % TP</strong>, erobern sie die <strong>gesamte Insel intakt</strong> inklusive aller Gebäude, Straßen, Grenzen und 50 % des Warenlagers! (Kriegsschiff-Beschuss hingegen zerstört Kontore.)</li>
+                <li><strong>Berater-Meldungen &amp; Atmosphäre:</strong> Dein Statthalter, Admiral, Diplomat, Brandmeister und Schatzmeister informieren dich kompakt über Stufenaufstiege, Eroberungen, Brände, erschöpfte Vorkommen und Angebote — ein Klick auf <code>⌖</code> springt direkt hin. Aktive Werkstätten und Wohnhäuser lassen zudem Schornsteinrauch aufsteigen.</li>
                 <li><strong>Zufallskarten &amp; Auto-Save (☰ Menü):</strong> Wähle <em>🎲 Zufallskarte</em> mit eigenem Seed, Kartengröße, KI-Anzahl, Piraten- &amp; Katastrophen-Schaltern. Das Spiel speichert alle 3 Minuten automatisch in 3 Auto-Save-Slots und unterstützt beliebig viele benannte Spielstände.</li>
               </ul>
             </div>
@@ -2460,17 +2558,18 @@
 
           <div class="help-pane" data-help-pane="controls" style="display: none">
             <div class="help-card">
-              <h3>iPad &amp; Touch-Steuerung (iPad mini optimiert)</h3>
+              <h3>iPad, iPhone &amp; Touch-Steuerung</h3>
               <table class="help-table">
                 <tbody>
                   <tr><td><strong>1 Finger ziehen</strong></td><td>Karte verschieben (funktioniert auch während der Bauvorschau!)</td></tr>
                   <tr><td><strong>2 Finger spreizen / kneifen</strong></td><td>Stufenlos zoomen (alternativ über <code>−</code> / <code>+</code> oben in der Leiste)</td></tr>
-                  <tr><td><strong>Gebäude bauen (2-Schritt)</strong></td><td>Gebäude im Baumenü wählen → auf die Karte tippen, um Vorschau &amp; Radius zu prüfen → <strong>✓ Bauen</strong> tippen (oder ein zweites Mal auf dieselbe Kachel tippen)</td></tr>
+                  <tr><td><strong>Leisten ein-/ausklappen</strong></td><td>Mit <code>▴</code>/<code>▾</code> die Aktionsleiste einklappen, mit <code>👁</code> alle Menüs für freie Sicht ausblenden; obere Ressourcen- &amp; Aktionszeile lassen sich horizontal wischen</td></tr>
+                  <tr><td><strong>Gebäude bauen &amp; Pipette</strong></td><td>Gebäude im Baumenü wählen (oder im Inspektor auf <strong>📋 Kopieren</strong> bzw. unter <em>Werkzeuge → 📋 Pipette</em> tippen) → auf die Karte tippen → <strong>✓ Bauen</strong> bestätigen</td></tr>
                   <tr><td><strong>Feldwege ziehen</strong></td><td><em>Weg</em> wählen → mit 1 Finger Weglinie ziehen (2 Finger zoomen weiter). Über <strong>✋ Karte schieben</strong> lässt sich die Karte zwischendurch verschieben</td></tr>
                   <tr><td><strong>Abriss (geschützt)</strong></td><td><em>Abriss</em> wählen → Gebäude/Ruine antippen → <strong>🗑 Abreißen</strong> bestätigen (oder erneut antippen)</td></tr>
                   <tr><td><strong>Schiffe &amp; Soldaten steuern</strong></td><td>Eigenes Schiff oder Soldaten antippen (oder im Panel <strong>⛵ Flotte → ⚓ Ziel auf Karte wählen / ⚔ Alle Soldaten befehlen</strong>) → danach direkt auf Wasser, Land oder Feind tippen</td></tr>
                   <tr><td><strong>Lang drücken (0,5 s)</strong></td><td>Entspricht Rechtsklick: schickt gewähltes Schiff/Soldaten direkt ans Ziel oder bricht das aktive Bauwerkzeug ab</td></tr>
-                  <tr><td><strong>Vollbild auf dem iPad</strong></td><td>In Safari auf <em>Teilen → Zum Home-Bildschirm</em> tippen — dann startet Unknown Horizons ohne Adressleiste im Vollbild</td></tr>
+                  <tr><td><strong>Vollbild auf dem iPad/iPhone</strong></td><td>In Safari auf <em>Teilen → Zum Home-Bildschirm</em> tippen — dann startet Unknown Horizons ohne Adressleiste im Vollbild</td></tr>
                 </tbody>
               </table>
             </div>
@@ -2479,13 +2578,14 @@
               <table class="help-table">
                 <tbody>
                   <tr><td><span class="kbd">Linksklick</span> / Ziehen</td><td>Gebäude/Schiff/Soldat auswählen, Karte verschieben (ohne Werkzeug), Gebäude platzieren oder Weglinie ziehen</td></tr>
+                  <tr><td><span class="kbd">Mittelklick</span> / <span class="kbd">C</span></td><td><strong>Pipette:</strong> Bestehendes Gebäude auf der Karte (oder aktuell inspiziertes Gebäude) direkt als Bauwerkzeug kopieren</td></tr>
                   <tr><td><span class="kbd">Rechtsklick</span></td><td>Aktives Bauwerkzeug abbrechen · Ausgewähltes Schiff segeln/angreifen lassen · Soldat marschieren/angreifen lassen</td></tr>
                   <tr><td><span class="kbd">Mausrad</span></td><td>Zoomen</td></tr>
                   <tr><td><span class="kbd">WASD</span> / Pfeile</td><td>Kamera bewegen</td></tr>
                   <tr><td><span class="kbd">Q</span> / <span class="kbd">E</span></td><td>Kamera um 90° links/rechts drehen</td></tr>
                   <tr><td><span class="kbd">R</span></td><td>Gebäude vor dem Platzieren drehen</td></tr>
                   <tr><td><span class="kbd">T</span> / <span class="kbd">H</span> / <span class="kbd">X</span></td><td>Feldweg / Wohnhaus / Abriss wählen</td></tr>
-                  <tr><td><span class="kbd">B</span> / <span class="kbd">G</span></td><td>Baumenü ein-/ausblenden · Siedlungsgrenzen umschalten</td></tr>
+                  <tr><td><span class="kbd">B</span> / <span class="kbd">V</span> / <span class="kbd">G</span></td><td>Baumenü ein-/ausblenden · Alle Leisten ausblenden (Freie Sicht) · Siedlungsgrenzen umschalten</td></tr>
                   <tr><td><span class="kbd">K</span> / <span class="kbd">L</span> / <span class="kbd">J</span> / <span class="kbd">U</span></td><td>Wirtschaft · Chronik · Szenario · Diplomatie</td></tr>
                   <tr><td><span class="kbd">Space</span> / <span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></td><td>Pause · Spieltempo 1× / 2× / 4×</td></tr>
                   <tr><td><span class="kbd">F1</span> / <span class="kbd">M</span> / <span class="kbd">Esc</span></td><td>Online-Hilfe · Ton stumm · Werkzeug/Fenster schließen</td></tr>

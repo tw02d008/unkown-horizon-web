@@ -1,6 +1,7 @@
 import { BUILDINGS, FACTIONS, RES, TIER, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
 import { getTierNameDe, PRODUCTION_CHAINS, TIER_UNLOCK_HINTS_DE } from '../shared/progression';
+import { isPlayerBuildableId } from './BuildMenu';
 import type {
   ArmyStance,
   BuildingInspectorInfo,
@@ -15,6 +16,7 @@ export interface StatsPanelCallbacks {
   onCloseInspector: () => void;
   onRepairBuilding?: (buildingInstanceId: number) => void;
   onUpgradeBuilding?: (buildingInstanceId: number) => void;
+  onCopyBuilding?: (buildingId: number) => void;
   onRecruitSoldier?: (barracksId: number) => void;
   onTogglePauseBuilding?: (buildingInstanceId: number) => void;
   onSetTaxRate?: (taxRate: number) => void;
@@ -758,8 +760,20 @@ export class StatsPanel {
       const costLine = document.createElement('div');
       costLine.className = 'diplo-meta';
       costLine.style.width = '100%';
-      costLine.textContent = `Ausbaukosten: ${costText}`;
+      const tierReqTxt =
+        up.requiredTier !== undefined ? ` · ab ${getTierNameDe(up.requiredTier)}` : '';
+      costLine.textContent = `Ausbaukosten: ${costText}${tierReqTxt}`;
       actions.appendChild(costLine);
+    }
+
+    if (isPlayerBuildableId(info.buildingId) && this.callbacks?.onCopyBuilding) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'insp-btn';
+      copyBtn.textContent = '📋 Kopieren';
+      copyBtn.title = 'Dieses Gebäude direkt erneut bauen (Pipette / Taste C)';
+      copyBtn.onclick = () => this.callbacks?.onCopyBuilding?.(info.buildingId);
+      actions.appendChild(copyBtn);
     }
 
     if (info.ownerId === FACTIONS.PLAYER && info.canPause && !info.underConstruction) {

@@ -198,7 +198,7 @@ export interface BuildingInstanceData {
   actionSetId: string;
   action: string;
   level: number;
-  readonly ownerId: number;
+  ownerId: number;
   hp?: number;
   maxHp?: number;
   underConstruction?: boolean;
@@ -600,6 +600,7 @@ export interface BuildingUpgradeInfo {
   readonly costs: Record<number, number>;
   readonly benefitText: string;
   readonly canAfford: boolean;
+  readonly requiredTier?: number;
 }
 
 export interface ServiceInspectorDetails {

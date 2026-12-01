@@ -1,16 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS, FACTIONS, GROUND_ID, RES, TICK_RATE, TIER } from '../src/shared/constants';
+import { BUILDINGS, FACTIONS, GROUND_ID, RES, TICK_RATE, TIER, UNITS } from '../src/shared/constants';
 import {
   ALL_FERTILITIES,
   computeIslandFertilities,
   getBuildingUpgradeSpec,
+  getRequiredBuildingTier,
   getRequiredFertilityForBuilding,
 } from '../src/shared/progression';
 import { generateRandomMap } from '../src/shared/RandomMapGenerator';
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
+import { WorldMirror } from '../src/render/WorldMirror';
 import { createEconomyBuilding } from '../src/sim/economy/Production';
 import { CollectorUnit } from '../src/sim/entities/UnitEntity';
+import { GroundUnitEntity } from '../src/sim/entities/GroundUnitEntity';
 import { SimWorld } from '../src/sim/world/SimWorld';
+import { isPlayerBuildableId } from '../src/ui/BuildMenu';
 
 function createDef(
   id: number,
@@ -581,4 +585,139 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     expect(restored.getDiplomaticProposals().length).toBe(1);
     expect(restored.getDiplomaticProposals()[0]?.fromFactionId).toBe(FACTIONS.AI_OPPONENT_2);
   });
+
+  it('Endgame Pillar 1: separates Citizens (Tier 3) vs Merchants (Tier 4) and gates Tier 4/5 Prestige hub upgrades', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+
+    expect(getRequiredBuildingTier(BUILDINGS.BREWERY, gameData)).toBe(TIER.CITIZENS);
+    expect(getRequiredBuildingTier(BUILDINGS.PASTRY_SHOP, gameData)).toBe(TIER.MERCHANTS);
+    expect(getRequiredBuildingTier(BUILDINGS.VINEYARD, gameData)).toBe(TIER.MERCHANTS);
+    expect(getRequiredBuildingTier(BUILDINGS.WINERY, gameData)).toBe(TIER.MERCHANTS);
+
+    const msL2 = getBuildingUpgradeSpec(BUILDINGS.MAIN_SQUARE, 1);
+    expect(msL2?.requiredTier).toBe(TIER.MERCHANTS);
+    const whL3 = getBuildingUpgradeSpec(BUILDINGS.WAREHOUSE, 2);
+    expect(whL3?.requiredTier).toBe(TIER.ARISTOCRATS);
+
+    const world = new SimWorld(42, mapData, gameData, false, null, true, {
+      enforceStorageLimits: true,
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+    world.wallet.gold = 10000;
+    const whRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45);
+    expect(whRes.ok).toBe(true);
+    if (!whRes.ok) return;
+    const whId = whRes.diff.addedBuildings[0]!.id;
+
+    // Give plenty of resources for upgrades
+    const inv = world.settlements.get(0)!;
+    inv.setCapacity(200);
+    inv.add(RES.BOARDS, 60);
+    inv.add(RES.BRICKS, 60);
+    inv.add(RES.TOOLS, 40);
+
+    // Upgrade Warehouse L0 -> L1 -> L2 works before Aristocrats
+    expect(world.upgradeBuilding(whId).ok).toBe(true);
+    expect(world.upgradeBuilding(whId).ok).toBe(true);
+
+    // L2 -> L3 (Handelsmetropole) must be tier-locked until Aristocrats (Tier 5)
+    const lockedAttempt = world.upgradeBuilding(whId);
+    expect(lockedAttempt.ok).toBe(false);
+    if (!lockedAttempt.ok) expect(lockedAttempt.reason).toBe('TIER_LOCKED');
+
+    // Place a residential house and promote it to Aristocrats -> syncUnlockedTier unlocks Tier 5
+    const houseRes = world.placeBuilding(BUILDINGS.RESIDENTIAL, 8, 10, 45);
+    expect(houseRes.ok).toBe(true);
+    if (!houseRes.ok) return;
+    const houseId = houseRes.diff.addedBuildings[0]!.id;
+    world.buildings.get(houseId)!.level = TIER.ARISTOCRATS;
+    for (let i = 0; i < TICK_RATE; i++) world.stepTick();
+    expect(world.getUnlockedTier()).toBe(TIER.ARISTOCRATS);
+
+    const capBefore = inv.getCapacity();
+    const okAttempt = world.upgradeBuilding(whId);
+    expect(okAttempt.ok).toBe(true);
+    expect(world.buildings.get(whId)?.level).toBe(3);
+    expect(inv.getCapacity()).toBeGreaterThan(capBefore);
+  });
+
+  it('Endgame Pillar 2: Swordsmen capture an enemy Kontor & entire island intact at <= 20% HP and sync WorldMirror', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    const world = new SimWorld(77, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 1, enablePirates: false, enableDisasters: false, startResources: 'standard' },
+    });
+
+    // Player settles island 0; AI settles island 1 with Kontor + House + stored boards
+    expect(world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45).ok).toBe(true);
+    const aiWh = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.WAREHOUSE, 32, 10, 45);
+    expect(aiWh.ok).toBe(true);
+    if (!aiWh.ok) return;
+    const aiWhId = aiWh.diff.addedBuildings[0]!.id;
+    const aiHouse = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.RESIDENTIAL, 36, 10, 45);
+    expect(aiHouse.ok).toBe(true);
+    if (!aiHouse.ok) return;
+    const aiHouseId = aiHouse.diff.addedBuildings[0]!.id;
+
+    const aiInv = world.settlements.get(1);
+    expect(aiInv).toBeDefined();
+    aiInv!.add(RES.BOARDS, 20);
+    const expectedMinBoards = Math.floor(aiInv!.get(RES.BOARDS) * 0.5);
+
+    // Sync initial state into a WorldMirror
+    const mirror = new WorldMirror(mapData, gameData);
+    mirror.applyReady([...world.buildings.values()], world.resources, world.getShipSummaries());
+    expect(mirror.grid.getSettlementOwner(33, 11)).toBe(FACTIONS.AI_OPPONENT);
+
+    // Declare war, weaken enemy Kontor to 24% HP, and let a player Swordsman land the capture blow
+    world.setDiplomacyAction(FACTIONS.AI_OPPONENT, 'war');
+    const whInst = world.buildings.get(aiWhId)!;
+    const maxHp = whInst.maxHp ?? 600;
+    whInst.hp = Math.ceil(maxHp * 0.24);
+
+    const soldier = new GroundUnitEntity(9001, 'Schwertkämpfer #1', 35, 11, FACTIONS.PLAYER, UNITS.SWORDSMAN);
+    soldier.targetBuildingId = whInst.id;
+    world.groundUnits.set(soldier.id, soldier);
+
+    // Step ticks and forward diffs to mirror until capture occurs
+    let captured = false;
+    for (let i = 0; i < 80; i++) {
+      const diff = world.stepTick();
+      mirror.applyDiff(
+        world.resources,
+        diff.addedBuildings,
+        diff.updatedBuildings,
+        diff.removedBuildingIds,
+        diff.claimedTiles,
+        world.getShipSummaries(),
+      );
+      if (world.buildings.get(whInst.id)?.ownerId === FACTIONS.PLAYER) {
+        captured = true;
+        break;
+      }
+    }
+
+    expect(captured).toBe(true);
+    // Kontor & AI house survived intact and now belong to Player
+    expect(world.buildings.get(whInst.id)?.ownerId).toBe(FACTIONS.PLAYER);
+    expect(world.buildings.get(whInst.id)?.hp).toBe(Math.round(maxHp * 0.5));
+    expect(world.buildings.get(aiHouseId)?.ownerId).toBe(FACTIONS.PLAYER);
+    // Territory transferred in both SimWorld and WorldMirror
+    expect(world.grid.getSettlementOwner(33, 11)).toBe(FACTIONS.PLAYER);
+    expect(mirror.grid.getSettlementOwner(33, 11)).toBe(FACTIONS.PLAYER);
+    // 50% of stored boards preserved for the conqueror
+    expect(world.settlements.get(1)?.get(RES.BOARDS)).toBeGreaterThanOrEqual(expectedMinBoards);
+    // Conquer event logged in Chronik
+    expect(world.diplomacy.getEvents().some((e) => e.text.includes('erobert'))).toBe(true);
+  });
+
+  it('Endgame Pillar 3: Pipette buildable filter allows player structures and rejects natural deposits/ruins', () => {
+    expect(isPlayerBuildableId(BUILDINGS.RESIDENTIAL)).toBe(true);
+    expect(isPlayerBuildableId(BUILDINGS.GRAVEL_PATH)).toBe(true);
+    expect(isPlayerBuildableId(BUILDINGS.PASTRY_SHOP)).toBe(true);
+    expect(isPlayerBuildableId(BUILDINGS.VINEYARD)).toBe(true);
+    expect(isPlayerBuildableId(BUILDINGS.TREE)).toBe(false);
+    expect(isPlayerBuildableId(BUILDINGS.CLAY_DEPOSIT)).toBe(false);
+    expect(isPlayerBuildableId(BUILDINGS.SETTLER_RUIN)).toBe(false);
+  });
 });
+

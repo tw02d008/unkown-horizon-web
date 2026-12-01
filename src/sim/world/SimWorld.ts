@@ -825,6 +825,8 @@ export class SimWorld {
         upgradesLocked: this.upgradesLocked,
         upkeepMultiplier: profile.upkeepMultiplier,
         collectors: this.collectors,
+        unlockedTier: this.unlockedTier,
+        enforceTierUnlocks: this.enforceTierUnlocks,
         ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
         ...(fertSet ? { islandFertilities: [...fertSet] } : {}),
       },
@@ -1535,6 +1537,9 @@ export class SimWorld {
       onBuildingDestroyed: (b) => {
         this.handleBuildingDestroyed(b);
       },
+      onBuildingCaptured: (b, attackerOwnerId) => {
+        this.captureWarehouse(b, attackerOwnerId);
+      },
       onGroundAutoAdvance: (unit, targetX, targetY, targetUnitId, targetBuildingId) => {
         const unitIsland = this.grid.getIslandId(Math.round(unit.x), Math.round(unit.y));
         const targetIsland = this.grid.getIslandId(targetX, targetY);
@@ -2073,6 +2078,9 @@ export class SimWorld {
     const spec = getBuildingUpgradeSpec(inst.buildingId, inst.level);
     if (!spec) {
       return { ok: false, reason: 'BLOCKED' };
+    }
+    if (this.enforceTierUnlocks && spec.requiredTier !== undefined && this.unlockedTier < spec.requiredTier) {
+      return { ok: false, reason: 'TIER_LOCKED' };
     }
     const islandId = this.getBuildingIsland(inst);
     const inv = this.settlements.get(islandId);
@@ -2726,6 +2734,121 @@ export class SimWorld {
         }
       }
     }
+  }
+
+  /**
+   * Militarily captures an enemy Kontor (Warehouse) and transfers the entire island settlement,
+   * buildings, roads, territory, and 50% of stored goods intact to the conquering faction.
+   */
+  captureWarehouse(warehouseInst: BuildingInstanceData, newOwnerId: number): boolean {
+    if (warehouseInst.buildingId !== BUILDINGS.WAREHOUSE) return false;
+    const oldOwnerId = warehouseInst.ownerId;
+    if (oldOwnerId === newOwnerId || newOwnerId <= 0) return false;
+
+    const islandId = this.getBuildingIsland(warehouseInst);
+    if (islandId < 0) return false;
+
+    const maxHp = warehouseInst.maxHp ?? 600;
+    warehouseInst.maxHp = maxHp;
+    warehouseInst.hp = Math.max(1, Math.round(maxHp * 0.5));
+
+    const capturedIds = new Set<number>();
+    let capturedCount = 0;
+    for (const b of this.buildings.values()) {
+      if (b.ownerId !== oldOwnerId) continue;
+      if (this.getBuildingIsland(b) !== islandId) continue;
+      b.ownerId = newOwnerId;
+      capturedIds.add(b.id);
+      capturedCount++;
+      this.tickUpdatedBuffer.push({ ...b });
+
+      // Reset collectors for captured hubs & factories so they serve the new owner cleanly
+      this.collectors.onBuildingRemoved(b.id);
+      const eb = this.econBuildings.get(b.id);
+      if (!eb?.underConstruction) {
+        this.collectors.onBuildingAdded(b, this.gameData.buildings[b.buildingId]);
+      }
+    }
+
+    // Update WarehouseInfo records on this island
+    for (const [wid, w] of this.warehouses.entries()) {
+      if (w.islandId === islandId && w.ownerId === oldOwnerId) {
+        const ownerPrefix =
+          newOwnerId === HUMAN_PLAYER_ID
+            ? ''
+            : `${WORLD_FACTIONS.find((f) => f.id === newOwnerId)?.name ?? `KI ${newOwnerId}`} · `;
+        this.warehouses.set(wid, {
+          ...w,
+          ownerId: newOwnerId,
+          name: `${ownerPrefix}Kontor (Insel #${islandId})`,
+        });
+      }
+    }
+
+    // Transfer island territory tiles
+    const { width, height, minX, minY, settlementOwner, islandIds } = this.grid;
+    for (let i = 0; i < width * height; i++) {
+      if (islandIds[i] === islandId && settlementOwner[i] === oldOwnerId) {
+        settlementOwner[i] = newOwnerId;
+        const gx = minX + (i % width);
+        const gy = minY + Math.floor(i / width);
+        this.tickClaimedBuffer.push([gx, gy]);
+      }
+    }
+
+    // Transfer settlement inventory (50% of stored goods captured intact) & bind to new owner's wallet
+    const oldInv = this.settlements.get(islandId);
+    const lootGoods: Record<number, number> = {};
+    if (oldInv) {
+      for (const [k, v] of Object.entries(oldInv.toSnapshot())) {
+        const resId = Number(k);
+        if (resId !== RES.GOLD && v > 0) {
+          const kept = Math.max(1, Math.floor(v * 0.5));
+          lootGoods[resId] = kept;
+        }
+      }
+    }
+    const newWallet = this.getWallet(newOwnerId) ?? this.wallet;
+    const cap = this.computeIslandStorageLimit(islandId);
+    this.settlements.set(islandId, new SettlementInventory(newWallet, lootGoods, cap));
+    this.settlementOwners.set(islandId, newOwnerId);
+    this.settledIslands.add(islandId);
+
+    // Stop conquering faction's ships & ground units from attacking their newly captured buildings
+    for (const ship of this.ships.values()) {
+      if (ship.ownerId === newOwnerId && capturedIds.has(ship.attackTargetBuildingId)) {
+        ship.attackTargetBuildingId = 0;
+      }
+    }
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId === newOwnerId && capturedIds.has(u.targetBuildingId)) {
+        u.targetBuildingId = 0;
+      }
+    }
+
+    if (newOwnerId === HUMAN_PLAYER_ID) {
+      this.activeIslandId = islandId;
+      this.syncActiveResources();
+    }
+
+    const oldName = WORLD_FACTIONS.find((f) => f.id === oldOwnerId)?.name ?? `Partei ${oldOwnerId}`;
+    const newName = WORLD_FACTIONS.find((f) => f.id === newOwnerId)?.name ?? `Partei ${newOwnerId}`;
+    const headline =
+      newOwnerId === HUMAN_PLAYER_ID
+        ? `🏴 Insel #${islandId} erobert! Kontor & ${capturedCount} Gebäude von ${oldName} übernommen (+50% Vorräte).`
+        : `🏴 ${newName} hat Insel #${islandId} (${capturedCount} Gebäude) von ${oldName} erobert!`;
+    this.diplomacy.pushEvent(this.loop.getTick(), headline, {
+      kind: newOwnerId === HUMAN_PLAYER_ID ? 'success' : 'danger',
+      x: warehouseInst.x,
+      y: warehouseInst.y,
+    });
+    this.pendingSoundCues.push({
+      key: newOwnerId === HUMAN_PLAYER_ID ? 'events_new_settlement' : 'events_scenario_lose',
+      x: warehouseInst.x,
+      y: warehouseInst.y,
+    });
+    this.refreshEconomyStats();
+    return true;
   }
 
   private updateNeighborRoads(cx: number, cy: number, skipId: number, diff: MutationDiff): void {

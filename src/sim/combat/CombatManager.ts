@@ -92,6 +92,7 @@ export interface CombatContext {
   getWallet: (ownerId: number) => PlayerWallet | undefined;
   onBuildingDamaged?: (building: BuildingInstanceData) => void;
   onBuildingDestroyed?: (building: BuildingInstanceData) => void;
+  onBuildingCaptured?: (building: BuildingInstanceData, attackerOwnerId: number) => void;
   onGroundAutoAdvance?: (
     unit: GroundUnitEntity,
     targetX: number,
@@ -617,7 +618,14 @@ export class CombatManager {
         unit.isAttackingTicks = 8;
         unit.actionCode = UNIT_ACTION_CODE.WORK;
         changed = true;
-        if (targetBuilding.hp > 0) {
+        if (
+          targetBuilding.buildingId === BUILDINGS.WAREHOUSE &&
+          ctx.onBuildingCaptured &&
+          targetBuilding.hp <= Math.ceil(maxHp * 0.2)
+        ) {
+          unit.targetBuildingId = 0;
+          ctx.onBuildingCaptured(targetBuilding, unit.ownerId);
+        } else if (targetBuilding.hp > 0) {
           ctx.onBuildingDamaged?.(targetBuilding);
         } else {
           unit.targetBuildingId = 0;

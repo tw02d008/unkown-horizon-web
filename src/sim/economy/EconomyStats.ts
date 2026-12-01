@@ -435,6 +435,8 @@ export interface InspectorOptions {
   readonly upkeepMultiplier?: number;
   readonly collectors?: CollectorManager;
   readonly islandFertilities?: readonly FertilityKey[];
+  readonly unlockedTier?: number;
+  readonly enforceTierUnlocks?: boolean;
 }
 
 export function buildInspectorInfo(
@@ -849,18 +851,28 @@ export function buildInspectorInfo(
       radius: rawRadius.radius,
       note: `Beschießt feindliche Schiffe im Radius ${rawRadius.radius} Felder.`,
     };
+  } else if (inst.buildingId === BUILDINGS.WAREHOUSE && inst.ownerId !== FACTIONS.PLAYER && inst.ownerId > 0) {
+    serviceDetails = {
+      coveredHouses: 0,
+      radius: rawRadius?.radius ?? 10,
+      note: '⚔ Feindliches Kontor: Greife mit Schwertkämpfern an (≤20% TP), um Kontor & Insel intakt zu erobern. Fregatten zerstören es.',
+    };
   }
 
   let upgradeInfo: BuildingUpgradeInfo | undefined;
   if (inst.ownerId === FACTIONS.PLAYER && !eb?.underConstruction) {
     const spec = getBuildingUpgradeSpec(inst.buildingId, inst.level);
     if (spec) {
+      const unlockedTier = inspectorOptions?.unlockedTier ?? TIER.ARISTOCRATS;
+      const enforceUnlocks = inspectorOptions?.enforceTierUnlocks ?? false;
+      const tierMet = !enforceUnlocks || !spec.requiredTier || unlockedTier >= spec.requiredTier;
       upgradeInfo = {
         nextLevel: spec.nextLevel,
         label: spec.label,
         costs: { ...spec.costs },
         benefitText: spec.benefitText,
-        canAfford: settlementStock ? hasResourcesForCosts(settlementStock, spec.costs) : false,
+        canAfford: tierMet && (settlementStock ? hasResourcesForCosts(settlementStock, spec.costs) : false),
+        ...(spec.requiredTier !== undefined ? { requiredTier: spec.requiredTier } : {}),
       };
     }
   }

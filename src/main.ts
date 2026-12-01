@@ -17,6 +17,8 @@ import type {
   ActiveFireInfo,
   DifficultyLevel,
   DiplomacyEntry,
+  DiplomaticEvent,
+  DiplomaticProposal,
   EconomyStats,
   FlotsamView,
   GroundUnitSummary,
@@ -48,7 +50,8 @@ import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
 import { AtmosphereLayer } from './render/layers/AtmosphereLayer';
 import { WaterLayer } from './render/layers/WaterLayer';
-import { BuildMenu, type ActiveTool } from './ui/BuildMenu';
+import { AdvisorBanner } from './ui/AdvisorBanner';
+import { BuildMenu, isPlayerBuildableId, type ActiveTool } from './ui/BuildMenu';
 import { DiplomacyPanel } from './ui/DiplomacyPanel';
 import { EventLogPanel } from './ui/EventLogPanel';
 import { HelpOverlay } from './ui/HelpOverlay';
@@ -105,6 +108,7 @@ async function bootstrap(): Promise<void> {
 
   const hud = new Hud();
   const resourceBar = new ResourceBar();
+  const advisorBanner = new AdvisorBanner();
   const buildMenu = new BuildMenu();
   const diplomacyPanel = new DiplomacyPanel();
   const eventLogPanel = new EventLogPanel();
@@ -257,6 +261,105 @@ async function bootstrap(): Promise<void> {
   const pendingSaveModes = new Map<number, { kind: 'idb' | 'download' | 'named' | 'auto'; name?: string }>();
   const camCenterGrid: IsoPoint = { x: 0, y: 0 };
 
+  const seenAdvisorEvents = new Set<string>();
+  const seenAdvisorProposalIds = new Set<number>();
+
+  advisorBanner.bind((x, y) => {
+    camera.centerOnGrid(x, y);
+    audio.playUiSfx('click');
+  });
+
+  const advisorEventKey = (ev: DiplomaticEvent): string => `${ev.tick}|${ev.text}`;
+
+  const seedAdvisorSeen = (
+    events: readonly DiplomaticEvent[],
+    proposals: readonly DiplomaticProposal[],
+  ): void => {
+    seenAdvisorEvents.clear();
+    seenAdvisorProposalIds.clear();
+    for (const ev of events) seenAdvisorEvents.add(advisorEventKey(ev));
+    for (const prop of proposals) seenAdvisorProposalIds.add(prop.id);
+    advisorBanner.dismiss();
+  };
+
+  const announceAdvisorUpdates = (
+    events: readonly DiplomaticEvent[],
+    proposals: readonly DiplomaticProposal[],
+  ): void => {
+    for (const prop of proposals) {
+      if (seenAdvisorProposalIds.has(prop.id)) continue;
+      seenAdvisorProposalIds.add(prop.id);
+      advisorBanner.push({
+        role: 'diplomat',
+        title: prop.kind === 'tribute_demand' ? 'Tributforderung' : 'Diplomatisches Angebot',
+        text: `${prop.fromFactionName}: ${prop.message}`,
+        severity: prop.kind === 'tribute_demand' ? 'warn' : 'info',
+      });
+    }
+    for (const ev of events) {
+      const key = advisorEventKey(ev);
+      if (seenAdvisorEvents.has(key)) continue;
+      seenAdvisorEvents.add(key);
+      if (seenAdvisorEvents.size > 240) {
+        const first = seenAdvisorEvents.values().next().value;
+        if (first !== undefined) seenAdvisorEvents.delete(first);
+      }
+      const loc = {
+        ...(ev.x !== undefined ? { x: ev.x } : {}),
+        ...(ev.y !== undefined ? { y: ev.y } : {}),
+      };
+      if (ev.text.includes('🏴') || ev.text.includes('erobert')) {
+        advisorBanner.push({
+          role: 'admiral',
+          title: 'Insel-Eroberung',
+          text: ev.text,
+          severity: ev.kind === 'danger' ? 'danger' : 'good',
+          ...loc,
+        });
+      } else if (ev.text.includes('🔥')) {
+        advisorBanner.push({
+          role: 'firechief',
+          title: 'Feueralarm',
+          text: ev.text,
+          severity: 'danger',
+          ...loc,
+        });
+      } else if (ev.text.includes('☣')) {
+        advisorBanner.push({
+          role: 'firechief',
+          title: 'Seuchenwarnung',
+          text: ev.text,
+          severity: 'danger',
+          ...loc,
+        });
+      } else if (ev.text.includes('⛏') || ev.text.includes('erschöpft')) {
+        advisorBanner.push({
+          role: 'treasurer',
+          title: 'Vorkommen erschöpft',
+          text: ev.text,
+          severity: 'warn',
+          ...loc,
+        });
+      } else if (ev.text.includes('⚔') && ev.kind === 'danger') {
+        advisorBanner.push({
+          role: 'admiral',
+          title: 'Gefechtsmeldung',
+          text: ev.text,
+          severity: 'danger',
+          ...loc,
+        });
+      } else if (ev.text.includes('⚓') && ev.kind === 'success') {
+        advisorBanner.push({
+          role: 'governor',
+          title: 'Siedlungsgründung',
+          text: ev.text,
+          severity: 'good',
+          ...loc,
+        });
+      }
+    }
+  };
+
   let touchUiPref: TouchUiPreference = 'auto';
   const detectedTouchDevice = detectTouchDevice();
   let lastPointerWasTouch = detectedTouchDevice;
@@ -323,6 +426,10 @@ async function bootstrap(): Promise<void> {
         hasTarget: Boolean(b),
         targetLabel,
       });
+      return;
+    }
+    if (tool.kind === 'eyedropper') {
+      touchActionBar.render({ kind: 'eyedropper' });
       return;
     }
     if (tool.kind === 'pathTest') {
@@ -560,6 +667,14 @@ async function bootstrap(): Promise<void> {
       syncTouchActionBar();
       return;
     }
+    if (tool.kind === 'eyedropper') {
+      const targetId = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
+      const b = targetId > 0 ? worldMirror.buildings.get(targetId) : undefined;
+      const validCopy = Boolean(b && isPlayerBuildableId(b.buildingId));
+      buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, validCopy, camRot);
+      syncTouchActionBar();
+      return;
+    }
     if (tool.kind === 'pathTest') {
       buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, worldMirror.grid.isRoad(hoverGrid.x, hoverGrid.y), camRot);
       syncTouchActionBar();
@@ -659,7 +774,7 @@ async function bootstrap(): Promise<void> {
     if (isTouchUiActive && tool.kind === 'build' && !isRoadBuildingId(tool.buildingId)) {
       camera.getCenterGrid(camCenterGrid);
       hoverGrid = { x: Math.round(camCenterGrid.x), y: Math.round(camCenterGrid.y) };
-    } else if (isTouchUiActive && tool.kind === 'demolish') {
+    } else if (isTouchUiActive && (tool.kind === 'demolish' || tool.kind === 'eyedropper')) {
       hoverGrid = null;
     }
     updateCameraDragPolicy();
@@ -669,6 +784,31 @@ async function bootstrap(): Promise<void> {
       buildPreview.clearPath();
     }
     refreshHoverPreview();
+  };
+
+  const copyBuildingToTool = (buildingId: number, rotation?: number): void => {
+    if (!isPlayerBuildableId(buildingId)) {
+      audio.playUiSfx('invalid');
+      resourceBar.showMessage('Dieses Objekt kann nicht als Bauvorlage kopiert werden.', true);
+      return;
+    }
+    const reqTier = getRequiredBuildingTier(buildingId, rawGameData);
+    const bName = getGermanBuildingName(buildingId, rawGameData);
+    if (reqTier > unlockedTier) {
+      audio.playUiSfx('invalid');
+      const hint = TIER_UNLOCK_HINTS_DE[reqTier] ?? '';
+      resourceBar.showMessage(
+        `🔒 ${bName} benötigt ${getTierNameDe(reqTier)} (Stufe ${reqTier}). ${hint}`,
+        true,
+      );
+      return;
+    }
+    if (rotation === 45 || rotation === 135 || rotation === 225 || rotation === 315) {
+      buildRotation = rotation;
+    }
+    audio.playUiSfx('click');
+    setTool({ kind: 'build', buildingId });
+    resourceBar.showMessage(`📋 ${bName} kopiert — bereit zum Bauen.`);
   };
 
   const startLoadedMapData = (mapData: MapData, seed: number): void => {
@@ -1241,6 +1381,11 @@ async function bootstrap(): Promise<void> {
         audio.playUiSfx('click');
         worker.postMessage({ type: 'SET_ARMY_STANCE', stance } satisfies MainToSimMessage);
       },
+      onCopyBuilding: (buildingId) => {
+        audio.unlock();
+        const inst = inspectedBuildingId !== null ? worldMirror?.buildings.get(inspectedBuildingId) : undefined;
+        copyBuildingToTool(buildingId, inst?.rotation);
+      },
     },
     rawGameData,
   );
@@ -1596,6 +1741,16 @@ async function bootstrap(): Promise<void> {
       } else {
         worker.postMessage({ type: 'DEMOLISH', x: gx, y: gy } satisfies MainToSimMessage);
       }
+    } else if (tool.kind === 'eyedropper') {
+      const bid = worldMirror.grid.getBuildingIdAt(gx, gy);
+      const b = bid > 0 ? worldMirror.buildings.get(bid) : undefined;
+      if (b) {
+        copyBuildingToTool(b.buildingId, b.rotation);
+        if (isTouchInteraction) touchActionBar.showRipple(clientX, clientY, 'build');
+      } else {
+        audio.playUiSfx('invalid');
+        resourceBar.showMessage('Tippe oder klicke auf ein bestehendes Gebäude, um es zu kopieren.', true);
+      }
     } else if (tool.kind === 'pathTest') {
       if (!pathTestStart) {
         pathTestStart = { x: gx, y: gy };
@@ -1648,6 +1803,18 @@ async function bootstrap(): Promise<void> {
     const gy = tempGrid.y;
     const tool = buildMenu.getActiveTool();
 
+    if (!isTouch && e.button === 1) {
+      e.preventDefault();
+      if (worldMirror) {
+        const bid = worldMirror.grid.getBuildingIdAt(gx, gy);
+        const b = bid > 0 ? worldMirror.buildings.get(bid) : undefined;
+        if (b) {
+          copyBuildingToTool(b.buildingId, b.rotation);
+        }
+      }
+      return;
+    }
+
     if (!isTouch && e.button === 2) {
       executeSecondaryCommandAt(gx, gy, e.clientX, e.clientY, false);
       return;
@@ -1688,7 +1855,7 @@ async function bootstrap(): Promise<void> {
       }, TOUCH_LONG_PRESS_MS);
     }
 
-    // Preserve instant desktop mouse click for non-panning tools (build/demolish/pathTest)
+    // Preserve instant desktop mouse click for non-panning tools (build/demolish/pathTest/eyedropper)
     if (!isTouch && tool.kind !== 'none') {
       handlePrimaryMapTap(gx, gy, e.clientX, e.clientY, false);
     }
@@ -1777,6 +1944,16 @@ async function bootstrap(): Promise<void> {
       syncTouchActionBar();
     } else if (e.code === 'KeyV' && !e.repeat) {
       hud.toggleHudHidden();
+    } else if (e.code === 'KeyC' && !e.repeat) {
+      if (inspectedBuildingId !== null && worldMirror) {
+        const inst = worldMirror.buildings.get(inspectedBuildingId);
+        if (inst && isPlayerBuildableId(inst.buildingId)) {
+          copyBuildingToTool(inst.buildingId, inst.rotation);
+          return;
+        }
+      }
+      const cur = buildMenu.getActiveTool();
+      setTool(cur.kind === 'eyedropper' ? { kind: 'none' } : { kind: 'eyedropper' });
     } else if (e.code === 'KeyR' && !e.repeat) {
       buildRotation = stepCameraRotation(buildRotation, 1);
       refreshHoverPreview();
@@ -1856,6 +2033,7 @@ async function bootstrap(): Promise<void> {
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents, msg.diplomaticProposals ?? []);
       eventLogPanel.update(msg.diplomaticEvents);
+      seedAdvisorSeen(msg.diplomaticEvents, msg.diplomaticProposals ?? []);
       statsPanel.update(msg.economyStats, msg.tierCounts);
       scenarioPanel.update(msg.scenarioProgress);
       activeScenarioId = msg.scenarioProgress.scenarioId;
@@ -1931,6 +2109,28 @@ async function bootstrap(): Promise<void> {
           resourceBar.showMessage(
             `🎉 Neue Stufe freigeschaltet: ${getTierNameDe(unlockedTier)}! Neue Gebäude im Baumenü verfügbar.`,
           );
+          if (unlockedTier >= TIER.ARISTOCRATS) {
+            advisorBanner.push({
+              role: 'governor',
+              title: 'Krönung: Aristokraten erreicht!',
+              text: 'Deine Siedlung hat die höchste Stufe erreicht! Das Kontor kann nun zur Handelsmetropole ausgebaut werden.',
+              severity: 'good',
+            });
+          } else if (unlockedTier === TIER.MERCHANTS) {
+            advisorBanner.push({
+              role: 'governor',
+              title: 'Neue Stufe: Kaufleute!',
+              text: 'Weinbau, Süßwaren-Ketten und der Prachtplatz-Ausbau am Marktplatz stehen jetzt bereit.',
+              severity: 'good',
+            });
+          } else {
+            advisorBanner.push({
+              role: 'governor',
+              title: `Aufstieg: ${getTierNameDe(unlockedTier)}`,
+              text: `Neue Gebäude für ${getTierNameDe(unlockedTier)} wurden im Baumenü freigeschaltet!`,
+              severity: 'good',
+            });
+          }
         }
       }
       if (worldMirror) {
@@ -1964,6 +2164,7 @@ async function bootstrap(): Promise<void> {
         const latestDanger = newDangers[newDangers.length - 1];
         if (latestDanger) resourceBar.showMessage(latestDanger.text, true);
       }
+      announceAdvisorUpdates(msg.diplomaticEvents, msg.diplomaticProposals ?? []);
       statsPanel.update(msg.economyStats, msg.tierCounts);
       scenarioPanel.update(msg.scenarioProgress);
       activeScenarioId = msg.scenarioProgress.scenarioId;

@@ -75,7 +75,7 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.BARRACKS]: TIER.SETTLERS,
   [BUILDINGS.GRAVEL_PATH]: TIER.SETTLERS,
 
-  // Tier 3: Bürger & Kaufleute (Citizens & Merchants)
+  // Tier 3: Bürger (Citizens)
   [BUILDINGS.STONE_PIT]: TIER.CITIZENS,
   [BUILDINGS.STONEMASON]: TIER.CITIZENS,
   [BUILDINGS.CANNON_FOUNDRY]: TIER.CITIZENS,
@@ -84,19 +84,22 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.BAKERY]: TIER.CITIZENS,
   [BUILDINGS.HOP_FIELD]: TIER.CITIZENS,
   [BUILDINGS.BREWERY]: TIER.CITIZENS,
-  [BUILDINGS.VINEYARD]: TIER.CITIZENS,
-  [BUILDINGS.WINERY]: TIER.CITIZENS,
-  [BUILDINGS.COCOA_FIELD]: TIER.CITIZENS,
-  [BUILDINGS.ALVEARIES]: TIER.CITIZENS,
-  [BUILDINGS.PASTRY_SHOP]: TIER.CITIZENS,
   [BUILDINGS.PUBLIC_BATH]: TIER.CITIZENS,
   [BUILDINGS.SALINE]: TIER.CITIZENS,
+
+  // Tier 4: Kaufleute (Merchants)
+  [BUILDINGS.VINEYARD]: TIER.MERCHANTS,
+  [BUILDINGS.WINERY]: TIER.MERCHANTS,
+  [BUILDINGS.COCOA_FIELD]: TIER.MERCHANTS,
+  [BUILDINGS.ALVEARIES]: TIER.MERCHANTS,
+  [BUILDINGS.PASTRY_SHOP]: TIER.MERCHANTS,
+  [BUILDINGS.BARRIER]: TIER.MERCHANTS,
 };
 
 export function getRequiredBuildingTier(buildingId: number, gameData?: GameData): number {
   const mapped = BUILDING_UNLOCK_TIER[buildingId];
   if (mapped !== undefined) return mapped;
-  return Math.max(0, Math.min(TIER.CITIZENS, gameData?.buildings[buildingId]?.tier ?? 0));
+  return Math.max(0, Math.min(TIER.ARISTOCRATS, gameData?.buildings[buildingId]?.tier ?? 0));
 }
 
 export function getTierNameDe(tier: number): string {
@@ -305,8 +308,20 @@ export const PRODUCTION_CHAINS: readonly ProductionChainDef[] = [
     ],
   },
   {
-    id: 'confectionery',
+    id: 'beer',
     tier: TIER.CITIZENS,
+    outputResId: RES.BEER,
+    outputLabel: 'Bier',
+    steps: [
+      { buildingId: BUILDINGS.HOP_FIELD, label: 'Hopfenfeld' },
+      { buildingId: BUILDINGS.FARM, label: 'Farm' },
+      { buildingId: BUILDINGS.BREWERY, label: 'Brauerei' },
+    ],
+  },
+  // Tier 4: Kaufleute (Merchants)
+  {
+    id: 'confectionery',
+    tier: TIER.MERCHANTS,
     outputResId: RES.CONFECTIONERY,
     outputLabel: 'Süßwaren',
     steps: [
@@ -315,7 +330,19 @@ export const PRODUCTION_CHAINS: readonly ProductionChainDef[] = [
       { buildingId: BUILDINGS.FARM, label: 'Farm' },
       { buildingId: BUILDINGS.PASTRY_SHOP, label: 'Konditorei' },
     ],
-    note: 'Bedarf: 0,5/Min je Kaufleute+ Haus',
+    note: 'Bedarf: 0,5/Min je Kaufleute+ Haus · Voraussetzung für Aristokraten',
+  },
+  {
+    id: 'wine',
+    tier: TIER.MERCHANTS,
+    outputResId: RES.GRAPES,
+    outputLabel: 'Wein & Trauben',
+    steps: [
+      { buildingId: BUILDINGS.VINEYARD, label: 'Weinberg' },
+      { buildingId: BUILDINGS.FARM, label: 'Farm' },
+      { buildingId: BUILDINGS.WINERY, label: 'Kelterei' },
+    ],
+    note: 'Edle Luxusgüter für Kaufleute & Aristokraten',
   },
 ];
 
@@ -574,6 +601,7 @@ export interface BuildingUpgradeSpec {
   readonly extraStorageLimit: number;
   readonly extraMarketCarts: number;
   readonly convertsToBuildingId?: number;
+  readonly requiredTier?: number;
 }
 
 /**
@@ -600,6 +628,17 @@ export function getBuildingUpgradeSpec(buildingId: number, currentLevel: number)
         benefitText: '+80 Lagerlimit · +1 Marktkarren',
         extraStorageLimit: 80,
         extraMarketCarts: 1,
+      };
+    }
+    if (currentLevel < 3) {
+      return {
+        nextLevel: 3,
+        label: 'Handelsmetropole (Stufe IV)',
+        costs: { [RES.GOLD]: 750, [RES.BOARDS]: 10, [RES.BRICKS]: 10, [RES.TOOLS]: 5 },
+        benefitText: '+120 Lagerlimit · +1 Marktkarren (Aristokraten)',
+        extraStorageLimit: 120,
+        extraMarketCarts: 1,
+        requiredTier: TIER.ARISTOCRATS,
       };
     }
     return null;
@@ -640,6 +679,17 @@ export function getBuildingUpgradeSpec(buildingId: number, currentLevel: number)
         extraMarketCarts: 1,
       };
     }
+    if (currentLevel < 2) {
+      return {
+        nextLevel: 2,
+        label: 'Prachtplatz (Stufe III)',
+        costs: { [RES.GOLD]: 450, [RES.BOARDS]: 6, [RES.BRICKS]: 6, [RES.TOOLS]: 2 },
+        benefitText: '+45 Lagerlimit · +1 Marktkarren (Kaufleute)',
+        extraStorageLimit: 45,
+        extraMarketCarts: 1,
+        requiredTier: TIER.MERCHANTS,
+      };
+    }
     return null;
   }
 
@@ -663,21 +713,26 @@ export function getHubCumulativeExtraStorage(buildingId: number, level: number):
   if (buildingId === BUILDINGS.WAREHOUSE) {
     if (level >= 1) bonus += 50;
     if (level >= 2) bonus += 80;
+    if (level >= 3) bonus += 120;
   } else if (buildingId === BUILDINGS.STORAGE) {
     if (level >= 1) bonus += 40;
     if (level >= 2) bonus += 60;
   } else if (buildingId === BUILDINGS.MAIN_SQUARE) {
     if (level >= 1) bonus += 25;
+    if (level >= 2) bonus += 45;
   }
   return bonus;
 }
 
 export function getHubExtraMarketCarts(buildingId: number, level: number): number {
-  if (buildingId === BUILDINGS.WAREHOUSE || buildingId === BUILDINGS.STORAGE) {
+  if (buildingId === BUILDINGS.WAREHOUSE) {
+    return Math.max(0, Math.min(3, level));
+  }
+  if (buildingId === BUILDINGS.STORAGE) {
     return Math.max(0, Math.min(2, level));
   }
   if (buildingId === BUILDINGS.MAIN_SQUARE) {
-    return level >= 1 ? 1 : 0;
+    return Math.max(0, Math.min(2, level));
   }
   return 0;
 }

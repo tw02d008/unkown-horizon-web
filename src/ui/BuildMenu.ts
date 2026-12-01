@@ -12,6 +12,7 @@ export type ActiveTool =
   | { kind: 'none' }
   | { kind: 'build'; buildingId: number }
   | { kind: 'demolish' }
+  | { kind: 'eyedropper' }
   | { kind: 'pathTest' };
 
 export interface BuildMenuCallbacks {
@@ -77,6 +78,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
     label: 'Siedler',
     requiredTier: TIER.SETTLERS,
     items: [
+      { id: 'tool-gravel', label: 'Pflasterstraße', costHint: '15 G · 1 Z (+40% Tempo)', tool: { kind: 'build', buildingId: BUILDINGS.GRAVEL_PATH } },
       { id: 'tool-doctor', label: 'Arzt', costHint: '500 G · 3 B · 3 W · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.DOCTOR } },
       { id: 'tool-tavern', label: 'Taverne', costHint: '250 G · 4 B · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.TAVERN } },
       { id: 'tool-mine', label: 'Eisenmine', costHint: '500 G · 10 B · 2 W (Berg)', tool: { kind: 'build', buildingId: BUILDINGS.MINE } },
@@ -97,7 +99,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
   },
   {
     id: 'citizens',
-    label: 'Bürger & Kaufl.',
+    label: 'Bürger',
     requiredTier: TIER.CITIZENS,
     items: [
       { id: 'tool-stonepit', label: 'Steinbruch', costHint: '500 G · 10 B · 2 W (Vork.)', tool: { kind: 'build', buildingId: BUILDINGS.STONE_PIT } },
@@ -108,13 +110,21 @@ const MENU_TABS: readonly MenuTabDef[] = [
       { id: 'tool-bakery', label: 'Bäckerei', costHint: '500 G · 2 B · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.BAKERY } },
       { id: 'tool-hopfield', label: 'Hopfenfeld', costHint: '150 G', tool: { kind: 'build', buildingId: BUILDINGS.HOP_FIELD } },
       { id: 'tool-brewery', label: 'Brauerei', costHint: '250 G · 2 B · 2 W · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.BREWERY } },
+      { id: 'tool-publicbath', label: 'Badehaus', costHint: '350 G · 4 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.PUBLIC_BATH } },
+      { id: 'tool-saline', label: 'Saline', costHint: '350 G · 4 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.SALINE } },
+    ],
+  },
+  {
+    id: 'merchants',
+    label: 'Kaufleute',
+    requiredTier: TIER.MERCHANTS,
+    items: [
       { id: 'tool-vineyard', label: 'Weinberg', costHint: '150 G', tool: { kind: 'build', buildingId: BUILDINGS.VINEYARD } },
       { id: 'tool-winery', label: 'Kelterei', costHint: '500 G · 2 B · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.WINERY } },
       { id: 'tool-cocoafield', label: 'Kakaofeld', costHint: '150 G', tool: { kind: 'build', buildingId: BUILDINGS.COCOA_FIELD } },
       { id: 'tool-alvearies', label: 'Imkerei', costHint: '150 G', tool: { kind: 'build', buildingId: BUILDINGS.ALVEARIES } },
       { id: 'tool-pastryshop', label: 'Konditorei', costHint: '500 G · 2 B · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.PASTRY_SHOP } },
-      { id: 'tool-publicbath', label: 'Badehaus', costHint: '350 G · 4 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.PUBLIC_BATH } },
-      { id: 'tool-saline', label: 'Saline', costHint: '350 G · 4 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.SALINE } },
+      { id: 'tool-barrier', label: 'Palisade', costHint: '40 G · 2 B', tool: { kind: 'build', buildingId: BUILDINGS.BARRIER } },
     ],
   },
   {
@@ -122,11 +132,22 @@ const MENU_TABS: readonly MenuTabDef[] = [
     label: 'Werkzeuge',
     requiredTier: TIER.SAILORS,
     items: [
+      { id: 'tool-eyedropper', label: '📋 Pipette', costHint: 'Kopieren (C)', tool: { kind: 'eyedropper' } },
       { id: 'tool-demolish', label: 'Abriss', costHint: 'Entfernen', tool: { kind: 'demolish' } },
       { id: 'tool-path-test', label: 'A*-Pfadtest', costHint: '2 Wegpunkte', tool: { kind: 'pathTest' } },
     ],
   },
 ];
+
+const PLAYER_BUILDABLE_IDS = new Set<number>(
+  MENU_TABS.flatMap((tab) =>
+    tab.items.filter((it) => it.tool.kind === 'build').map((it) => (it.tool as { kind: 'build'; buildingId: number }).buildingId),
+  ),
+);
+
+export function isPlayerBuildableId(buildingId: number): boolean {
+  return PLAYER_BUILDABLE_IDS.has(buildingId);
+}
 
 export class BuildMenu {
   private readonly root = document.getElementById('build-menu');
