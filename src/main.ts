@@ -404,6 +404,8 @@ async function bootstrap(): Promise<void> {
     eventLogPanel.setVisible(false);
   };
 
+  const isCompactPhoneViewport = (): boolean => Math.min(window.innerWidth, window.innerHeight) <= 500;
+
   const toggleLeftPanel = (target: 'diplomacy' | 'stats' | 'scenario' | 'eventlog'): void => {
     const nextDiplo = target === 'diplomacy' ? !diplomacyPanel.isVisible() : false;
     const nextStats = target === 'stats' ? !statsPanel.isVisible() : false;
@@ -413,8 +415,14 @@ async function bootstrap(): Promise<void> {
     statsPanel.setVisible(nextStats);
     scenarioPanel.setVisible(nextScen);
     eventLogPanel.setVisible(nextLog);
-    if ((nextDiplo || nextStats || nextScen || nextLog) && (isTouchUiActive || window.innerWidth <= 1180)) {
-      shipPanel.setVisible(false);
+    if (nextDiplo || nextStats || nextScen || nextLog) {
+      if (isTouchUiActive || window.innerWidth <= 1180) {
+        shipPanel.setVisible(false);
+      }
+      if (isCompactPhoneViewport()) {
+        buildMenu.setVisible(false);
+        minimap.setCollapsed(true);
+      }
     }
     audio.playUiSfx('flippage');
   };
@@ -1042,6 +1050,14 @@ async function bootstrap(): Promise<void> {
     rawGameData,
   );
 
+  // On compact smartphone screens (e.g. iPhone portrait/landscape), start with slim HUD + collapsed
+  // build menu & minimap so ~88% of the screen stays open; 1 tap expands any bar or hides all HUD.
+  if (isCompactPhoneViewport()) {
+    hud.setCompact(true);
+    buildMenu.setVisible(false);
+    minimap.setCollapsed(true);
+  }
+
   const startShipCommand = (shipId: number): void => {
     audio.unlock();
     audio.playUiSfx('ships_bell');
@@ -1262,8 +1278,14 @@ async function bootstrap(): Promise<void> {
   if (btnShipsEl) {
     btnShipsEl.onclick = () => {
       const opened = shipPanel.toggleVisible();
-      if (opened && (isTouchUiActive || window.innerWidth <= 1180)) {
-        closeAllLeftPanels();
+      if (opened) {
+        if (isTouchUiActive || window.innerWidth <= 1180) {
+          closeAllLeftPanels();
+        }
+        if (isCompactPhoneViewport()) {
+          buildMenu.setVisible(false);
+          minimap.setCollapsed(true);
+        }
       }
       audio.playUiSfx('flippage');
     };
@@ -1732,6 +1754,10 @@ async function bootstrap(): Promise<void> {
         helpOverlay.hide();
         return;
       }
+      if (hud.isHudHidden()) {
+        hud.setHudHidden(false);
+        return;
+      }
       if (startOverlay.isVisible()) {
         startOverlay.hide();
         return;
@@ -1747,6 +1773,8 @@ async function bootstrap(): Promise<void> {
       statsPanel.showInspector(null);
       refreshRangeOverlays();
       syncTouchActionBar();
+    } else if (e.code === 'KeyV' && !e.repeat) {
+      hud.toggleHudHidden();
     } else if (e.code === 'KeyR' && !e.repeat) {
       buildRotation = stepCameraRotation(buildRotation, 1);
       refreshHoverPreview();

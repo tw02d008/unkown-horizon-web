@@ -31,6 +31,7 @@ export interface HudCallbacks {
 }
 
 export class Hud {
+  private readonly hudEl = document.getElementById('hud');
   private readonly statusEl = document.getElementById('hud-status');
   private readonly cameraEl = document.getElementById('hud-camera');
   private readonly mapSelectEl: HTMLSelectElement | null;
@@ -45,8 +46,13 @@ export class Hud {
   private readonly btnExportJson: HTMLButtonElement | null;
   private readonly btnImportJson: HTMLButtonElement | null;
   private readonly btnAudio: HTMLButtonElement | null;
+  private readonly btnHudCompact: HTMLButtonElement | null;
+  private readonly btnHudHide: HTMLButtonElement | null;
+  private readonly btnHudRestore: HTMLButtonElement | null;
   private readonly importInput: HTMLInputElement | null;
   private readonly speedButtons: HTMLButtonElement[] = [];
+  private compact = false;
+  private hudHidden = false;
 
   constructor() {
     const sel = document.getElementById('map-select');
@@ -73,6 +79,12 @@ export class Hud {
     this.btnImportJson = imp instanceof HTMLButtonElement ? imp : null;
     const audio = document.getElementById('btn-audio');
     this.btnAudio = audio instanceof HTMLButtonElement ? audio : null;
+    const compactBtn = document.getElementById('btn-hud-compact');
+    this.btnHudCompact = compactBtn instanceof HTMLButtonElement ? compactBtn : null;
+    const hideBtn = document.getElementById('btn-hud-hide');
+    this.btnHudHide = hideBtn instanceof HTMLButtonElement ? hideBtn : null;
+    const restoreBtn = document.getElementById('btn-hud-restore');
+    this.btnHudRestore = restoreBtn instanceof HTMLButtonElement ? restoreBtn : null;
     const inp = document.getElementById('import-file-input');
     this.importInput = inp instanceof HTMLInputElement ? inp : null;
 
@@ -81,19 +93,71 @@ export class Hud {
       if (btn instanceof HTMLButtonElement) this.speedButtons.push(btn);
     }
 
-    const hudEl = document.getElementById('hud');
-    if (hudEl) {
-      const syncHudBottom = (): void => {
-        const bottom = Math.ceil(hudEl.getBoundingClientRect().bottom + 8);
-        document.documentElement.style.setProperty('--hud-bottom', `${bottom}px`);
-      };
-      syncHudBottom();
-      if (typeof ResizeObserver !== 'undefined') {
-        new ResizeObserver(syncHudBottom).observe(hudEl);
-      }
-      window.addEventListener('resize', syncHudBottom);
-      window.addEventListener('orientationchange', () => window.setTimeout(syncHudBottom, 220));
+    if (this.btnHudCompact) {
+      this.btnHudCompact.onclick = () => this.toggleCompact();
     }
+    if (this.btnHudHide) {
+      this.btnHudHide.onclick = () => this.setHudHidden(true);
+    }
+    if (this.btnHudRestore) {
+      this.btnHudRestore.onclick = () => this.setHudHidden(false);
+    }
+
+    if (this.hudEl) {
+      const sync = (): void => this.syncHudBottom();
+      sync();
+      if (typeof ResizeObserver !== 'undefined') {
+        new ResizeObserver(sync).observe(this.hudEl);
+      }
+      window.addEventListener('resize', sync);
+      window.addEventListener('orientationchange', () => window.setTimeout(sync, 220));
+    }
+  }
+
+  private syncHudBottom(): void {
+    if (this.hudHidden) {
+      document.documentElement.style.setProperty('--hud-bottom', '56px');
+      return;
+    }
+    if (!this.hudEl) return;
+    const rect = this.hudEl.getBoundingClientRect();
+    const bottom = Math.max(44, Math.ceil(rect.bottom + 8));
+    document.documentElement.style.setProperty('--hud-bottom', `${bottom}px`);
+  }
+
+  setCompact(compact: boolean): void {
+    this.compact = compact;
+    this.hudEl?.classList.toggle('hud-compact', compact);
+    if (this.btnHudCompact) {
+      this.btnHudCompact.textContent = compact ? '▾' : '▴';
+      this.btnHudCompact.title = compact ? 'Aktionsleiste einblenden' : 'Aktionsleiste einklappen';
+      this.btnHudCompact.classList.toggle('active', !compact);
+    }
+    this.syncHudBottom();
+  }
+
+  isCompact(): boolean {
+    return this.compact;
+  }
+
+  toggleCompact(): boolean {
+    this.setCompact(!this.compact);
+    return this.compact;
+  }
+
+  setHudHidden(hidden: boolean): void {
+    this.hudHidden = hidden;
+    document.documentElement.classList.toggle('hud-hidden', hidden);
+    this.syncHudBottom();
+  }
+
+  isHudHidden(): boolean {
+    return this.hudHidden;
+  }
+
+  toggleHudHidden(): boolean {
+    this.setHudHidden(!this.hudHidden);
+    return this.hudHidden;
   }
 
   bind(maps: readonly MapIndexEntry[], selectedMapId: string, callbacks: HudCallbacks): void {

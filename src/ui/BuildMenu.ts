@@ -153,6 +153,9 @@ export class BuildMenu {
     this.buttons.clear();
     this.tabButtons.clear();
 
+    const tabsHeader = document.createElement('div');
+    tabsHeader.className = 'build-tabs-header';
+
     const tabsRow = document.createElement('div');
     tabsRow.className = 'build-tabs-row';
 
@@ -169,27 +172,32 @@ export class BuildMenu {
       tabsRow.appendChild(tBtn);
     }
 
+    const tabsPin = document.createElement('div');
+    tabsPin.className = 'build-tabs-pin';
+
     const rotBtn = document.createElement('button');
     rotBtn.id = 'tool-rotate';
     rotBtn.type = 'button';
     rotBtn.className = 'build-tab-btn';
-    rotBtn.textContent = '↻ Drehen';
+    rotBtn.textContent = '↻';
     rotBtn.title = 'Gebäude drehen (R)';
     rotBtn.onclick = () => this.callbacks?.onRotateBuilding();
-    tabsRow.appendChild(rotBtn);
+    tabsPin.appendChild(rotBtn);
 
     const collapseBtn = document.createElement('button');
     collapseBtn.id = 'btn-build-collapse';
     collapseBtn.type = 'button';
     collapseBtn.className = 'build-tab-btn';
-    collapseBtn.textContent = '▾ Einklappen';
+    collapseBtn.textContent = '▾';
     collapseBtn.title = 'Baumenü ein-/ausblenden (B)';
     collapseBtn.onclick = () => this.setVisible(false);
-    tabsRow.appendChild(collapseBtn);
+    tabsPin.appendChild(collapseBtn);
+
+    tabsHeader.append(tabsRow, tabsPin);
 
     this.itemsRow = document.createElement('div');
     this.itemsRow.className = 'build-items-row';
-    this.root.append(tabsRow, this.itemsRow);
+    this.root.append(tabsHeader, this.itemsRow);
     this.syncTabLockLabels();
     this.renderTabItems();
     this.setVisible(this.visible);
