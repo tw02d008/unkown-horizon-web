@@ -1,4 +1,5 @@
 import type { CameraRotation } from '../shared/constants';
+import { getGermanMapName } from '../shared/deNames';
 import type { MapIndexEntry } from '../shared/types';
 import type { GraphicsQuality } from '../render/layers/WaterLayer';
 import {
@@ -166,7 +167,7 @@ export class Hud {
       for (const m of maps) {
         const opt = document.createElement('option');
         opt.value = m.id;
-        opt.textContent = `${m.name} (${m.width}×${m.height})`;
+        opt.textContent = `${getGermanMapName(m.id, m.name)} (${m.width}×${m.height})`;
         if (m.id === selectedMapId) opt.selected = true;
         this.mapSelectEl.appendChild(opt);
       }

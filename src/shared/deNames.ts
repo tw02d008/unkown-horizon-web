@@ -144,8 +144,12 @@ export const RESOURCE_DE_NAMES: Record<number, string> = {
   [RES.TOOLS]: 'Werkzeug',
   [RES.BRICKS]: 'Ziegel',
   [RES.TREES]: 'Stämme',
+  [RES.GRASS]: 'Gras',
   [RES.WOOL]: 'Wolle',
   [RES.FAITH]: 'Glaube',
+  [RES.WILDANIMALFOOD]: 'Wildfutter',
+  [RES.DEER_MEAT]: 'Wildfleisch',
+  [RES.HAPPINESS]: 'Zufriedenheit',
   [RES.POTATOES]: 'Kartoffeln',
   [RES.EDUCATION]: 'Bildung',
   [RES.RAW_SUGAR]: 'Zuckerrohr',
@@ -170,6 +174,7 @@ export const RESOURCE_DE_NAMES: Record<number, string> = {
   [RES.PIGS_SLAUGHTER]: 'Schweinefleisch',
   [RES.HERBS]: 'Kräuter',
   [RES.MEDICAL_HERBS]: 'Heilkräuter',
+  [RES.ACORNS]: 'Eicheln',
   [RES.CANNON]: 'Kanonen',
   [RES.SWORD]: 'Schwerter',
   [RES.GRAIN]: 'Getreide',
@@ -178,6 +183,9 @@ export const RESOURCE_DE_NAMES: Record<number, string> = {
   [RES.SPICE_PLANTS]: 'Gewürzpflanzen',
   [RES.SPICES]: 'Gewürze',
   [RES.CONDIMENTS]: 'Speisewürze',
+  48: 'Marmorvorkommen',
+  49: 'Marmor',
+  50: 'Kohlevorkommen',
   [RES.STONE_DEPOSIT]: 'Rohstein',
   [RES.STONE_TOPS]: 'Bruchstein',
   [RES.COCOA_BEANS]: 'Kakaobohnen',
@@ -188,11 +196,162 @@ export const RESOURCE_DE_NAMES: Record<number, string> = {
   [RES.GRAPES]: 'Trauben',
   [RES.ALVEARIES]: 'Bienenstöcke',
   [RES.HONEYCOMBS]: 'Honigwaben',
+  61: 'Goldvorkommen',
+  62: 'Golderz',
+  63: 'Goldbarren',
+  64: 'Edelsteinvorkommen',
+  65: 'Rohedelsteine',
+  66: 'Edelsteine',
+  67: 'Silbervorkommen',
+  68: 'Silbererz',
+  69: 'Silberbarren',
+  70: 'Kaffeepflanzen',
+  71: 'Kaffeebohnen',
+  72: 'Kaffee',
+  73: 'Teepflanzen',
+  74: 'Teeblätter',
+  75: 'Tee',
+  76: 'Blumenwiesen',
+  77: 'Blüten',
+  78: 'Sole',
+  79: 'Solevorkommen',
+  80: 'Wale',
+  81: 'Ambra',
+  82: 'Lampenöl',
+  83: 'Baumwollpflanzen',
+  84: 'Baumwolle',
+  85: 'Indigopflanzen',
+  86: 'Indigo',
+  87: 'Gewänder',
+  88: 'Parfüm',
   [RES.HOP_PLANTS]: 'Hopfenpflanzen',
   [RES.HOPS]: 'Hopfen',
   [RES.BEER]: 'Bier',
+  92: 'Repräsentation',
+  93: 'Gesellschaft',
+  94: 'Glaube',
+  95: 'Bildung',
   [RES.HYGIENE]: 'Hygiene',
+  97: 'Erholung',
+  [RES.BLACKDEATH]: 'Pest',
+  [RES.FIRE]: 'Feuer',
 };
+
+const ENGLISH_RESOURCE_FALLBACK_DE: Record<string, string> = {
+  gold: 'Gold',
+  coins: 'Gold',
+  'lamb wool': 'Rohwolle',
+  wool: 'Wolle',
+  textile: 'Textilien',
+  textiles: 'Textilien',
+  boards: 'Bretter',
+  wood: 'Holz',
+  trees: 'Stämme',
+  food: 'Nahrung',
+  tools: 'Werkzeug',
+  bricks: 'Ziegel',
+  grass: 'Gras',
+  faith: 'Glaube',
+  'wild animal food': 'Wildfutter',
+  'deer meat': 'Wildfleisch',
+  venison: 'Wildfleisch',
+  meat: 'Fleisch',
+  happiness: 'Zufriedenheit',
+  potatoes: 'Kartoffeln',
+  education: 'Bildung',
+  'raw sugar': 'Zuckerrohr',
+  sugar: 'Zucker',
+  sugarcane: 'Zuckerrohr',
+  community: 'Gemeinschaft',
+  'raw clay': 'Rohlehm',
+  clay: 'Lehm',
+  liquor: 'Spirituosen',
+  charcoal: 'Holzkohle',
+  'raw iron': 'Roheisen',
+  'iron ore': 'Eisenerz',
+  'iron ingots': 'Eisenbarren',
+  'get-together': 'Geselligkeit',
+  fish: 'Fisch',
+  salt: 'Salz',
+  brine: 'Sole',
+  'tobacco plants': 'Tabakpflanzen',
+  'tobacco leaves': 'Tabakblätter',
+  'tobacco products': 'Tabakwaren',
+  tobacco: 'Tabak',
+  cattle: 'Rinder',
+  pigs: 'Schweine',
+  'cattle for slaughter': 'Rindfleisch',
+  'pigs for slaughter': 'Schweinefleisch',
+  herbs: 'Kräuter',
+  'medical herbs': 'Heilkräuter',
+  acorns: 'Eicheln',
+  cannon: 'Kanonen',
+  cannons: 'Kanonen',
+  sword: 'Schwerter',
+  swords: 'Schwerter',
+  grain: 'Getreide',
+  corn: 'Korn',
+  flour: 'Mehl',
+  'spice plants': 'Gewürzpflanzen',
+  spices: 'Gewürze',
+  condiments: 'Speisewürze',
+  'stone deposit': 'Rohstein',
+  'stone tops': 'Bruchstein',
+  stone: 'Stein',
+  'cocoa beans': 'Kakaobohnen',
+  cocoa: 'Kakao',
+  confectionery: 'Süßwaren',
+  candles: 'Kerzen',
+  vines: 'Traubenreben',
+  grapes: 'Trauben',
+  wine: 'Wein',
+  alvearies: 'Bienenstöcke',
+  honeycombs: 'Honigwaben',
+  'hop plants': 'Hopfenpflanzen',
+  hops: 'Hopfen',
+  beer: 'Bier',
+  hygiene: 'Hygiene',
+  fire: 'Feuer',
+  'black death': 'Pest',
+};
+
+const DIFFICULTY_DE_LABELS: Record<string, string> = {
+  easy: 'Leicht',
+  beginner: 'Einsteiger',
+  tutorial: 'Einführung',
+  medium: 'Mittel',
+  normal: 'Normal',
+  hard: 'Schwer',
+  difficult: 'Schwer',
+  advanced: 'Fortgeschritten',
+  expert: 'Experte',
+  leicht: 'Leicht',
+  mittel: 'Mittel',
+  schwer: 'Schwer',
+};
+
+const MAP_DE_NAMES: Record<string, string> = {
+  development: 'Entwicklungs-Inselwelt',
+  quattro: 'Quattro-Archipel',
+  'mp-dev': 'Großer Archipel',
+  'full-house': 'Volles Haus',
+  'the-unknown': 'Die Unbekannte Insel',
+  tutorial: 'Einführungs-Insel',
+  simple: 'Einfache Inseln',
+  small: 'Kleine Inselwelt',
+  large: 'Große Inselwelt',
+};
+
+export function getGermanDifficultyLabel(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return DIFFICULTY_DE_LABELS[key] ?? raw;
+}
+
+export function getGermanMapName(mapId: string, fallbackName?: string): string {
+  const mapped = MAP_DE_NAMES[mapId.toLowerCase()];
+  if (mapped) return mapped;
+  return fallbackName ?? mapId;
+}
 
 export function getGermanBuildingName(
   buildingId: number,
@@ -214,5 +373,13 @@ export function getGermanBuildingTooltip(buildingId: number, gameData?: GameData
 }
 
 export function getGermanResourceName(resId: number, gameData?: GameData): string {
-  return RESOURCE_DE_NAMES[resId] ?? gameData?.resources[resId]?.name ?? `Ware #${resId}`;
+  const byId = RESOURCE_DE_NAMES[resId];
+  if (byId) return byId;
+  const rawName = gameData?.resources[resId]?.name;
+  if (rawName) {
+    const byEn = ENGLISH_RESOURCE_FALLBACK_DE[rawName.trim().toLowerCase()];
+    if (byEn) return byEn;
+    return rawName;
+  }
+  return `Ware #${resId}`;
 }

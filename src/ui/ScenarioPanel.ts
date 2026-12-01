@@ -1,3 +1,4 @@
+import { getGermanDifficultyLabel } from '../shared/deNames';
 import type { ScenarioIndexEntry, ScenarioProgressView } from '../shared/types';
 
 export interface ScenarioPanelCallbacks {
@@ -25,7 +26,7 @@ export class ScenarioPanel {
       for (const sc of entries) {
         const opt = document.createElement('option');
         opt.value = sc.id;
-        opt.textContent = `${sc.name} (${sc.difficulty})`;
+        opt.textContent = `${sc.name} (${getGermanDifficultyLabel(sc.difficulty)})`;
         this.selectEl.appendChild(opt);
       }
 

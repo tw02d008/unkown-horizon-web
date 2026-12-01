@@ -1,7 +1,7 @@
 import { Application } from 'pixi.js';
 import { AudioEngine } from './audio/AudioEngine';
 import { BUILDINGS, FACTIONS, TIER, type CameraRotation } from './shared/constants';
-import { getGermanBuildingName } from './shared/deNames';
+import { getGermanBuildingName, getGermanMapName } from './shared/deNames';
 import {
   isAtlasManifest,
   isAudioManifest,
@@ -430,7 +430,7 @@ async function bootstrap(): Promise<void> {
   const tempGrid: IsoPoint = { x: 0, y: 0 };
 
   const updateHudStatus = (): void => {
-    const mapName = currentMap?.name ?? '-';
+    const mapName = currentMap ? getGermanMapName(currentMap.id, currentMap.name) : '-';
     const tiles = currentMap?.tiles.length ?? 0;
     hud.setStatus(`UH Web | Karte: ${mapName} (${tiles} Kacheln, ${buildingCount} Objekte) | Tick: ${lastSimTick}`);
   };
@@ -696,10 +696,11 @@ async function bootstrap(): Promise<void> {
     statsPanel.showInspector(null);
     buildPreview.clearRangeOverlays();
     if (!initialBootCompleted) {
+      const displayMap = getGermanMapName(mapData.id, mapData.name);
       loadingOverlay.setStage('map', 'done');
       loadingOverlay.setStage('sim', 'active');
       loadingOverlay.setProgress(95, 'Starte Simulations-Worker…', 'Erzeuge Welt, Natur & Startflotte');
-      loadingOverlay.pushLog(`✓ Karte "${mapData.name}" geladen (${mapData.tiles.length} Kacheln)`);
+      loadingOverlay.pushLog(`✓ Karte "${displayMap}" geladen (${mapData.tiles.length} Kacheln)`);
     }
     worker.postMessage({
       type: 'INIT',
@@ -719,10 +720,11 @@ async function bootstrap(): Promise<void> {
   };
 
   const openMap = async (entry: MapIndexEntry): Promise<void> => {
-    hud.setStatus(`Lade Karte "${entry.name}"...`);
+    const displayMap = getGermanMapName(entry.id, entry.name);
+    hud.setStatus(`Lade Karte "${displayMap}"...`);
     if (!initialBootCompleted) {
-      loadingOverlay.pushLog(`⬇ Karte: ${entry.name} (${entry.file})`);
-      loadingOverlay.setProgress(89, `Lade Karte "${entry.name}"…`, `${entry.width}×${entry.height} Kacheln`);
+      loadingOverlay.pushLog(`⬇ Karte: ${displayMap} (${entry.file})`);
+      loadingOverlay.setProgress(89, `Lade Karte "${displayMap}"…`, `${entry.width}×${entry.height} Kacheln`);
     }
     const mapData = await loadMapByEntry(entry);
     startLoadedMapData(mapData, WORLD_SEED);
@@ -2007,7 +2009,9 @@ async function bootstrap(): Promise<void> {
     } else if (msg.type === 'SAVE_EXPORTED') {
       const saveReq = pendingSaveModes.get(msg.requestId);
       pendingSaveModes.delete(msg.requestId);
-      const mapName = currentMap?.name ?? msg.snapshot.mapId;
+      const mapName = currentMap
+        ? getGermanMapName(currentMap.id, currentMap.name)
+        : getGermanMapName(msg.snapshot.mapId);
       const inhabitants = lastEconomyStats?.population?.totalInhabitants ?? 0;
       if (saveReq?.kind === 'download') {
         downloadSnapshotJson(msg.snapshot);

@@ -125,4 +125,28 @@ describe('Mobile / iOS Low-Memory Atlas Loader', () => {
       'buildings-merchants',
     ]);
   });
+
+  it('localizes all building & resource IDs (including Hunter Deer Meat) and scenario/map labels in German', async () => {
+    const { BUILDINGS, RES } = await import('../src/shared/constants');
+    const {
+      BUILDING_DE_NAMES,
+      getGermanDifficultyLabel,
+      getGermanMapName,
+      getGermanResourceName,
+      RESOURCE_DE_NAMES,
+    } = await import('../src/shared/deNames');
+
+    for (const id of Object.values(BUILDINGS)) {
+      expect(BUILDING_DE_NAMES[id], `Missing German building name for id=${id}`).toBeTruthy();
+    }
+    for (const id of Object.values(RES)) {
+      expect(RESOURCE_DE_NAMES[id], `Missing German resource name for id=${id}`).toBeTruthy();
+    }
+    expect(getGermanResourceName(RES.DEER_MEAT)).toBe('Wildfleisch');
+    expect(getGermanResourceName(RES.WILDANIMALFOOD)).toBe('Wildfutter');
+    expect(getGermanDifficultyLabel('easy')).toBe('Leicht');
+    expect(getGermanDifficultyLabel('medium')).toBe('Mittel');
+    expect(getGermanDifficultyLabel('hard')).toBe('Schwer');
+    expect(getGermanMapName('development')).toBe('Entwicklungs-Inselwelt');
+  });
 });

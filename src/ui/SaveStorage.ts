@@ -38,7 +38,7 @@ function openSaveDb(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+    req.onerror = () => reject(req.error ?? new Error('Speicherdatenbank konnte nicht geöffnet werden.'));
   });
 }
 
@@ -57,7 +57,7 @@ function recordToMeta(rec: StoredSaveRecord): SaveSlotMeta | null {
     rec.slotId === 'quicksave'
       ? 'Schnellspeicherung'
       : isAutoSave
-        ? `Auto-Save (${rec.slotId.replace('autosave-', '#')})`
+        ? `Auto-Speicherung (${rec.slotId.replace('autosave-', '#')})`
         : rec.slotId;
   return {
     slotId: rec.slotId,
@@ -93,7 +93,7 @@ export async function saveToIndexedDb(
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(payload);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to write savegame'));
+    tx.onerror = () => reject(tx.error ?? new Error('Spielstand konnte nicht gespeichert werden.'));
   });
   db.close();
   return recordToMeta(payload)!;
@@ -142,7 +142,7 @@ export async function saveAutoSlot(
   }
   const slotNum = targetSlot.replace('autosave-', '#');
   return saveToIndexedDb(snapshot, targetSlot, {
-    name: `Auto-Save ${slotNum}`,
+    name: `Auto-Speicherung ${slotNum}`,
     mapName: meta?.mapName,
     inhabitants: meta?.inhabitants,
     isAutoSave: true,
@@ -155,7 +155,7 @@ export async function listSaveSlots(): Promise<SaveSlotMeta[]> {
     const tx = db.transaction(STORE_NAME, 'readonly');
     const req = tx.objectStore(STORE_NAME).getAll();
     req.onsuccess = () => resolve((req.result as StoredSaveRecord[]) ?? []);
-    req.onerror = () => reject(req.error ?? new Error('Failed to list savegames'));
+    req.onerror = () => reject(req.error ?? new Error('Spielstände konnten nicht gelesen werden.'));
   });
   db.close();
   const metas: SaveSlotMeta[] = [];
@@ -177,7 +177,7 @@ export async function deleteSaveSlot(slotId: string): Promise<void> {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).delete(slotId);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Failed to delete savegame'));
+    tx.onerror = () => reject(tx.error ?? new Error('Spielstand konnte nicht gelöscht werden.'));
   });
   db.close();
 }
@@ -188,7 +188,7 @@ export async function loadFromIndexedDb(slotId = 'quicksave'): Promise<SaveGameS
     const tx = db.transaction(STORE_NAME, 'readonly');
     const req = tx.objectStore(STORE_NAME).get(slotId);
     req.onsuccess = () => resolve(req.result as StoredSaveRecord | undefined);
-    req.onerror = () => reject(req.error ?? new Error('Failed to read savegame'));
+    req.onerror = () => reject(req.error ?? new Error('Spielstand konnte nicht geladen werden.'));
   });
   db.close();
   if (!record || !isSaveGameSnapshot(record.snapshot)) return null;

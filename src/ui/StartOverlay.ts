@@ -1,3 +1,4 @@
+import { getGermanDifficultyLabel, getGermanMapName } from '../shared/deNames';
 import type {
   DifficultyLevel,
   MapIndexEntry,
@@ -101,7 +102,7 @@ export class StartOverlay {
       for (const m of maps) {
         const opt = document.createElement('option');
         opt.value = m.id;
-        opt.textContent = `${m.name} (${m.islandCount} Inseln · ${m.width}×${m.height})`;
+        opt.textContent = `${getGermanMapName(m.id, m.name)} (${m.islandCount} Inseln · ${m.width}×${m.height})`;
         if (m.id === defaultMapId) opt.selected = true;
         this.mapSel.appendChild(opt);
       }
@@ -125,7 +126,7 @@ export class StartOverlay {
       for (const sc of scenarios) {
         const opt = document.createElement('option');
         opt.value = sc.id;
-        opt.textContent = `${sc.name} (${sc.difficulty})`;
+        opt.textContent = `${sc.name} (${getGermanDifficultyLabel(sc.difficulty)})`;
         this.scenSel.appendChild(opt);
       }
       this.scenSel.onchange = () => this.syncConditionalFields();
