@@ -719,5 +719,114 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     expect(isPlayerBuildableId(BUILDINGS.CLAY_DEPOSIT)).toBe(false);
     expect(isPlayerBuildableId(BUILDINGS.SETTLER_RUIN)).toBe(false);
   });
+
+  it('Dynamic Side Quests: spawns, accepts, delivers goods for gold/reputation, and persists via Save/Load', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    const world = new SimWorld(314, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 1, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+
+    expect(world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45).ok).toBe(true);
+    const inv = world.settlements.get(0)!;
+    inv.setCapacity(200);
+    inv.add(RES.BOARDS, 50);
+    inv.add(RES.FOOD, 50);
+
+    // Spawn quests until we get a delivery quest (deterministic PRNG)
+    let deliveryId = 0;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      world.spawnSideQuestNow();
+      const found = world.getQuestViews().find((q) => q.kind === 'deliver_goods');
+      if (found) {
+        deliveryId = found.id;
+        break;
+      }
+      for (const q of world.getQuestViews()) world.declineQuest(q.id);
+    }
+    expect(deliveryId).toBeGreaterThan(0);
+
+    const questBefore = world.getQuestViews().find((q) => q.id === deliveryId)!;
+    expect(questBefore.status).toBe('offered');
+    expect(world.acceptQuest(deliveryId)).toBe(true);
+    expect(world.getQuestViews().find((q) => q.id === deliveryId)?.status).toBe('active');
+
+    // Save/Load preserves active quest state
+    const snap = world.exportSnapshot();
+    expect(snap.questState?.quests.some((q) => q.id === deliveryId && q.status === 'active')).toBe(true);
+    const restored = SimWorld.fromSnapshot(snap, mapData, gameData);
+    expect(restored.getQuestViews().some((q) => q.id === deliveryId && q.status === 'active')).toBe(true);
+
+    // Deliver quest -> grants gold reward & increments completed count
+    const goldBefore = restored.wallet.gold;
+    const res = restored.deliverQuest(deliveryId);
+    expect(res.ok).toBe(true);
+    expect(restored.wallet.gold).toBe(goldBefore + questBefore.rewardGold);
+    expect(restored.getCompletedQuestsCount()).toBe(1);
+    expect(restored.getQuestViews().some((q) => q.id === deliveryId)).toBe(false);
+  });
+
+  it('Victory System: triggers Metropolis victory, supports Endless continuation & Save/Load, and Domination victory', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    const world = new SimWorld(515, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+
+    expect(world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45).ok).toBe(true);
+    // Place 4 houses on clear grass tiles, promote 1 to Aristocrats and reach >= 80 inhabitants
+    let placedHouses = 0;
+    for (let hy = 7; hy <= 16 && placedHouses < 4; hy += 2) {
+      for (let hx = 7; hx <= 16 && placedHouses < 4; hx += 2) {
+        const res = world.placeBuilding(BUILDINGS.RESIDENTIAL, hx, hy, 45);
+        if (!res.ok) continue;
+        const bid = res.diff.addedBuildings[0]!.id;
+        const b = world.buildings.get(bid)!;
+        const eb = world.econBuildings.get(bid)!;
+        b.level = placedHouses === 0 ? TIER.ARISTOCRATS : TIER.CITIZENS;
+        eb.inhabitants = 24;
+        placedHouses++;
+      }
+    }
+    expect(placedHouses).toBe(4);
+
+    for (let i = 0; i < TICK_RATE; i++) world.stepTick();
+
+    const v = world.getVictoryState();
+    expect(v).not.toBeNull();
+    expect(v?.isVictory).toBe(true);
+    expect(v?.kind).toBe('metropolis');
+    expect(v?.acknowledged).toBe(false);
+    expect(v?.stats.inhabitants).toBeGreaterThanOrEqual(80);
+
+    // Acknowledge victory for Endless mode & verify persistence
+    expect(world.acknowledgeVictory()).toBe(true);
+    expect(world.getVictoryState()?.acknowledged).toBe(true);
+    const snap = world.exportSnapshot();
+    const restored = SimWorld.fromSnapshot(snap, mapData, gameData);
+    expect(restored.getVictoryState()?.kind).toBe('metropolis');
+    expect(restored.getVictoryState()?.acknowledged).toBe(true);
+
+    // Domination victory test: AI settles island 1, then Player conquers it via captureWarehouse
+    const domWorld = new SimWorld(808, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 1, enablePirates: false, enableDisasters: false, startResources: 'standard' },
+    });
+    expect(domWorld.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45).ok).toBe(true);
+    const aiWhRes = domWorld.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.WAREHOUSE, 32, 10, 45);
+    expect(aiWhRes.ok).toBe(true);
+    if (!aiWhRes.ok) return;
+    const aiWhInst = domWorld.buildings.get(aiWhRes.diff.addedBuildings[0]!.id)!;
+
+    // Step 1 second so hadAiWarehouse is recorded, then conquer the last AI Kontor
+    for (let i = 0; i < TICK_RATE; i++) domWorld.stepTick();
+    expect(domWorld.getVictoryState()).toBeNull();
+
+    expect(domWorld.captureWarehouse(aiWhInst, FACTIONS.PLAYER)).toBe(true);
+    for (let i = 0; i < TICK_RATE; i++) domWorld.stepTick();
+
+    const domVictory = domWorld.getVictoryState();
+    expect(domVictory).not.toBeNull();
+    expect(domVictory?.kind).toBe('domination');
+    expect(domVictory?.isVictory).toBe(true);
+    expect(domVictory?.stats.islandsConquered).toBe(1);
+  });
 });
 

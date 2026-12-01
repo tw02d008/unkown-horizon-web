@@ -38,6 +38,10 @@ function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
     scenarioProgress: currentWorld.getScenarioProgress(),
+    quests: currentWorld.getQuestViews(),
+    completedQuestsCount: currentWorld.getCompletedQuestsCount(),
+    victoryState: currentWorld.getVictoryState(),
+    victoryGoals: currentWorld.getVictoryGoals(),
     soundCues: currentWorld.drainSoundCues(),
     addedBuildings: diff.addedBuildings,
     updatedBuildings: diff.updatedBuildings,
@@ -71,6 +75,10 @@ function emitReady(currentWorld: SimWorld): void {
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
     scenarioProgress: currentWorld.getScenarioProgress(),
+    quests: currentWorld.getQuestViews(),
+    completedQuestsCount: currentWorld.getCompletedQuestsCount(),
+    victoryState: currentWorld.getVictoryState(),
+    victoryGoals: currentWorld.getVictoryGoals(),
   });
 }
 
@@ -131,6 +139,39 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       if (!world) return;
       world.setScenario(msg.scenario);
       emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      break;
+    }
+    case 'ACCEPT_QUEST': {
+      if (!world) return;
+      if (world.acceptQuest(msg.questId)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: '📋 Nebenauftrag angenommen!' });
+      }
+      break;
+    }
+    case 'DECLINE_QUEST': {
+      if (!world) return;
+      if (world.declineQuest(msg.questId)) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      break;
+    }
+    case 'DELIVER_QUEST': {
+      if (!world) return;
+      const res = world.deliverQuest(msg.questId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: '🏅 Waren geliefert — Belohnung erhalten!' });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason ?? 'Lieferung nicht möglich.', isError: true });
+      }
+      break;
+    }
+    case 'ACKNOWLEDGE_VICTORY': {
+      if (!world) return;
+      if (world.acknowledgeVictory()) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
       break;
     }
     case 'INSPECT_BUILDING': {

@@ -280,6 +280,221 @@
         min-width: 36px;
         min-height: 36px;
       }
+      #hud button.quest-highlight {
+        border-color: #f4d35e;
+        box-shadow: 0 0 0 1px rgba(244, 211, 94, 0.45);
+        color: #fde68a;
+      }
+      .quest-section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        padding-top: 4px;
+        border-top: 1px solid rgba(224, 225, 221, 0.14);
+      }
+      .quest-card {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 8px 9px;
+        border-radius: 7px;
+        background: rgba(27, 38, 59, 0.85);
+        border: 1px solid rgba(224, 225, 221, 0.18);
+        border-left: 3px solid #38bdf8;
+      }
+      .quest-card.offered {
+        border-left-color: #f4d35e;
+        background: rgba(45, 36, 16, 0.45);
+      }
+      .quest-card.ready {
+        border-left-color: #4ade80;
+        border-color: rgba(74, 222, 128, 0.48);
+      }
+      .quest-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .quest-timer {
+        font-size: 10px;
+        color: #fde68a;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .quest-prog-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 10px;
+        color: #cbd5e1;
+      }
+      .quest-reward {
+        font-size: 10px;
+        font-weight: 600;
+        color: #fde68a;
+      }
+      .quest-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        margin-top: 2px;
+      }
+      .quest-btn {
+        background: #1b263b;
+        color: #e2e8f0;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 5px;
+        padding: 4px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .quest-btn:hover:not(:disabled) {
+        background: #273755;
+      }
+      .quest-btn:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+      .quest-btn.primary {
+        background: #2c4b6e;
+        border-color: #f4d35e;
+        color: #f4d35e;
+      }
+      .quest-btn.success {
+        background: #14532d;
+        border-color: #4ade80;
+        color: #dcfce7;
+      }
+      html.touch-ui .quest-btn {
+        min-height: 36px;
+        padding: 6px 10px;
+        font-size: 12px;
+      }
+      .victory-goal-row {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(148, 163, 184, 0.2);
+      }
+      .victory-goal-row.achieved {
+        border-color: rgba(74, 222, 128, 0.55);
+        background: rgba(20, 83, 45, 0.35);
+      }
+      #victory-overlay {
+        position: fixed;
+        inset: 0;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: rgba(6, 12, 22, 0.82);
+        backdrop-filter: blur(10px);
+        z-index: 46;
+        padding: 14px;
+        box-sizing: border-box;
+      }
+      .victory-modal {
+        width: min(540px, 96vw);
+        max-height: 90dvh;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 14px;
+        padding: 24px 22px;
+        background: radial-gradient(circle at 50% 0%, rgba(30, 58, 95, 0.96), rgba(11, 22, 36, 0.98));
+        border: 2px solid #f4d35e;
+        border-radius: 14px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+        box-sizing: border-box;
+      }
+      #victory-overlay[data-outcome='loss'] .victory-modal {
+        background: radial-gradient(circle at 50% 0%, rgba(92, 24, 30, 0.95), rgba(17, 15, 24, 0.98));
+        border-color: #f87171;
+      }
+      .victory-icon {
+        width: 68px;
+        height: 68px;
+        border-radius: 999px;
+        background: rgba(244, 211, 94, 0.16);
+        border: 2px solid rgba(244, 211, 94, 0.65);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 36px;
+      }
+      #victory-overlay[data-outcome='loss'] .victory-icon {
+        background: rgba(248, 113, 113, 0.16);
+        border-color: rgba(248, 113, 113, 0.65);
+      }
+      .victory-title {
+        margin: 0;
+        font-size: 24px;
+        color: #f4d35e;
+        line-height: 1.2;
+      }
+      #victory-overlay[data-outcome='loss'] .victory-title {
+        color: #fecaca;
+      }
+      .victory-sub {
+        margin: 0;
+        font-size: 13px;
+        color: #cbd5e1;
+        line-height: 1.45;
+        max-width: 440px;
+      }
+      .victory-stats-grid {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        text-align: left;
+      }
+      .victory-kpi {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 9px 11px;
+        border-radius: 8px;
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(224, 225, 221, 0.16);
+      }
+      .victory-kpi-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #94a3b8;
+      }
+      .victory-kpi-val {
+        font-size: 15px;
+        color: #f8fafc;
+        font-variant-numeric: tabular-nums;
+      }
+      .victory-kpi-sub {
+        font-size: 11px;
+        color: #cbd5e1;
+      }
+      .victory-actions {
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 4px;
+      }
+      .victory-actions button {
+        flex: 1;
+        min-width: 170px;
+        min-height: 44px;
+      }
       #bottom-dock {
         position: fixed;
         bottom: 10px;
@@ -2222,7 +2437,7 @@
       <div class="hud-group hud-actions-row">
         <button id="btn-stats" type="button" title="Wirtschafts-Übersicht, Produktion ↔ Bedarf &amp; Ketten (K)">📊 Wirtschaft</button>
         <button id="btn-eventlog" type="button" title="Ereignis-Chronik: Brände, Pest, Stufen &amp; Ereignisse (L)">📰 Chronik</button>
-        <button id="btn-scenario" type="button" title="Szenario-Aufgaben &amp; Logbuch (J)">📜 Szenario</button>
+        <button id="btn-scenario" type="button" title="Dynamische Nebenaufträge, Siegpfade &amp; Szenario-Logbuch (J)">📜 Aufträge</button>
         <button id="btn-diplomacy" type="button" title="Diplomatie &amp; Fraktionen (U)">⚖ Diplomatie</button>
         <button id="btn-ships" type="button" title="Flotte, Siedlungen &amp; Handelsrouten öffnen">⛵ Flotte</button>
         <button id="btn-territory" type="button" class="active" title="Siedlungsgrenzen ein-/ausblenden (G)">🗺 Gebiet</button>
@@ -2288,13 +2503,24 @@
     </div>
     <div id="scenario-panel" class="side-panel">
       <div class="panel-header-row">
-        <strong>Szenario &amp; Aufgaben</strong>
+        <strong>Aufträge, Siegpfade &amp; Szenario</strong>
         <button id="btn-close-scenario" type="button" class="panel-close-btn" title="Schließen">✕</button>
+      </div>
+      <div class="quest-section-head">
+        <strong>📋 Dynamische Nebenaufträge</strong>
+        <span id="quest-summary" class="diplo-meta">Erfüllt: 0</span>
+      </div>
+      <div id="quest-list" style="display: flex; flex-direction: column; gap: 6px"></div>
+      <div class="quest-section-head">
+        <strong>🏆 Siegpfade (Freies Spiel)</strong>
+      </div>
+      <div id="victory-goals-list" style="display: flex; flex-direction: column; gap: 5px"></div>
+      <div class="quest-section-head">
+        <strong>📜 Szenario &amp; Logbuch</strong>
       </div>
       <select id="scenario-select"></select>
       <div id="scenario-status">Freies Spiel</div>
       <div id="scenario-task" class="diplo-meta"></div>
-      <strong>Logbuch</strong>
       <div id="scenario-log" style="display: flex; flex-direction: column; gap: 5px"></div>
     </div>
     <div id="inspector-box"></div>
@@ -2550,6 +2776,7 @@
                 <li><strong>Erweiterte Handelsrouten:</strong> Im Panel <strong>⛵ Flotte</strong> transportierst du bis zu 2 Waren gleichzeitig, aktivierst <em>⏳ Warten bis voll geladen</em> und kannst bei bestehendem Handelsvertrag/Allianz sogar direkt mit <strong>🤝 KI-Kontoren</strong> handeln (Allianz gibt 15 % Preisbonus!).</li>
                 <li><strong>Aktive KI &amp; Diplomatie (<span class="kbd">U</span>):</strong> Im Menü kannst du 0, 1 (<em>Vasco da Gama</em>) oder 2 KI-Gegner (+ <em>Admiral Barbarossa</em>) wählen. KI-Fraktionen expandieren auf Zweitinseln, bauen Kriegsschiffe, schicken diplomatische Angebote/Tributforderungen und verteidigen dich als Verbündete gegen Piraten.</li>
                 <li><strong>Armee, Truppentransport &amp; Insel-Eroberung:</strong> Schiffe Soldaten per <strong>⬆ Einschiffen / ⬇ Anlanden</strong> über das Meer und steuere die Armee-Haltung (<em>🛡 Vert. / ⚔ Offens. / ✋ Halten</em>). Schwächen deine <strong>Schwertkämpfer</strong> ein feindliches <strong>Kontor auf ≤ 20 % TP</strong>, erobern sie die <strong>gesamte Insel intakt</strong> inklusive aller Gebäude, Straßen, Grenzen und 50 % des Warenlagers! (Kriegsschiff-Beschuss hingegen zerstört Kontore.)</li>
+                <li><strong>Dynamische Nebenaufträge &amp; Siegpfade (<span class="kbd">J</span>):</strong> Unter <strong>📜 Aufträge</strong> erhältst du laufend zeitbegrenzte Missionen von Freihändler, KI &amp; Statthalter (Warenlieferungen, Bauprojekte, Bevölkerungswachstum, Piratenjagd) gegen Gold, Ruf und Bonuswaren. Im Freien Spiel gewinnst du über <strong>👑 Metropolen-Sieg</strong> (Aristokraten/Metropole + 80 Einw.), <strong>💰 Handelsimperium</strong> (15.000 Gold + 2 Inseln + 3 Aufträge) oder <strong>⚔ Vorherrschaft</strong> (alle KI-Rivalen bezwungen) — danach kannst du jederzeit im Endlosmodus weiterspielen!</li>
                 <li><strong>Berater-Meldungen &amp; Atmosphäre:</strong> Dein Statthalter, Admiral, Diplomat, Brandmeister und Schatzmeister informieren dich kompakt über Stufenaufstiege, Eroberungen, Brände, erschöpfte Vorkommen und Angebote — ein Klick auf <code>⌖</code> springt direkt hin. Aktive Werkstätten und Wohnhäuser lassen zudem Schornsteinrauch aufsteigen.</li>
                 <li><strong>Zufallskarten &amp; Auto-Save (☰ Menü):</strong> Wähle <em>🎲 Zufallskarte</em> mit eigenem Seed, Kartengröße, KI-Anzahl, Piraten- &amp; Katastrophen-Schaltern. Das Spiel speichert alle 3 Minuten automatisch in 3 Auto-Save-Slots und unterstützt beliebig viele benannte Spielstände.</li>
               </ul>
@@ -2586,7 +2813,7 @@
                   <tr><td><span class="kbd">R</span></td><td>Gebäude vor dem Platzieren drehen</td></tr>
                   <tr><td><span class="kbd">T</span> / <span class="kbd">H</span> / <span class="kbd">X</span></td><td>Feldweg / Wohnhaus / Abriss wählen</td></tr>
                   <tr><td><span class="kbd">B</span> / <span class="kbd">V</span> / <span class="kbd">G</span></td><td>Baumenü ein-/ausblenden · Alle Leisten ausblenden (Freie Sicht) · Siedlungsgrenzen umschalten</td></tr>
-                  <tr><td><span class="kbd">K</span> / <span class="kbd">L</span> / <span class="kbd">J</span> / <span class="kbd">U</span></td><td>Wirtschaft · Chronik · Szenario · Diplomatie</td></tr>
+                  <tr><td><span class="kbd">K</span> / <span class="kbd">L</span> / <span class="kbd">J</span> / <span class="kbd">U</span></td><td>Wirtschaft · Chronik · Aufträge &amp; Szenario · Diplomatie</td></tr>
                   <tr><td><span class="kbd">Space</span> / <span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></td><td>Pause · Spieltempo 1× / 2× / 4×</td></tr>
                   <tr><td><span class="kbd">F1</span> / <span class="kbd">M</span> / <span class="kbd">Esc</span></td><td>Online-Hilfe · Ton stumm · Werkzeug/Fenster schließen</td></tr>
                 </tbody>
@@ -2597,6 +2824,18 @@
               <p>Über <strong>☰ Menü</strong> kannst du jederzeit lokal im Browser (IndexedDB) speichern, deinen Spielstand als <code>.json</code> exportieren/importieren, zwischen <strong>Touch-UI</strong> und <strong>Desktop-UI</strong> umschalten und die Grafik-Qualität (Wasser-Shader, Wolkenschatten &amp; Lichteffekte) anpassen.</p>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+    <div id="victory-overlay" role="dialog" aria-modal="true" aria-labelledby="victory-title">
+      <div class="victory-modal">
+        <div id="victory-icon" class="victory-icon">🏆</div>
+        <h1 id="victory-title" class="victory-title">Sieg errungen!</h1>
+        <p id="victory-subtitle" class="victory-sub"></p>
+        <div id="victory-stats" class="victory-stats-grid"></div>
+        <div class="victory-actions">
+          <button id="btn-victory-continue" type="button" class="start-primary">▶ Endlos weiterspielen</button>
+          <button id="btn-victory-newgame" type="button" class="start-secondary">🗺 Neue Partie starten</button>
         </div>
       </div>
     </div>

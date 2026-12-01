@@ -769,6 +769,101 @@ export interface SavedShipState {
   stepDuration: number;
 }
 
+export type SideQuestKind = 'deliver_goods' | 'sink_pirates' | 'build_structure' | 'reach_population';
+export type SideQuestStatus = 'offered' | 'active';
+export type SideQuestGiverKind = 'trader' | 'ai' | 'governor';
+
+export interface SideQuestView {
+  readonly id: number;
+  readonly kind: SideQuestKind;
+  readonly status: SideQuestStatus;
+  readonly giverKind: SideQuestGiverKind;
+  readonly giverFactionId: number;
+  readonly giverName: string;
+  readonly title: string;
+  readonly description: string;
+  readonly targetResourceId?: number;
+  readonly targetBuildingId?: number;
+  readonly targetAmount: number;
+  readonly currentAmount: number;
+  readonly rewardGold: number;
+  readonly rewardReputation: number;
+  readonly rewardResourceId?: number;
+  readonly rewardResourceAmount?: number;
+  readonly remainingTicks: number;
+  readonly totalTicks: number;
+  readonly canDeliver: boolean;
+}
+
+export interface SavedSideQuestRecord {
+  id: number;
+  kind: SideQuestKind;
+  status: SideQuestStatus;
+  giverKind: SideQuestGiverKind;
+  giverFactionId: number;
+  giverName: string;
+  title: string;
+  description: string;
+  targetResourceId?: number;
+  targetBuildingId?: number;
+  targetAmount: number;
+  baselineValue: number;
+  rewardGold: number;
+  rewardReputation: number;
+  rewardResourceId?: number;
+  rewardResourceAmount?: number;
+  createdTick: number;
+  expiresTick: number;
+}
+
+export interface SavedQuestManagerState {
+  quests: SavedSideQuestRecord[];
+  nextQuestId: number;
+  nextSpawnTick: number;
+  completedCount: number;
+}
+
+export type VictoryKind = 'metropolis' | 'domination' | 'trade_empire' | 'scenario_win' | 'scenario_loss' | 'defeat';
+
+export interface VictoryStatsSummary {
+  readonly elapsedSeconds: number;
+  readonly inhabitants: number;
+  readonly highestTier: number;
+  readonly islandsOwned: number;
+  readonly buildingsCount: number;
+  readonly gold: number;
+  readonly questsCompleted: number;
+  readonly piratesSunk: number;
+  readonly islandsConquered: number;
+}
+
+export interface VictoryInfo {
+  readonly kind: VictoryKind;
+  readonly isVictory: boolean;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly achievedTick: number;
+  readonly acknowledged: boolean;
+  readonly stats: VictoryStatsSummary;
+}
+
+export interface VictoryGoalProgress {
+  readonly id: 'metropolis' | 'domination' | 'trade_empire';
+  readonly icon: string;
+  readonly label: string;
+  readonly detail: string;
+  readonly progress: number;
+  readonly achieved: boolean;
+}
+
+export interface SavedVictoryState {
+  victory: VictoryInfo | null;
+  piratesSunk: number;
+  islandsConquered: number;
+  hadPlayerWarehouse: boolean;
+  hadAiWarehouse: boolean;
+}
+
 export interface SaveGameSnapshot {
   version: 1;
   savedAtIso?: string;
@@ -804,6 +899,8 @@ export interface SaveGameSnapshot {
   groundUnits?: SavedGroundUnitState[];
   nextGroundUnitId?: number;
   scenarioState?: SavedScenarioState;
+  questState?: SavedQuestManagerState;
+  victoryState?: SavedVictoryState;
   unlockedTier?: number;
   enforceTierUnlocks?: boolean;
   difficulty?: DifficultyLevel;
@@ -852,6 +949,10 @@ export type MainToSimMessage =
       matchSettings?: MatchSettings;
     }
   | { type: 'SET_SCENARIO'; scenario: ScenarioDef | null }
+  | { type: 'ACCEPT_QUEST'; questId: number }
+  | { type: 'DECLINE_QUEST'; questId: number }
+  | { type: 'DELIVER_QUEST'; questId: number }
+  | { type: 'ACKNOWLEDGE_VICTORY' }
   | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
   | { type: 'PLACE_BUILDING'; buildingId: number; x: number; y: number; rotation: number }
   | {
@@ -940,6 +1041,10 @@ export type SimToMainMessage =
       flotsam: FlotsamView[];
       economyStats: EconomyStats;
       scenarioProgress: ScenarioProgressView;
+      quests?: SideQuestView[];
+      completedQuestsCount?: number;
+      victoryState?: VictoryInfo | null;
+      victoryGoals?: VictoryGoalProgress[];
     }
   | { type: 'TICK_ACK'; tick: number }
   | {
@@ -970,6 +1075,10 @@ export type SimToMainMessage =
       flotsam: FlotsamView[];
       economyStats: EconomyStats;
       scenarioProgress: ScenarioProgressView;
+      quests?: SideQuestView[];
+      completedQuestsCount?: number;
+      victoryState?: VictoryInfo | null;
+      victoryGoals?: VictoryGoalProgress[];
       soundCues?: SoundEventCue[];
       addedBuildings: BuildingInstanceData[];
       updatedBuildings: BuildingInstanceData[];

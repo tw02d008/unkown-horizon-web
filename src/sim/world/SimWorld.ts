@@ -31,8 +31,13 @@ import type {
   ScenarioDef,
   ScenarioProgressView,
   ShipSummary,
+  SideQuestView,
   SoundEventCue,
   TradeRouteConfig,
+  VictoryGoalProgress,
+  VictoryInfo,
+  VictoryKind,
+  VictoryStatsSummary,
   WarehouseInfo,
 } from '../../shared/types';
 import { spawnNeutralActors, stepNeutralActors } from '../actors/NeutralActors';
@@ -44,6 +49,7 @@ import { DiplomacyManager, WORLD_FACTIONS } from '../diplomacy/DiplomacyManager'
 import { CollectorManager } from '../economy/CollectorManager';
 import { DisasterManager } from '../economy/DisasterManager';
 import { buildInspectorInfo, computeEconomyStats } from '../economy/EconomyStats';
+import { QuestManager, type QuestEvalContext } from '../quests/QuestManager';
 import { ScenarioEngine } from '../scenario/ScenarioEngine';
 import {
   canPauseBuilding,
@@ -190,6 +196,7 @@ export class SimWorld {
   readonly aiOpponents: Array<{ ai: AiOpponent; wallet: PlayerWallet }> = [];
   readonly combat = new CombatManager();
   readonly scenario = new ScenarioEngine();
+  readonly quests = new QuestManager();
   readonly pathfinder = new RoadPathfinder();
   readonly waterPathfinder: WaterPathfinder;
   readonly wallet: PlayerWallet = { gold: 0 };
@@ -201,6 +208,11 @@ export class SimWorld {
   private readonly startGoods: Record<number, number> = {};
   private activeIslandId: number;
   private unlockedTier: number = TIER.SAILORS;
+  private victoryState: VictoryInfo | null = null;
+  private piratesSunk = 0;
+  private islandsConquered = 0;
+  private hadPlayerWarehouse = false;
+  private hadAiWarehouse = false;
   readonly enforceTierUnlocks: boolean;
   difficulty: DifficultyLevel;
   taxRate = 1.0;
@@ -760,6 +772,16 @@ export class SimWorld {
       aiOpponents: this.aiOpponents,
       combat: this.combat,
       scenario: this.scenario,
+      questState: this.quests.exportState(),
+      victoryState: {
+        victory: this.victoryState
+          ? { ...this.victoryState, stats: { ...this.victoryState.stats } }
+          : null,
+        piratesSunk: this.piratesSunk,
+        islandsConquered: this.islandsConquered,
+        hadPlayerWarehouse: this.hadPlayerWarehouse,
+        hadAiWarehouse: this.hadAiWarehouse,
+      },
       unlockedTier: this.unlockedTier,
       enforceTierUnlocks: this.enforceTierUnlocks,
       difficulty: this.difficulty,
@@ -785,6 +807,7 @@ export class SimWorld {
   }
 
   setScenario(scenario: ScenarioDef | null): void {
+    this.victoryState = null;
     this.refreshEconomyStats();
     this.scenario.setScenario(scenario, {
       tick: this.loop.getTick(),
@@ -796,6 +819,366 @@ export class SimWorld {
       settlementOwners: this.settlementOwners,
       stats: this.cachedEconomyStats,
     });
+  }
+
+  private createQuestContext(tick: number): QuestEvalContext {
+    const friendlyAiFactions: Array<{ id: number; name: string }> = [];
+    for (const entry of this.aiOpponents) {
+      const stance = this.diplomacy.getStance(HUMAN_PLAYER_ID, entry.ai.factionId);
+      if (stance !== 'war') {
+        const meta = WORLD_FACTIONS.find((f) => f.id === entry.ai.factionId);
+        friendlyAiFactions.push({ id: entry.ai.factionId, name: meta?.name ?? `KI ${entry.ai.factionId}` });
+      }
+    }
+    let hasPlayerWarehouse = false;
+    for (const w of this.warehouses.values()) {
+      if (w.ownerId === HUMAN_PLAYER_ID) {
+        hasPlayerWarehouse = true;
+        break;
+      }
+    }
+    let hasActivePirateShips = false;
+    for (const s of this.ships.values()) {
+      if (s.ownerId === FACTIONS.PIRATES) {
+        hasActivePirateShips = true;
+        break;
+      }
+    }
+
+    return {
+      tick,
+      unlockedTier: this.unlockedTier,
+      hasPlayerWarehouse,
+      inhabitants: this.getInhabitants(HUMAN_PLAYER_ID),
+      piratesSunk: this.piratesSunk,
+      piratesEnabled: this.matchSettings.enablePirates,
+      hasActivePirateShips,
+      friendlyAiFactions,
+      gameData: this.gameData,
+      countPlayerBuilding: (buildingId: number) => {
+        let count = 0;
+        for (const b of this.buildings.values()) {
+          if (b.ownerId === HUMAN_PLAYER_ID && b.buildingId === buildingId && !b.underConstruction) {
+            count++;
+          }
+        }
+        return count;
+      },
+      getActiveResourceAmount: (resourceId: number) => {
+        const inv = this.settlements.get(this.activeIslandId);
+        if (inv && this.settlementOwners.get(this.activeIslandId) === HUMAN_PLAYER_ID) {
+          return inv.get(resourceId);
+        }
+        for (const [iid, ownerId] of this.settlementOwners) {
+          if (ownerId === HUMAN_PLAYER_ID) {
+            return this.settlements.get(iid)?.get(resourceId) ?? 0;
+          }
+        }
+        return 0;
+      },
+      consumeActiveResource: (resourceId: number, amount: number) => {
+        const inv = this.settlements.get(this.activeIslandId);
+        if (inv && this.settlementOwners.get(this.activeIslandId) === HUMAN_PLAYER_ID) {
+          return inv.consume(resourceId, amount);
+        }
+        for (const [iid, ownerId] of this.settlementOwners) {
+          if (ownerId === HUMAN_PLAYER_ID) {
+            const fallback = this.settlements.get(iid);
+            if (fallback && fallback.consume(resourceId, amount)) {
+              return true;
+            }
+          }
+        }
+        return false;
+      },
+      grantReward: (reward) => {
+        this.wallet.gold += reward.gold;
+        if (reward.reputation > 0 && isAiFaction(reward.giverFactionId)) {
+          this.diplomacy.adjustReputation(HUMAN_PLAYER_ID, reward.giverFactionId, reward.reputation);
+        }
+        if (reward.resourceId !== undefined && reward.resourceAmount && reward.resourceAmount > 0) {
+          const inv =
+            this.settlementOwners.get(this.activeIslandId) === HUMAN_PLAYER_ID
+              ? this.settlements.get(this.activeIslandId)
+              : undefined;
+          const targetInv =
+            inv ??
+            (() => {
+              for (const [iid, ownerId] of this.settlementOwners) {
+                if (ownerId === HUMAN_PLAYER_ID) return this.settlements.get(iid);
+              }
+              return undefined;
+            })();
+          if (targetInv) {
+            targetInv.add(reward.resourceId, reward.resourceAmount);
+          }
+        }
+        this.syncActiveResources();
+      },
+      onQuestEvent: (text, kind) => {
+        this.diplomacy.pushEvent(tick, text, { kind });
+      },
+      nextFloat: () => this.loop.prng.next(),
+    };
+  }
+
+  getQuestViews(): SideQuestView[] {
+    return this.quests.getViews(this.createQuestContext(this.loop.getTick()));
+  }
+
+  getCompletedQuestsCount(): number {
+    return this.quests.getCompletedCount();
+  }
+
+  spawnSideQuestNow(): boolean {
+    const spawned = this.quests.spawnQuestNow(this.createQuestContext(this.loop.getTick()));
+    return spawned !== null;
+  }
+
+  acceptQuest(questId: number): boolean {
+    return this.quests.acceptQuest(questId, this.loop.getTick());
+  }
+
+  declineQuest(questId: number): boolean {
+    return this.quests.declineQuest(questId);
+  }
+
+  deliverQuest(questId: number): { ok: boolean; reason?: string } {
+    const res = this.quests.deliverQuest(questId, this.createQuestContext(this.loop.getTick()));
+    if (res.ok) {
+      this.pendingSoundCues.push({ key: 'events_new_settlement', x: 0, y: 0 });
+      this.syncActiveResources();
+      this.refreshEconomyStats();
+      this.evaluateVictoryState(this.loop.getTick());
+    }
+    return res;
+  }
+
+  getVictoryState(): VictoryInfo | null {
+    return this.victoryState;
+  }
+
+  acknowledgeVictory(): boolean {
+    if (!this.victoryState || this.victoryState.acknowledged) return false;
+    this.victoryState = {
+      ...this.victoryState,
+      acknowledged: true,
+    };
+    return true;
+  }
+
+  private buildVictoryStats(tick: number): VictoryStatsSummary {
+    let islandsOwned = 0;
+    for (const ownerId of this.settlementOwners.values()) {
+      if (ownerId === HUMAN_PLAYER_ID) islandsOwned++;
+    }
+    let buildingsCount = 0;
+    for (const b of this.buildings.values()) {
+      if (b.ownerId === HUMAN_PLAYER_ID) buildingsCount++;
+    }
+    return {
+      elapsedSeconds: Math.max(1, Math.floor(tick / TICK_RATE)),
+      inhabitants: this.getInhabitants(HUMAN_PLAYER_ID),
+      highestTier: this.unlockedTier,
+      islandsOwned,
+      buildingsCount,
+      gold: Math.floor(this.wallet.gold),
+      questsCompleted: this.quests.getCompletedCount(),
+      piratesSunk: this.piratesSunk,
+      islandsConquered: this.islandsConquered,
+    };
+  }
+
+  getVictoryGoals(): VictoryGoalProgress[] {
+    const inhabitants = this.getInhabitants(HUMAN_PLAYER_ID);
+    const islandsOwned = this.countOwnerIslands(HUMAN_PLAYER_ID);
+    const completedQuests = this.quests.getCompletedCount();
+    const isMultiIsland = this.mapData.islands.length >= 2;
+
+    let hasAristocratOrMetropolis = false;
+    for (const b of this.buildings.values()) {
+      if (b.ownerId !== HUMAN_PLAYER_ID) continue;
+      if (
+        (b.buildingId === BUILDINGS.RESIDENTIAL && b.level >= TIER.ARISTOCRATS) ||
+        (b.buildingId === BUILDINGS.WAREHOUSE && b.level >= 3)
+      ) {
+        hasAristocratOrMetropolis = true;
+        break;
+      }
+    }
+    const metroPopRatio = Math.min(1, inhabitants / 80);
+    const metroTierRatio = hasAristocratOrMetropolis ? 1 : Math.min(0.85, this.unlockedTier / TIER.ARISTOCRATS);
+    const metroAchieved = hasAristocratOrMetropolis && inhabitants >= 80;
+    const metroProgress = metroAchieved ? 1 : Math.min(0.99, metroPopRatio * 0.5 + metroTierRatio * 0.5);
+
+    const goldTarget = isMultiIsland ? 15000 : 20000;
+    const goldRatio = Math.min(1, this.wallet.gold / goldTarget);
+    const questRatio = Math.min(1, completedQuests / 3);
+    const secondFactor = isMultiIsland ? Math.min(1, islandsOwned / 2) : Math.min(1, inhabitants / 60);
+    const tradeAchieved =
+      this.wallet.gold >= goldTarget &&
+      completedQuests >= 3 &&
+      (isMultiIsland ? islandsOwned >= 2 : inhabitants >= 60);
+    const tradeProgress = tradeAchieved ? 1 : Math.min(0.99, (goldRatio + questRatio + secondFactor) / 3);
+
+    const goals: VictoryGoalProgress[] = [
+      {
+        id: 'metropolis',
+        icon: '👑',
+        label: 'Metropolen-Sieg',
+        detail: `${inhabitants}/80 Einw. · ${hasAristocratOrMetropolis ? 'Aristokraten/Metropole ✓' : `Stufe: ${getTierNameDe(this.unlockedTier)} → Aristokraten`}`,
+        progress: metroProgress,
+        achieved: metroAchieved,
+      },
+      {
+        id: 'trade_empire',
+        icon: '💰',
+        label: 'Handelsimperium',
+        detail: isMultiIsland
+          ? `${Math.floor(this.wallet.gold)}/${goldTarget} G · ${islandsOwned}/2 Inseln · ${completedQuests}/3 Auftr.`
+          : `${Math.floor(this.wallet.gold)}/${goldTarget} G · ${inhabitants}/60 Einw. · ${completedQuests}/3 Auftr.`,
+        progress: tradeProgress,
+        achieved: tradeAchieved,
+      },
+    ];
+
+    if (this.aiOpponents.length > 0) {
+      let aiIslands = 0;
+      for (const ownerId of this.settlementOwners.values()) {
+        if (isAiFaction(ownerId)) aiIslands++;
+      }
+      const domAchieved = this.hadAiWarehouse && islandsOwned > 0 && aiIslands === 0;
+      const domProgress = domAchieved
+        ? 1
+        : this.hadAiWarehouse
+          ? Math.max(0.1, 1 - aiIslands / Math.max(1, this.aiOpponents.length + 1))
+          : 0;
+      goals.push({
+        id: 'domination',
+        icon: '⚔',
+        label: 'Vorherrschaft',
+        detail: domAchieved
+          ? 'Alle Rivalen bezwungen ✓'
+          : this.hadAiWarehouse
+            ? `Noch ${aiIslands} feindl. Insel${aiIslands === 1 ? '' : 'n'} übrig`
+            : 'KI baut noch ihre erste Siedlung…',
+        progress: domProgress,
+        achieved: domAchieved,
+      });
+    }
+
+    return goals;
+  }
+
+  private triggerVictoryOutcome(
+    kind: VictoryKind,
+    isVictory: boolean,
+    title: string,
+    subtitle: string,
+    tick: number,
+  ): boolean {
+    if (this.victoryState !== null) return false;
+    this.victoryState = {
+      kind,
+      isVictory,
+      title,
+      subtitle,
+      achievedTick: tick,
+      acknowledged: false,
+      stats: this.buildVictoryStats(tick),
+    };
+    this.diplomacy.pushEvent(tick, `${isVictory ? '🏆' : '💀'} ${title} — ${subtitle}`, {
+      kind: isVictory ? 'success' : 'danger',
+    });
+    this.pendingSoundCues.push({
+      key: isVictory ? 'events_scenario_win' : 'events_scenario_lose',
+      x: 0,
+      y: 0,
+    });
+    return true;
+  }
+
+  private evaluateVictoryState(tick: number): boolean {
+    let playerWarehouses = 0;
+    let aiWarehouses = 0;
+    for (const w of this.warehouses.values()) {
+      if (w.ownerId === HUMAN_PLAYER_ID) playerWarehouses++;
+      else if (isAiFaction(w.ownerId)) aiWarehouses++;
+    }
+    if (playerWarehouses > 0) this.hadPlayerWarehouse = true;
+    if (aiWarehouses > 0) this.hadAiWarehouse = true;
+
+    if (this.victoryState !== null) return false;
+
+    const scView = this.scenario.getView();
+    if (scView.status === 'won') {
+      return this.triggerVictoryOutcome(
+        'scenario_win',
+        true,
+        `Szenario gewonnen: ${scView.scenarioName}!`,
+        'Alle Aufgaben des Szenarios wurden erfolgreich erfüllt.',
+        tick,
+      );
+    }
+    if (scView.status === 'lost') {
+      return this.triggerVictoryOutcome(
+        'scenario_loss',
+        false,
+        `Szenario gescheitert: ${scView.scenarioName}`,
+        'Die Bedingungen für das Szenario konnten nicht gehalten werden.',
+        tick,
+      );
+    }
+    if (scView.status !== 'freeplay') return false;
+
+    // Freeplay defeat check: player once settled, now has neither Kontor nor ship left
+    let playerShips = 0;
+    for (const s of this.ships.values()) {
+      if (s.ownerId === HUMAN_PLAYER_ID) playerShips++;
+    }
+    if (this.hadPlayerWarehouse && playerWarehouses === 0 && playerShips === 0) {
+      return this.triggerVictoryOutcome(
+        'defeat',
+        false,
+        'Niederlage — Dein Reich ist gefallen',
+        'Alle Kontore und Schiffe deiner Flotte gingen verloren.',
+        tick,
+      );
+    }
+
+    // Freeplay victory paths
+    const goals = this.getVictoryGoals();
+    const metro = goals.find((g) => g.id === 'metropolis');
+    if (metro?.achieved) {
+      return this.triggerVictoryOutcome(
+        'metropolis',
+        true,
+        'Metropolen-Sieg errungen!',
+        'Deine blühende Siedlung hat den Glanz der Aristokraten erreicht und strahlt über das gesamte Archipel.',
+        tick,
+      );
+    }
+    const dom = goals.find((g) => g.id === 'domination');
+    if (dom?.achieved) {
+      return this.triggerVictoryOutcome(
+        'domination',
+        true,
+        'Vorherrschaft über das Archipel!',
+        'Alle konkurrierenden Fraktionen wurden militärisch bezwungen — die See gehört allein dir.',
+        tick,
+      );
+    }
+    const trade = goals.find((g) => g.id === 'trade_empire');
+    if (trade?.achieved) {
+      return this.triggerVictoryOutcome(
+        'trade_empire',
+        true,
+        'Handelsimperium vollendet!',
+        'Durch geschickten Handel, erfüllte Aufträge und pralle Schatzkammern beherrschst du die Handelsrouten.',
+        tick,
+      );
+    }
+    return false;
   }
 
   inspectBuilding(instanceId: number | null): BuildingInspectorInfo | null {
@@ -1130,6 +1513,16 @@ export class SimWorld {
       snapshot.nextFlotsamId ?? 1,
     );
     world.scenario.restoreState(snapshot.scenarioState);
+    world.quests.restoreState(snapshot.questState);
+    if (snapshot.victoryState) {
+      world.victoryState = snapshot.victoryState.victory
+        ? { ...snapshot.victoryState.victory, stats: { ...snapshot.victoryState.victory.stats } }
+        : null;
+      world.piratesSunk = snapshot.victoryState.piratesSunk ?? 0;
+      world.islandsConquered = snapshot.victoryState.islandsConquered ?? 0;
+      world.hadPlayerWarehouse = snapshot.victoryState.hadPlayerWarehouse ?? false;
+      world.hadAiWarehouse = snapshot.victoryState.hadAiWarehouse ?? false;
+    }
     world.loop.setTick(snapshot.tick);
     world.loop.setPaused(snapshot.paused);
     world.loop.prng.setState(snapshot.prngState);
@@ -1540,6 +1933,11 @@ export class SimWorld {
       onBuildingCaptured: (b, attackerOwnerId) => {
         this.captureWarehouse(b, attackerOwnerId);
       },
+      onShipDestroyed: (ship, attackerOwnerId) => {
+        if (ship.ownerId === FACTIONS.PIRATES && attackerOwnerId === HUMAN_PLAYER_ID) {
+          this.piratesSunk++;
+        }
+      },
       onGroundAutoAdvance: (unit, targetX, targetY, targetUnitId, targetBuildingId) => {
         const unitIsland = this.grid.getIslandId(Math.round(unit.x), Math.round(unit.y));
         const targetIsland = this.grid.getIslandId(targetX, targetY);
@@ -1566,14 +1964,32 @@ export class SimWorld {
     }
 
     let scenarioChanged = false;
+    let questOrVictoryChanged = false;
     if (tick % 16 === 0) {
       scenarioChanged = this.evaluateScenarioStep(tick);
+      const qRes = this.quests.step(this.createQuestContext(tick));
+      if (qRes.completedQuest) {
+        this.pendingSoundCues.push({ key: 'events_new_settlement', x: 0, y: 0 });
+      }
+      const vChanged = this.evaluateVictoryState(tick);
+      questOrVictoryChanged = qRes.changed || vChanged;
     }
 
     const periodicStatsRefresh = tick % 32 === 0 && this.settledIslands.size > 0;
-    if (econChanged || tierUnlocked || shipChanged || neutralChanged || aiChanged || combatChanged || repairChanged || scenarioChanged || periodicStatsRefresh) {
+    if (
+      econChanged ||
+      tierUnlocked ||
+      shipChanged ||
+      neutralChanged ||
+      aiChanged ||
+      combatChanged ||
+      repairChanged ||
+      scenarioChanged ||
+      questOrVictoryChanged ||
+      periodicStatsRefresh
+    ) {
       this.syncActiveResources();
-      if (tierUnlocked || periodicStatsRefresh) this.refreshEconomyStats();
+      if (tierUnlocked || periodicStatsRefresh || questOrVictoryChanged) this.refreshEconomyStats();
     }
 
     return {
@@ -1587,6 +2003,7 @@ export class SimWorld {
         combatChanged ||
         repairChanged ||
         scenarioChanged ||
+        questOrVictoryChanged ||
         periodicStatsRefresh ||
         this.combat.projectiles.length > 0 ||
         this.tickAddedBuffer.length > 0 ||
@@ -2827,6 +3244,7 @@ export class SimWorld {
     }
 
     if (newOwnerId === HUMAN_PLAYER_ID) {
+      this.islandsConquered++;
       this.activeIslandId = islandId;
       this.syncActiveResources();
     }

@@ -93,6 +93,7 @@ export interface CombatContext {
   onBuildingDamaged?: (building: BuildingInstanceData) => void;
   onBuildingDestroyed?: (building: BuildingInstanceData) => void;
   onBuildingCaptured?: (building: BuildingInstanceData, attackerOwnerId: number) => void;
+  onShipDestroyed?: (ship: ShipEntity, attackerOwnerId: number) => void;
   onGroundAutoAdvance?: (
     unit: GroundUnitEntity,
     targetX: number,
@@ -465,6 +466,7 @@ export class CombatManager {
 
     // Sink ship and drop flotsam
     ctx.ships.delete(target.id);
+    ctx.onShipDestroyed?.(target, p.sourceOwnerId);
     const cargoDrop: Record<number, number> = {
       [RES.BOARDS]: ctx.prng.nextInt(2, 5),
     };

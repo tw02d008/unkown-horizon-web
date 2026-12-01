@@ -46,6 +46,8 @@ export interface SerializableWorldView {
   readonly aiOpponents?: ReadonlyArray<{ ai: AiOpponent; wallet: PlayerWallet }>;
   readonly combat: CombatManager;
   readonly scenario: ScenarioEngine;
+  readonly questState?: import('../../shared/types').SavedQuestManagerState;
+  readonly victoryState?: import('../../shared/types').SavedVictoryState;
   readonly unlockedTier?: number;
   readonly enforceTierUnlocks?: boolean;
   readonly difficulty?: import('../../shared/types').DifficultyLevel;
@@ -182,6 +184,8 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
         }
       : {}),
     scenarioState: view.scenario.exportState(),
+    ...(view.questState ? { questState: view.questState } : {}),
+    ...(view.victoryState ? { victoryState: view.victoryState } : {}),
     ...(view.unlockedTier !== undefined ? { unlockedTier: view.unlockedTier } : {}),
     ...(view.enforceTierUnlocks !== undefined ? { enforceTierUnlocks: view.enforceTierUnlocks } : {}),
     ...(view.difficulty !== undefined ? { difficulty: view.difficulty } : {}),

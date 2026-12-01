@@ -30,7 +30,9 @@ import type {
   SaveGameSnapshot,
   ScenarioDef,
   ShipSummary,
+  SideQuestView,
   SimToMainMessage,
+  VictoryInfo,
   WarehouseInfo,
 } from './shared/types';
 import { stepCameraRotation, type IsoPoint } from './render/iso/IsoMath';
@@ -73,6 +75,7 @@ import { ScenarioPanel } from './ui/ScenarioPanel';
 import { ShipPanel } from './ui/ShipPanel';
 import { RANDOM_MAP_ID, StartOverlay } from './ui/StartOverlay';
 import { StatsPanel } from './ui/StatsPanel';
+import { VictoryOverlay } from './ui/VictoryOverlay';
 import {
   detectTouchDevice,
   TOUCH_LONG_PRESS_MS,
@@ -118,6 +121,7 @@ async function bootstrap(): Promise<void> {
   const shipPanel = new ShipPanel();
   const minimap = new Minimap();
   const startOverlay = new StartOverlay();
+  const victoryOverlay = new VictoryOverlay();
   const touchActionBar = new TouchActionBar();
   const gestureTracker = new TouchGestureTracker();
   const audio = new AudioEngine();
@@ -263,6 +267,8 @@ async function bootstrap(): Promise<void> {
 
   const seenAdvisorEvents = new Set<string>();
   const seenAdvisorProposalIds = new Set<number>();
+  const seenQuestIds = new Set<number>();
+  let lastVictoryState: VictoryInfo | null = null;
 
   advisorBanner.bind((x, y) => {
     camera.centerOnGrid(x, y);
@@ -274,18 +280,32 @@ async function bootstrap(): Promise<void> {
   const seedAdvisorSeen = (
     events: readonly DiplomaticEvent[],
     proposals: readonly DiplomaticProposal[],
+    quests: readonly SideQuestView[] = [],
   ): void => {
     seenAdvisorEvents.clear();
     seenAdvisorProposalIds.clear();
+    seenQuestIds.clear();
     for (const ev of events) seenAdvisorEvents.add(advisorEventKey(ev));
     for (const prop of proposals) seenAdvisorProposalIds.add(prop.id);
+    for (const q of quests) seenQuestIds.add(q.id);
     advisorBanner.dismiss();
   };
 
   const announceAdvisorUpdates = (
     events: readonly DiplomaticEvent[],
     proposals: readonly DiplomaticProposal[],
+    quests: readonly SideQuestView[] = [],
   ): void => {
+    for (const q of quests) {
+      if (seenQuestIds.has(q.id)) continue;
+      seenQuestIds.add(q.id);
+      advisorBanner.push({
+        role: q.giverKind === 'ai' ? 'diplomat' : q.giverKind === 'trader' ? 'treasurer' : 'governor',
+        title: `Neuer Auftrag (${q.giverName})`,
+        text: `${q.title} (+${q.rewardGold} Gold) — Öffne 📜 Aufträge (J).`,
+        severity: 'info',
+      });
+    }
     for (const prop of proposals) {
       if (seenAdvisorProposalIds.has(prop.id)) continue;
       seenAdvisorProposalIds.add(prop.id);
@@ -308,7 +328,15 @@ async function bootstrap(): Promise<void> {
         ...(ev.x !== undefined ? { x: ev.x } : {}),
         ...(ev.y !== undefined ? { y: ev.y } : {}),
       };
-      if (ev.text.includes('🏴') || ev.text.includes('erobert')) {
+      if (ev.text.includes('🏅')) {
+        advisorBanner.push({
+          role: 'governor',
+          title: 'Auftrag erfüllt!',
+          text: ev.text,
+          severity: 'good',
+          ...loc,
+        });
+      } else if (ev.text.includes('🏴') || ev.text.includes('erobert')) {
         advisorBanner.push({
           role: 'admiral',
           title: 'Insel-Eroberung',
@@ -1406,12 +1434,46 @@ async function bootstrap(): Promise<void> {
   });
   helpOverlay.bind();
 
-  scenarioPanel.bind(rawScenarioIndex, {
-    onSelectScenario: async (scenarioId) => {
+  victoryOverlay.bind({
+    onContinueEndless: () => {
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'ACKNOWLEDGE_VICTORY' } satisfies MainToSimMessage);
+    },
+    onNewGame: () => {
       audio.playUiSfx('flippage');
-      await selectScenarioById(scenarioId);
+      worker.postMessage({ type: 'ACKNOWLEDGE_VICTORY' } satisfies MainToSimMessage);
+      startOverlay.show();
     },
   });
+
+  scenarioPanel.bind(
+    rawScenarioIndex,
+    {
+      onSelectScenario: async (scenarioId) => {
+        audio.playUiSfx('flippage');
+        await selectScenarioById(scenarioId);
+      },
+      onAcceptQuest: (questId) => {
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'ACCEPT_QUEST', questId } satisfies MainToSimMessage);
+      },
+      onDeclineQuest: (questId) => {
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'DECLINE_QUEST', questId } satisfies MainToSimMessage);
+      },
+      onDeliverQuest: (questId) => {
+        audio.playUiSfx('build');
+        worker.postMessage({ type: 'DELIVER_QUEST', questId } satisfies MainToSimMessage);
+      },
+      onShowVictoryScreen: () => {
+        if (lastVictoryState) {
+          audio.playUiSfx('flippage');
+          victoryOverlay.show(lastVictoryState);
+        }
+      },
+    },
+    rawGameData,
+  );
 
   const btnDiploEl = document.getElementById('btn-diplomacy');
   if (btnDiploEl) btnDiploEl.onclick = () => toggleLeftPanel('diplomacy');
@@ -1919,6 +1981,11 @@ async function bootstrap(): Promise<void> {
     }
 
     if (e.code === 'Escape') {
+      if (victoryOverlay.isVisible()) {
+        victoryOverlay.hide();
+        worker.postMessage({ type: 'ACKNOWLEDGE_VICTORY' } satisfies MainToSimMessage);
+        return;
+      }
       if (helpOverlay.isVisible()) {
         helpOverlay.hide();
         return;
@@ -2033,9 +2100,21 @@ async function bootstrap(): Promise<void> {
       currentDiplomacy = msg.diplomacy;
       diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents, msg.diplomaticProposals ?? []);
       eventLogPanel.update(msg.diplomaticEvents);
-      seedAdvisorSeen(msg.diplomaticEvents, msg.diplomaticProposals ?? []);
+      seedAdvisorSeen(msg.diplomaticEvents, msg.diplomaticProposals ?? [], msg.quests ?? []);
       statsPanel.update(msg.economyStats, msg.tierCounts);
-      scenarioPanel.update(msg.scenarioProgress);
+      lastVictoryState = msg.victoryState ?? null;
+      if (lastVictoryState && !lastVictoryState.acknowledged) {
+        victoryOverlay.show(lastVictoryState);
+      } else {
+        victoryOverlay.hide();
+      }
+      scenarioPanel.update(
+        msg.scenarioProgress,
+        msg.quests ?? [],
+        msg.completedQuestsCount ?? 0,
+        lastVictoryState,
+        msg.victoryGoals ?? [],
+      );
       activeScenarioId = msg.scenarioProgress.scenarioId;
       startOverlay.syncSelections(currentMap?.id ?? initialEntry.id, activeScenarioId, activeDifficulty, activeMatchSettings);
       if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
@@ -2164,9 +2243,25 @@ async function bootstrap(): Promise<void> {
         const latestDanger = newDangers[newDangers.length - 1];
         if (latestDanger) resourceBar.showMessage(latestDanger.text, true);
       }
-      announceAdvisorUpdates(msg.diplomaticEvents, msg.diplomaticProposals ?? []);
+      announceAdvisorUpdates(msg.diplomaticEvents, msg.diplomaticProposals ?? [], msg.quests ?? []);
       statsPanel.update(msg.economyStats, msg.tierCounts);
-      scenarioPanel.update(msg.scenarioProgress);
+      const nextVictory = msg.victoryState ?? null;
+      const shouldShowVictory =
+        nextVictory !== null &&
+        !nextVictory.acknowledged &&
+        !victoryOverlay.isVisible() &&
+        (lastVictoryState === null || lastVictoryState.achievedTick !== nextVictory.achievedTick);
+      lastVictoryState = nextVictory;
+      if (shouldShowVictory && nextVictory) {
+        victoryOverlay.show(nextVictory);
+      }
+      scenarioPanel.update(
+        msg.scenarioProgress,
+        msg.quests ?? [],
+        msg.completedQuestsCount ?? 0,
+        lastVictoryState,
+        msg.victoryGoals ?? [],
+      );
       activeScenarioId = msg.scenarioProgress.scenarioId;
       if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
       audio.setMusicMood(msg.projectiles.length > 0 || msg.activeFires.length > 0 ? 'combat' : 'calm');
