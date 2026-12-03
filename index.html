@@ -1130,6 +1130,92 @@
       #inspector-box[data-category='combat'] { border-top-color: #f87171; }
       #inspector-box[data-category='unit'] { border-top-color: #22d3ee; }
       #inspector-box[data-category='construction'] { border-top-color: #fbbf24; }
+      #inspector-box[data-category='foreign-war'] { border-top-color: #ef4444; }
+      #inspector-box[data-category='foreign-neutral'] { border-top-color: #a855f7; }
+      #inspector-box[data-category='foreign-ally'] { border-top-color: #38bdf8; }
+      #inspector-box[data-category='foreign-nature'] { border-top-color: #4ade80; }
+      .insp-owner-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(192, 132, 252, 0.42);
+        background: rgba(59, 31, 92, 0.36);
+        font-size: 11px;
+      }
+      .insp-owner-banner.owner-barbarossa {
+        border-color: rgba(251, 146, 60, 0.48);
+        background: rgba(124, 45, 18, 0.36);
+      }
+      .insp-owner-banner.owner-pirate {
+        border-color: rgba(248, 113, 113, 0.55);
+        background: rgba(127, 29, 29, 0.46);
+      }
+      .insp-owner-banner.owner-trader {
+        border-color: rgba(56, 189, 248, 0.48);
+        background: rgba(12, 74, 110, 0.38);
+      }
+      .insp-owner-banner.owner-nature {
+        border-color: rgba(74, 222, 128, 0.44);
+        background: rgba(20, 83, 45, 0.36);
+      }
+      .insp-owner-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+      .insp-owner-label {
+        font-size: 9px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: #cbd5e1;
+      }
+      .insp-owner-name {
+        font-size: 12px;
+        font-weight: 700;
+        color: #f8fafc;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .insp-stance-badge {
+        flex-shrink: 0;
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        border: 1px solid rgba(226, 232, 240, 0.25);
+        background: rgba(15, 23, 42, 0.6);
+        color: #e2e8f0;
+      }
+      .insp-stance-badge.war {
+        border-color: rgba(248, 113, 113, 0.65);
+        background: rgba(153, 27, 27, 0.72);
+        color: #fee2e2;
+      }
+      .insp-stance-badge.neutral {
+        border-color: rgba(251, 191, 36, 0.5);
+        background: rgba(120, 53, 15, 0.55);
+        color: #fef3c7;
+      }
+      .insp-stance-badge.trade {
+        border-color: rgba(56, 189, 248, 0.55);
+        background: rgba(7, 89, 133, 0.62);
+        color: #e0f2fe;
+      }
+      .insp-stance-badge.alliance {
+        border-color: rgba(74, 222, 128, 0.6);
+        background: rgba(20, 83, 45, 0.65);
+        color: #dcfce7;
+      }
+      .insp-stance-badge.nature {
+        border-color: rgba(74, 222, 128, 0.5);
+        background: rgba(20, 83, 45, 0.55);
+        color: #dcfce7;
+      }
       .insp-header {
         display: flex;
         align-items: flex-start;

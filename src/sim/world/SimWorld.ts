@@ -8,6 +8,7 @@ import {
   getTierNameDe,
   type FertilityKey,
 } from '../../shared/progression';
+import { ensureSyntheticBuildingDefs } from '../../shared/syntheticBuildings';
 import type {
   ActionSetChoice,
   ActiveFireInfo,
@@ -275,10 +276,11 @@ export class SimWorld {
       ...DEFAULT_MATCH_SETTINGS,
       ...(options?.matchSettings ?? {}),
     };
+    const normalizedGameData = ensureSyntheticBuildingDefs(gameData);
     this.loop = new SimLoop(seed);
-    this.grid = new WorldGrid(mapData, gameData);
+    this.grid = new WorldGrid(mapData, normalizedGameData);
     this.waterPathfinder = new WaterPathfinder(this.grid);
-    this.gameData = gameData;
+    this.gameData = normalizedGameData;
     this.activeIslandId = mapData.islands[0]?.id ?? 0;
 
     // Configure active AI opponents (0, 1, or 2)
@@ -1184,17 +1186,26 @@ export class SimWorld {
   inspectBuilding(instanceId: number | null): BuildingInspectorInfo | null {
     if (instanceId === null || instanceId <= 0) return null;
     const inst = this.buildings.get(instanceId);
+    if (!inst) return null;
+    const isForeign = inst.ownerId !== HUMAN_PLAYER_ID;
+    const ownerFaction = isForeign
+      ? WORLD_FACTIONS.find((f) => f.id === inst.ownerId)
+      : undefined;
+    const diplomaticStance =
+      isForeign && inst.ownerId > 0
+        ? this.diplomacy.getStance(HUMAN_PLAYER_ID, inst.ownerId)
+        : undefined;
     const eb = this.econBuildings.get(instanceId);
     const cov =
-      inst && eb && inst.buildingId === BUILDINGS.RESIDENTIAL
+      !isForeign && eb && inst.buildingId === BUILDINGS.RESIDENTIAL
         ? { ...this.getHouseCoverage(eb) }
         : undefined;
-    const islandId = inst ? this.getBuildingIsland(inst) : -1;
-    const inv = islandId >= 0 ? this.settlements.get(islandId) : undefined;
+    const islandId = !isForeign ? this.getBuildingIsland(inst) : -1;
+    const inv = !isForeign && islandId >= 0 ? this.settlements.get(islandId) : undefined;
     const stock = inv?.toSnapshot();
     const storageLimit = inv ? inv.getCapacity() : undefined;
     const profile = DIFFICULTY_PROFILES[this.difficulty];
-    const fertSet = islandId >= 0 ? this.islandFertilities.get(islandId) : undefined;
+    const fertSet = !isForeign && islandId >= 0 ? this.islandFertilities.get(islandId) : undefined;
     return buildInspectorInfo(
       instanceId,
       this.buildings,
@@ -1212,6 +1223,8 @@ export class SimWorld {
         enforceTierUnlocks: this.enforceTierUnlocks,
         ...(storageLimit !== undefined && Number.isFinite(storageLimit) ? { storageLimit } : {}),
         ...(fertSet ? { islandFertilities: [...fertSet] } : {}),
+        ...(ownerFaction ? { ownerName: ownerFaction.name } : {}),
+        ...(diplomaticStance ? { diplomaticStance } : {}),
       },
     );
   }
@@ -2842,13 +2855,22 @@ export class SimWorld {
 
     const combined: MutationDiff = { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] };
     const updatedMap = new Map<number, BuildingInstanceData>();
+    const removedSet = new Set<number>();
     for (const [px, py] of path) {
       if (this.grid.getRoadTier(px, py) >= targetRoadTier) continue;
       const res = this.placeBuildingForOwner(ownerId, chosenRoadId, px, py, 45);
       if (!res.ok) continue;
       combined.addedBuildings.push(...res.diff.addedBuildings);
-      combined.removedBuildingIds.push(...res.diff.removedBuildingIds);
-      for (const u of res.diff.updatedBuildings) updatedMap.set(u.id, u);
+      for (const rid of res.diff.removedBuildingIds) {
+        if (!removedSet.has(rid)) {
+          removedSet.add(rid);
+          combined.removedBuildingIds.push(rid);
+        }
+        updatedMap.delete(rid);
+      }
+      for (const u of res.diff.updatedBuildings) {
+        if (!removedSet.has(u.id)) updatedMap.set(u.id, u);
+      }
     }
     for (const added of combined.addedBuildings) {
       const live = this.buildings.get(added.id);

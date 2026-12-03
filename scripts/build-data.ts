@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import yaml from 'js-yaml';
-import { DEFAULT_ACTION_SET_WEIGHT } from '../src/shared/constants.ts';
+import { BUILDINGS, DEFAULT_ACTION_SET_WEIGHT } from '../src/shared/constants.ts';
+import { createGravelPathBuildingDef } from '../src/shared/syntheticBuildings.ts';
 import type {
   ActionSetChoice,
   BalanceData,
@@ -450,6 +451,12 @@ function main(): void {
   const buildMenuPerTier = parseBuildMenu(path.join(CONTENT_DIR, 'objects', 'gui_buildmenu', 'build_menu_per_tier.yaml'));
   const buildMenuPerType = parseBuildMenu(path.join(CONTENT_DIR, 'objects', 'gui_buildmenu', 'build_menu_per_type.yaml'));
   const gfxScan = scanGfxSets(path.join(CONTENT_DIR, 'gfx'));
+  if (!buildings[BUILDINGS.GRAVEL_PATH]) {
+    buildings[BUILDINGS.GRAVEL_PATH] = createGravelPathBuildingDef(
+      buildings[BUILDINGS.TRAIL],
+      gfxScan.actionSetIndex,
+    );
+  }
 
   const gameData: GameData = {
     version: '1.0.0',

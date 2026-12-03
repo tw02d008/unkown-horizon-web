@@ -888,5 +888,191 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     expect(eb.instance.level).toBe(TIER.SETTLERS);
     expect(eb.happiness).toBeLessThanOrEqual(56);
   });
+
+  it('Gravel Path over Trail: auto-synthesizes GRAVEL_PATH when omitted from game-data.json and replaces TRAIL cleanly in WorldMirror & SimWorld', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    // Simulate real upstream game-data.json where trail.yaml holds as_gravel_path and no gravel_path.yaml exists
+    delete gameData.buildings[BUILDINGS.GRAVEL_PATH];
+    gameData.buildings[BUILDINGS.TRAIL]!.actionsets[TIER.PIONEERS] = [{ setId: 'as_gravel_path', weight: 10 }];
+
+    const world = new SimWorld(915, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+    const mirror = new WorldMirror(mapData, gameData);
+
+    const whRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45);
+    expect(whRes.ok).toBe(true);
+    world.settlements.get(0)!.add(RES.BRICKS, 20);
+    world.wallet.gold = 5000;
+
+    // Build a 4-tile TRAIL line first
+    const trailRes = world.placeRoadLine(7, 10, 10, 10, false, BUILDINGS.TRAIL);
+    expect(trailRes.ok).toBe(true);
+    if (!trailRes.ok) return;
+
+    mirror.applyReady([...world.buildings.values()], world.settlements.get(0)!.toSnapshot(), world.getShipSummaries());
+
+    // Hover preview and drag preview for GRAVEL_PATH directly over existing TRAIL tiles must both be valid
+    const hoverCheck = mirror.validatePreview(BUILDINGS.GRAVEL_PATH, 7, 10, 45);
+    expect(hoverCheck.valid).toBe(true);
+    const dragPreview = mirror.previewRoadLine(7, 10, 10, 10, false, BUILDINGS.GRAVEL_PATH);
+    expect(dragPreview.valid).toBe(true);
+    expect(dragPreview.tiles.length).toBe(4);
+
+    // 1. Single-tile click upgrade over a TRAIL tile
+    const singleUpgrade = world.placeRoadLine(7, 10, 7, 10, false, BUILDINGS.GRAVEL_PATH);
+    expect(singleUpgrade.ok).toBe(true);
+    if (!singleUpgrade.ok) return;
+    expect(singleUpgrade.diff.addedBuildings.length).toBe(1);
+    expect(singleUpgrade.diff.addedBuildings[0]!.buildingId).toBe(BUILDINGS.GRAVEL_PATH);
+    expect(singleUpgrade.diff.addedBuildings[0]!.actionSetId).toBe('as_gravel_path');
+    expect(world.grid.getRoadTier(7, 10)).toBe(2);
+    mirror.applyDiff(
+      world.settlements.get(0)!.toSnapshot(),
+      singleUpgrade.diff.addedBuildings,
+      singleUpgrade.diff.updatedBuildings,
+      singleUpgrade.diff.removedBuildingIds,
+      singleUpgrade.diff.claimedTiles,
+      world.getShipSummaries(),
+    );
+
+    // 2. Drag-line GRAVEL_PATH over mixed (1 existing GRAVEL_PATH + 3 TRAIL) tiles
+    const lineUpgrade = world.placeRoadLine(7, 10, 10, 10, false, BUILDINGS.GRAVEL_PATH);
+    expect(lineUpgrade.ok).toBe(true);
+    if (!lineUpgrade.ok) return;
+    expect(lineUpgrade.diff.addedBuildings.length).toBe(3);
+    expect(lineUpgrade.diff.removedBuildingIds.length).toBe(3);
+    // Removed TRAIL IDs must never leak back in updatedBuildings
+    const removedSet = new Set(lineUpgrade.diff.removedBuildingIds);
+    for (const u of lineUpgrade.diff.updatedBuildings) {
+      expect(removedSet.has(u.id)).toBe(false);
+    }
+
+    mirror.applyDiff(
+      world.settlements.get(0)!.toSnapshot(),
+      lineUpgrade.diff.addedBuildings,
+      lineUpgrade.diff.updatedBuildings,
+      lineUpgrade.diff.removedBuildingIds,
+      lineUpgrade.diff.claimedTiles,
+      world.getShipSummaries(),
+    );
+
+    for (let x = 7; x <= 10; x++) {
+      expect(world.grid.getRoadTier(x, 10)).toBe(2);
+      expect(mirror.grid.getRoadTier(x, 10)).toBe(2);
+      const mid = mirror.grid.getBuildingIdAt(x, 10);
+      expect(mirror.buildings.get(mid)?.buildingId).toBe(BUILDINGS.GRAVEL_PATH);
+    }
+    for (const oldId of removedSet) {
+      expect(mirror.buildings.has(oldId)).toBe(false);
+    }
+  });
+
+  it('Foreign Building Inspector: shows owner & diplomacy stance while redacting enemy internal economy/storage/production data', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    gameData.buildings[BUILDINGS.WOODEN_TOWER] = createDef(BUILDINGS.WOODEN_TOWER, 'wooden_tower', {
+      sizeX: 2,
+      sizeY: 2,
+      radius: 8,
+      buildingCosts: { [RES.GOLD]: 100, [RES.BOARDS]: 4 },
+    });
+    const world = new SimWorld(922, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 1, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+
+    // Player settles island 0, AI settles island 1
+    const playerWh = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45);
+    expect(playerWh.ok).toBe(true);
+    if (!playerWh.ok) return;
+    const playerWhId = playerWh.diff.addedBuildings[0]!.id;
+
+    const aiWh = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.WAREHOUSE, 32, 10, 45);
+    expect(aiWh.ok).toBe(true);
+    if (!aiWh.ok) return;
+    const aiWhId = aiWh.diff.addedBuildings[0]!.id;
+    world.settlements.get(1)!.add(RES.BOARDS, 40);
+    world.aiWallet.gold = 5000;
+
+    const aiHouse = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.RESIDENTIAL, 36, 10, 45);
+    expect(aiHouse.ok).toBe(true);
+    if (!aiHouse.ok) return;
+    const aiHouseId = aiHouse.diff.addedBuildings[0]!.id;
+
+    const aiLj = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.LUMBERJACK, 36, 13, 45);
+    expect(aiLj.ok).toBe(true);
+    if (!aiLj.ok) return;
+    const aiLjId = aiLj.diff.addedBuildings[0]!.id;
+
+    let aiTowerId = 0;
+    for (let ty = 6; ty <= 17 && !aiTowerId; ty += 2) {
+      for (let tx = 35; tx <= 42 && !aiTowerId; tx += 2) {
+        const res = world.placeBuildingForOwner(FACTIONS.AI_OPPONENT, BUILDINGS.WOODEN_TOWER, tx, ty, 45);
+        if (res.ok) aiTowerId = res.diff.addedBuildings[0]!.id;
+      }
+    }
+    expect(aiTowerId).toBeGreaterThan(0);
+
+    // Seed AI buildings with internal inventory & production state to ensure none of it leaks
+    world.settlements.get(1)!.add(RES.BOARDS, 42);
+    const aiHouseEb = world.econBuildings.get(aiHouseId)!;
+    aiHouseEb.inhabitants = 5;
+    aiHouseEb.happiness = 88;
+    const aiLjEb = world.econBuildings.get(aiLjId)!;
+    aiLjEb.producing = true;
+    aiLjEb.storage.add(RES.BOARDS, 4);
+
+    // 1. Own player Kontor keeps full hubInfo, ownerName & isForeign = false
+    const ownInfo = world.inspectBuilding(playerWhId)!;
+    expect(ownInfo.isForeign).toBe(false);
+    expect(ownInfo.ownerName).toBe('Dein Reich');
+    expect(ownInfo.hubInfo).toBeDefined();
+
+    // 2. Foreign AI Kontor (neutral) exposes owner + stance + HP + diplomatic hint, but NO hubInfo/storage/upkeep/upgrade
+    const aiWhInfo = world.inspectBuilding(aiWhId)!;
+    expect(aiWhInfo.isForeign).toBe(true);
+    expect(aiWhInfo.ownerId).toBe(FACTIONS.AI_OPPONENT);
+    expect(aiWhInfo.ownerName).toBe('Vasco da Gama');
+    expect(aiWhInfo.ownerKind).toBe('ai');
+    expect(aiWhInfo.diplomaticStance).toBe('neutral');
+    expect(aiWhInfo.maxHp).toBeGreaterThan(0);
+    expect(aiWhInfo.hubInfo).toBeUndefined();
+    expect(aiWhInfo.upgradeInfo).toBeUndefined();
+    expect(aiWhInfo.upkeepPerMin).toBeUndefined();
+    expect(aiWhInfo.radiusInfo).toBeUndefined();
+    expect(Object.keys(aiWhInfo.storage).length).toBe(0);
+    expect(aiWhInfo.serviceDetails?.note).toContain('Handelsvertrag');
+
+    // Declaring war updates diplomaticStance and switches Kontor hint to conquest rule
+    world.diplomacy.setStance(FACTIONS.PLAYER, FACTIONS.AI_OPPONENT, 'war', 1);
+    const aiWhWar = world.inspectBuilding(aiWhId)!;
+    expect(aiWhWar.diplomaticStance).toBe('war');
+    expect(aiWhWar.serviceDetails?.note).toContain('Schwertkämpfer');
+
+    // 3. Foreign AI House hides inhabitants, happiness, needs, taxes
+    const aiHouseInfo = world.inspectBuilding(aiHouseId)!;
+    expect(aiHouseInfo.isForeign).toBe(true);
+    expect(aiHouseInfo.ownerName).toBe('Vasco da Gama');
+    expect(aiHouseInfo.residentialDetails).toBeUndefined();
+    expect(aiHouseInfo.inhabitants).toBe(0);
+    expect(aiHouseInfo.happiness).toBe(0);
+
+    // 4. Foreign AI Producer hides productionDetails, storage, upkeep, producing flag, and harvest radius
+    const aiLjInfo = world.inspectBuilding(aiLjId)!;
+    expect(aiLjInfo.isForeign).toBe(true);
+    expect(aiLjInfo.ownerName).toBe('Vasco da Gama');
+    expect(aiLjInfo.productionDetails).toBeUndefined();
+    expect(aiLjInfo.producing).toBe(false);
+    expect(aiLjInfo.canPause).toBeUndefined();
+    expect(aiLjInfo.radiusInfo).toBeUndefined();
+    expect(Object.keys(aiLjInfo.storage).length).toBe(0);
+
+    // 5. Foreign AI Tower exposes only its own combat danger radius (siblingCount = 0)
+    const aiTowerInfo = world.inspectBuilding(aiTowerId)!;
+    expect(aiTowerInfo.isForeign).toBe(true);
+    expect(aiTowerInfo.ownerName).toBe('Vasco da Gama');
+    expect(aiTowerInfo.radiusInfo?.kind).toBe('combat');
+    expect(aiTowerInfo.radiusInfo?.siblingCount).toBe(0);
+  });
 });
+
 

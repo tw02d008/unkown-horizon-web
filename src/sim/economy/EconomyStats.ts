@@ -15,6 +15,7 @@ import type {
   BuildingSlotEntry,
   BuildingUpgradeInfo,
   DifficultyLevel,
+  DiplomaticStance,
   EconomyStats,
   GameData,
   LogisticsOverview,
@@ -437,6 +438,64 @@ export interface InspectorOptions {
   readonly islandFertilities?: readonly FertilityKey[];
   readonly unlockedTier?: number;
   readonly enforceTierUnlocks?: boolean;
+  readonly ownerName?: string;
+  readonly diplomaticStance?: DiplomaticStance;
+}
+
+function resolveInspectorOwnerMeta(
+  ownerId: number,
+  customName?: string,
+  diplomaticStance?: DiplomaticStance,
+): {
+  ownerName: string;
+  ownerKind: 'player' | 'ai' | 'trader' | 'pirate' | 'nature';
+  diplomaticStance?: DiplomaticStance;
+  isForeign: boolean;
+} {
+  if (ownerId === FACTIONS.PLAYER) {
+    return { ownerName: customName ?? 'Dein Reich', ownerKind: 'player', isForeign: false };
+  }
+  if (ownerId === FACTIONS.NATURE) {
+    return { ownerName: customName ?? 'Natur', ownerKind: 'nature', isForeign: true };
+  }
+  if (ownerId === FACTIONS.FREE_TRADER) {
+    return {
+      ownerName: customName ?? 'Freihändler',
+      ownerKind: 'trader',
+      ...(diplomaticStance ? { diplomaticStance } : {}),
+      isForeign: true,
+    };
+  }
+  if (ownerId === FACTIONS.PIRATES) {
+    return {
+      ownerName: customName ?? 'Schwarze Korsaren',
+      ownerKind: 'pirate',
+      diplomaticStance: diplomaticStance ?? 'war',
+      isForeign: true,
+    };
+  }
+  if (ownerId === FACTIONS.AI_OPPONENT) {
+    return {
+      ownerName: customName ?? 'Vasco da Gama',
+      ownerKind: 'ai',
+      ...(diplomaticStance ? { diplomaticStance } : {}),
+      isForeign: true,
+    };
+  }
+  if (ownerId === FACTIONS.AI_OPPONENT_2) {
+    return {
+      ownerName: customName ?? 'Admiral Barbarossa',
+      ownerKind: 'ai',
+      ...(diplomaticStance ? { diplomaticStance } : {}),
+      isForeign: true,
+    };
+  }
+  return {
+    ownerName: customName ?? `Fraktion #${ownerId}`,
+    ownerKind: 'ai',
+    ...(diplomaticStance ? { diplomaticStance } : {}),
+    isForeign: true,
+  };
 }
 
 export function buildInspectorInfo(
@@ -460,14 +519,104 @@ export function buildInspectorInfo(
   const inst = buildings.get(id);
   if (!inst) return null;
   const eb = econBuildings.get(id);
+  const ownerMeta = resolveInspectorOwnerMeta(
+    inst.ownerId,
+    inspectorOptions?.ownerName,
+    inspectorOptions?.diplomaticStance,
+  );
+  const constructionProgress =
+    eb && eb.underConstruction && eb.buildTotalTicks > 0
+      ? Math.max(0, Math.min(1, 1 - eb.buildTicksLeft / eb.buildTotalTicks))
+      : 0;
+
+  if (ownerMeta.isForeign) {
+    const rawRadius = getBuildingRadiusInfo(inst.buildingId, gameData);
+    const foreignRadiusInfo: BuildingInspectorInfo['radiusInfo'] =
+      inst.buildingId === BUILDINGS.WOODEN_TOWER && rawRadius
+        ? {
+            radius: rawRadius.radius,
+            kind: rawRadius.kind,
+            label: rawRadius.label,
+            siblingCount: 0,
+          }
+        : undefined;
+
+    let foreignServiceDetails: ServiceInspectorDetails | undefined;
+    const stance = ownerMeta.diplomaticStance;
+    const isHostile = stance === 'war' || ownerMeta.ownerKind === 'pirate';
+    if (inst.buildingId === BUILDINGS.WAREHOUSE && inst.ownerId > 0) {
+      const note = isHostile
+        ? '⚔ Feindliches Kontor: Schwertkämpfer erobern Kontor & Insel bei ≤20 % TP intakt. Fregatten zerstören es.'
+        : stance === 'trade' || stance === 'alliance'
+          ? '🤝 Befreundetes Kontor: Handelsschiffe können hier Waren ankaufen und verkaufen.'
+          : '⚓ Fremdes Kontor: Schließe im Diplomatie-Menü einen Handelsvertrag zum Handeln oder erkläre Krieg zur Eroberung.';
+      foreignServiceDetails = {
+        coveredHouses: 0,
+        radius: rawRadius?.radius ?? 10,
+        note,
+      };
+    } else if (inst.buildingId === BUILDINGS.WOODEN_TOWER && inst.ownerId > 0 && !eb?.underConstruction) {
+      const rad = rawRadius?.radius ?? 8;
+      foreignServiceDetails = {
+        coveredHouses: 0,
+        radius: rad,
+        note: isHostile
+          ? `🛡 Feindlicher Verteidigungsturm: Beschießt deine Schiffe im Radius ${rad} Felder.`
+          : `🛡 Verteidigungsturm: Schützt die Küste im Radius ${rad} Felder.`,
+      };
+    } else if (ownerMeta.ownerKind === 'nature') {
+      if (inst.buildingId === BUILDINGS.CLAY_DEPOSIT) {
+        foreignServiceDetails = {
+          coveredHouses: 0,
+          radius: 0,
+          note: '⛏ Lehmvorkommen: Errichte hier eine Lehmgrube, um Lehm für Ziegel abzubauen.',
+        };
+      } else if (inst.buildingId === BUILDINGS.STONE_DEPOSIT) {
+        foreignServiceDetails = {
+          coveredHouses: 0,
+          radius: 0,
+          note: '⛏ Steinvorkommen: Errichte hier einen Steinbruch, um Stein abzubauen.',
+        };
+      } else if (inst.buildingId === BUILDINGS.MOUNTAIN) {
+        foreignServiceDetails = {
+          coveredHouses: 0,
+          radius: 0,
+          note: '⛏ Eisenvorkommen: Errichte hier eine Erzmine (Bürger), um Eisenerz zu fördern.',
+        };
+      }
+    }
+
+    return {
+      id: inst.id,
+      buildingId: inst.buildingId,
+      name: getGermanBuildingName(inst.buildingId, gameData, inst.level),
+      level: inst.level,
+      x: inst.x,
+      y: inst.y,
+      inhabitants: 0,
+      happiness: 0,
+      producing: false,
+      progressRatio: 0,
+      storage: {},
+      ownerId: inst.ownerId,
+      ownerName: ownerMeta.ownerName,
+      ownerKind: ownerMeta.ownerKind,
+      ...(ownerMeta.diplomaticStance ? { diplomaticStance: ownerMeta.diplomaticStance } : {}),
+      isForeign: true,
+      onFire: eb?.onFire ?? false,
+      plagued: eb ? eb.diseaseTicksRemaining > 0 : false,
+      hp: inst.hp ?? 0,
+      maxHp: inst.maxHp ?? 0,
+      ...(eb?.underConstruction ? { underConstruction: true, constructionProgress } : {}),
+      ...(foreignRadiusInfo ? { radiusInfo: foreignRadiusInfo } : {}),
+      ...(foreignServiceDetails ? { serviceDetails: foreignServiceDetails } : {}),
+    };
+  }
+
   const progressRatio = eb && eb.totalTicks > 0 ? Math.min(1, eb.progressTicks / eb.totalTicks) : 0;
   const repairProgress =
     eb && eb.repairing && eb.repairTotalTicks > 0
       ? Math.max(0, Math.min(1, 1 - eb.repairTicksLeft / eb.repairTotalTicks))
-      : 0;
-  const constructionProgress =
-    eb && eb.underConstruction && eb.buildTotalTicks > 0
-      ? Math.max(0, Math.min(1, 1 - eb.buildTicksLeft / eb.buildTotalTicks))
       : 0;
   const constructionSecondsLeft =
     eb && eb.underConstruction ? Math.max(1, Math.ceil(eb.buildTicksLeft / TICK_RATE)) : 0;
@@ -902,6 +1051,9 @@ export function buildInspectorInfo(
     progressRatio,
     storage: eb ? eb.storage.toSnapshot() : {},
     ownerId: inst.ownerId,
+    ownerName: ownerMeta.ownerName,
+    ownerKind: ownerMeta.ownerKind,
+    isForeign: false,
     onFire: eb?.onFire ?? false,
     plagued: eb ? eb.diseaseTicksRemaining > 0 : false,
     hp: inst.hp ?? 0,

@@ -381,6 +381,12 @@ export class StatsPanel {
     this.inspectorEl.style.display = 'flex';
     this.inspectorEl.replaceChildren();
 
+    const isForeign = info.isForeign ?? info.ownerId !== FACTIONS.PLAYER;
+    if (isForeign) {
+      this.renderForeignInspector(info);
+      return;
+    }
+
     const category = info.underConstruction
       ? 'construction'
       : info.residentialDetails
@@ -819,6 +825,204 @@ export class StatsPanel {
 
     if (actions.childElementCount > 0) {
       this.inspectorEl.appendChild(actions);
+    }
+  }
+
+  private renderForeignInspector(info: BuildingInspectorInfo): void {
+    if (!this.inspectorEl) return;
+    const ownerKind =
+      info.ownerKind ??
+      (info.ownerId === FACTIONS.NATURE
+        ? 'nature'
+        : info.ownerId === FACTIONS.PIRATES
+          ? 'pirate'
+          : info.ownerId === FACTIONS.FREE_TRADER
+            ? 'trader'
+            : 'ai');
+    const ownerName =
+      info.ownerName ??
+      (info.ownerId === FACTIONS.NATURE
+        ? 'Natur'
+        : info.ownerId === FACTIONS.AI_OPPONENT
+          ? 'Vasco da Gama'
+          : info.ownerId === FACTIONS.AI_OPPONENT_2
+            ? 'Admiral Barbarossa'
+            : info.ownerId === FACTIONS.FREE_TRADER
+              ? 'Freihändler'
+              : info.ownerId === FACTIONS.PIRATES
+                ? 'Schwarze Korsaren'
+                : `Fraktion #${info.ownerId}`);
+    const stance = info.diplomaticStance;
+    const isHostile = stance === 'war' || ownerKind === 'pirate';
+
+    this.inspectorEl.dataset['category'] =
+      ownerKind === 'nature'
+        ? 'foreign-nature'
+        : isHostile
+          ? 'foreign-war'
+          : stance === 'trade' || stance === 'alliance' || ownerKind === 'trader'
+            ? 'foreign-ally'
+            : 'foreign-neutral';
+
+    const icon =
+      ownerKind === 'nature'
+        ? '🌿'
+        : ownerKind === 'pirate'
+          ? '🏴‍☠️'
+          : ownerKind === 'trader'
+            ? '⛵'
+            : info.buildingId === BUILDINGS.WOODEN_TOWER
+              ? '🛡'
+              : info.buildingId === BUILDINGS.RESIDENTIAL
+                ? '🏠'
+                : info.buildingId === BUILDINGS.WAREHOUSE
+                  ? '⚓'
+                  : '🏛';
+
+    const subLabel =
+      ownerKind === 'nature'
+        ? 'Natur-Objekt'
+        : info.buildingId === BUILDINGS.RESIDENTIAL
+          ? `Fremdes Wohnhaus · ${getTierNameDe(info.level)}`
+          : 'Fremdes Gebäude';
+
+    this.inspectorEl.appendChild(
+      this.createInspectorHeader(icon, info.name, `${subLabel} · Pos (${info.x}, ${info.y})`, {
+        x: info.x,
+        y: info.y,
+      }),
+    );
+
+    // Owner & diplomatic status banner
+    const ownerBanner = document.createElement('div');
+    const ownerCls =
+      ownerKind === 'nature'
+        ? 'owner-nature'
+        : ownerKind === 'pirate'
+          ? 'owner-pirate'
+          : ownerKind === 'trader'
+            ? 'owner-trader'
+            : info.ownerId === FACTIONS.AI_OPPONENT_2
+              ? 'owner-barbarossa'
+              : 'owner-vasco';
+    ownerBanner.className = `insp-owner-banner ${ownerCls}`;
+
+    const ownerMeta = document.createElement('div');
+    ownerMeta.className = 'insp-owner-meta';
+    const ownerLbl = document.createElement('span');
+    ownerLbl.className = 'insp-owner-label';
+    ownerLbl.textContent = 'Eigentümer';
+    const ownerVal = document.createElement('strong');
+    ownerVal.className = 'insp-owner-name';
+    const ownerPrefix =
+      ownerKind === 'nature'
+        ? '🌿'
+        : ownerKind === 'pirate'
+          ? '🏴‍☠️'
+          : ownerKind === 'trader'
+            ? '⛵'
+            : info.ownerId === FACTIONS.AI_OPPONENT_2
+              ? '⚔'
+              : '👑';
+    ownerVal.textContent = `${ownerPrefix} ${ownerName}`;
+    ownerMeta.append(ownerLbl, ownerVal);
+
+    const stanceBadge = document.createElement('span');
+    if (ownerKind === 'nature') {
+      stanceBadge.className = 'insp-stance-badge nature';
+      stanceBadge.textContent = '🌿 Frei';
+    } else if (isHostile) {
+      stanceBadge.className = 'insp-stance-badge war';
+      stanceBadge.textContent = ownerKind === 'pirate' ? '🏴‍☠️ Feindlich' : '⚔ Krieg';
+    } else if (stance === 'alliance') {
+      stanceBadge.className = 'insp-stance-badge alliance';
+      stanceBadge.textContent = '🛡 Allianz';
+    } else if (stance === 'trade' || ownerKind === 'trader') {
+      stanceBadge.className = 'insp-stance-badge trade';
+      stanceBadge.textContent = '🤝 Handel';
+    } else {
+      stanceBadge.className = 'insp-stance-badge neutral';
+      stanceBadge.textContent = '⚖ Neutral';
+    }
+    ownerBanner.append(ownerMeta, stanceBadge);
+    this.inspectorEl.appendChild(ownerBanner);
+
+    if (info.maxHp > 0) {
+      const hpRatio = Math.max(0, Math.min(1, info.hp / info.maxHp));
+      const hpRow = document.createElement('div');
+      hpRow.className = 'econ-kv';
+      const hpLbl = document.createElement('span');
+      hpLbl.textContent = 'Zustand (TP)';
+      const hpVal = document.createElement('strong');
+      hpVal.textContent = `${info.hp} / ${info.maxHp}`;
+      hpRow.append(hpLbl, hpVal);
+
+      const hpTrack = document.createElement('div');
+      hpTrack.className = 'mini-progress-track';
+      const hpFill = document.createElement('div');
+      hpFill.className = `mini-progress-fill${hpRatio <= 0.2 ? ' warn' : ''}`;
+      hpFill.style.width = `${Math.round(hpRatio * 100)}%`;
+      if (hpRatio <= 0.2) hpFill.style.background = '#ef4444';
+      else if (hpRatio <= 0.5) hpFill.style.background = '#f59e0b';
+      hpTrack.appendChild(hpFill);
+      this.inspectorEl.append(hpRow, hpTrack);
+
+      if (info.buildingId === BUILDINGS.WAREHOUSE && isHostile && hpRatio <= 0.2) {
+        const capBanner = document.createElement('div');
+        capBanner.className = 'insp-status-banner ok';
+        capBanner.textContent = '⚔ Kontor geschwächt (≤20 % TP) — bereit zur Eroberung durch Schwertkämpfer!';
+        this.inspectorEl.appendChild(capBanner);
+      }
+    }
+
+    if (info.onFire || info.plagued) {
+      const alertBanner = document.createElement('div');
+      alertBanner.className = 'insp-status-banner danger';
+      alertBanner.textContent = info.onFire
+        ? '🔥 Gebäude steht in Flammen.'
+        : '☣ Seuche im Gebäude beobachtet.';
+      this.inspectorEl.appendChild(alertBanner);
+    }
+
+    if (info.underConstruction) {
+      const pct = Math.round((info.constructionProgress ?? 0) * 100);
+      const wrap = document.createElement('div');
+      wrap.className = 'repair-progress-box';
+      const label = document.createElement('div');
+      label.className = 'diplo-meta';
+      label.style.color = '#fbbf24';
+      label.textContent = `🏗 Fremde Baustelle im Bau… (${pct}%)`;
+      const track = document.createElement('div');
+      track.className = 'mini-progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'mini-progress-fill build';
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+      wrap.append(label, track);
+      this.inspectorEl.appendChild(wrap);
+    }
+
+    if (info.serviceDetails) {
+      const callout = document.createElement('div');
+      callout.className = `insp-status-banner ${isHostile ? 'warn' : 'ok'}`;
+      callout.textContent = info.serviceDetails.note;
+      this.inspectorEl.appendChild(callout);
+    }
+
+    if (info.radiusInfo) {
+      const ri = info.radiusInfo;
+      const badge = document.createElement('div');
+      badge.className = `insp-range-pill kind-${ri.kind}`;
+      badge.textContent = `◉ ${ri.label} (Radius ${ri.radius})`;
+      this.inspectorEl.appendChild(badge);
+    }
+
+    if (ownerKind !== 'nature') {
+      const privacyNote = document.createElement('div');
+      privacyNote.className = 'diplo-meta';
+      privacyNote.textContent =
+        '🔒 Interne Betriebs-, Bevölkerungs- und Lagerdaten fremder Parteien sind nicht einsehbar.';
+      this.inspectorEl.appendChild(privacyNote);
     }
   }
 

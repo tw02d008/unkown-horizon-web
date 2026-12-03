@@ -486,5 +486,5 @@ export class BuildPreview {
 }
 
 export function getPreviewBuildingAction(buildingId: number): string {
-  return buildingId === BUILDINGS.TRAIL ? 'single' : 'idle';
+  return buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH ? 'single' : 'idle';
 }

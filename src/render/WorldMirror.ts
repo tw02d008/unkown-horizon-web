@@ -1,5 +1,6 @@
 import { BUILDINGS } from '../shared/constants';
 import type { FertilityKey } from '../shared/progression';
+import { ensureSyntheticBuildingDefs } from '../shared/syntheticBuildings';
 import type { BuildingInstanceData, GameData, MapData, ShipSummary } from '../shared/types';
 import { RoadPathfinder } from '../sim/pathfinding/AStar';
 import {
@@ -33,8 +34,9 @@ export class WorldMirror {
   private readonly pathfinder = new RoadPathfinder();
 
   constructor(mapData: MapData, gameData: GameData) {
-    this.grid = new WorldGrid(mapData, gameData);
-    this.gameData = gameData;
+    const normalized = ensureSyntheticBuildingDefs(gameData);
+    this.grid = new WorldGrid(mapData, normalized);
+    this.gameData = normalized;
   }
 
   setIslandFertilities(fertMap?: Record<number, string[]>): void {
@@ -171,7 +173,7 @@ export class WorldMirror {
 
     for (let i = 0; i < updated.length; i++) {
       const b = updated[i];
-      if (!b) continue;
+      if (!b || !this.buildings.has(b.id)) continue;
       this.buildings.set(b.id, b);
       if (b.buildingId === BUILDINGS.WAREHOUSE) {
         const islandId = this.grid.getIslandId(b.x, b.y);

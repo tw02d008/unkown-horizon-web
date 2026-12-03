@@ -629,6 +629,10 @@ export interface BuildingInspectorInfo {
   readonly progressRatio: number;
   readonly storage: Record<number, number>;
   readonly ownerId: number;
+  readonly ownerName?: string;
+  readonly ownerKind?: 'player' | 'ai' | 'trader' | 'pirate' | 'nature';
+  readonly diplomaticStance?: DiplomaticStance;
+  readonly isForeign?: boolean;
   readonly onFire: boolean;
   readonly plagued: boolean;
   readonly hp: number;

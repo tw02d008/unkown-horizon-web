@@ -13,6 +13,7 @@ import {
 } from './shared/guards';
 import { getBuildingRadiusInfo, getRequiredBuildingTier, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import { generateRandomMap } from './shared/RandomMapGenerator';
+import { ensureSyntheticBuildingDefs } from './shared/syntheticBuildings';
 import type {
   ActiveFireInfo,
   DifficultyLevel,
@@ -196,9 +197,10 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  const [rawGameData, rawMapIndex, rawAudioManifest, rawScenarioIndex] = dataResults;
+  const [loadedGameData, rawMapIndex, rawAudioManifest, rawScenarioIndex] = dataResults;
 
-  if (!isGameData(rawGameData)) throw new Error('Invalid game-data.json');
+  if (!isGameData(loadedGameData)) throw new Error('Invalid game-data.json');
+  const rawGameData = ensureSyntheticBuildingDefs(loadedGameData);
   if (!isMapIndex(rawMapIndex)) throw new Error('Invalid maps/index.json');
   if (!isAudioManifest(rawAudioManifest)) throw new Error('Invalid audio/manifest.json');
   if (!isScenarioIndex(rawScenarioIndex)) throw new Error('Invalid scenarios/index.json');
@@ -647,20 +649,23 @@ async function bootstrap(): Promise<void> {
     if (inspectedBuildingId !== null) {
       const sel = worldMirror.buildings.get(inspectedBuildingId);
       if (sel) {
+        const isForeign = sel.ownerId !== FACTIONS.PLAYER;
         const rInfo = getBuildingRadiusInfo(sel.buildingId, rawGameData);
-        const siblings = rInfo
-          ? collectSameTypeRangeCircles(
-              worldMirror.buildings,
-              sel.buildingId,
-              sel.ownerId,
-              sel.id,
-              rInfo.radius,
-              rInfo.color,
-            )
-          : [];
+        const showRadius = !isForeign || sel.buildingId === BUILDINGS.WOODEN_TOWER;
+        const siblings =
+          !isForeign && rInfo
+            ? collectSameTypeRangeCircles(
+                worldMirror.buildings,
+                sel.buildingId,
+                sel.ownerId,
+                sel.id,
+                rInfo.radius,
+                rInfo.color,
+              )
+            : [];
         buildPreview.updateSelectionAndSiblingRanges(
           sel,
-          rInfo ? { radius: rInfo.radius, color: rInfo.color } : null,
+          showRadius && rInfo ? { radius: rInfo.radius, color: rInfo.color } : null,
           siblings,
           camRot,
         );
