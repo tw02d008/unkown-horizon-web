@@ -33,7 +33,7 @@ export function createGravelPathBuildingDef(
     sizeX: 1,
     sizeY: 1,
     inhabitants: 0,
-    tooltipText: 'Befestigte Straße für schnellen Warentransport.',
+    tooltipText: 'Paved road for faster goods transport.',
     tier: TIER.SETTLERS,
     buildingCosts: { [RES.GOLD]: 15, [RES.BRICKS]: 1 },
     showStatusIcons: false,
