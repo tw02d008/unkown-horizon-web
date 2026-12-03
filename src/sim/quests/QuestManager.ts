@@ -9,11 +9,11 @@ import type {
 } from '../../shared/types';
 
 const MAX_CONCURRENT_QUESTS = 2;
-const INITIAL_SPAWN_DELAY_TICKS = TICK_RATE * 45;
-const NEXT_SPAWN_MIN_TICKS = TICK_RATE * 90;
-const NEXT_SPAWN_MAX_TICKS = TICK_RATE * 140;
-const OFFER_TTL_TICKS = TICK_RATE * 180;
-const ACTIVE_TTL_TICKS = TICK_RATE * 360;
+const INITIAL_SPAWN_DELAY_TICKS = TICK_RATE * 120;
+const NEXT_SPAWN_MIN_TICKS = TICK_RATE * 210;
+const NEXT_SPAWN_MAX_TICKS = TICK_RATE * 330;
+const OFFER_TTL_TICKS = TICK_RATE * 240;
+const ACTIVE_TTL_TICKS = TICK_RATE * 480;
 
 export interface QuestRewardPayload {
   readonly gold: number;

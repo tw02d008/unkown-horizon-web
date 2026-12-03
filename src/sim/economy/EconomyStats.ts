@@ -493,18 +493,18 @@ export function buildInspectorInfo(
 
     let delta = 0;
     if (eb.onFire) {
-      delta = -4;
+      delta = -5;
     } else if (eb.diseaseTicksRemaining > 0) {
-      delta = -3;
+      delta = -4;
     } else if (level === TIER.SAILORS) {
-      delta = hasFood && cov.community ? 4 : hasFood || cov.community ? 1 : -1;
-      if (cov.faith) delta += 1;
+      delta = hasFood && cov.community ? 2 : hasFood || cov.community ? 0 : -2;
+      if (hasFood && cov.community && cov.faith) delta += 1;
     } else if (level === TIER.PIONEERS) {
       let score = (hasFood ? 1 : 0) + (cov.community ? 1 : 0);
       if (cov.faith) score++;
       if (cov.education) score++;
       if (hasTextile) score++;
-      delta = hasFood && cov.community && score >= 3 ? 4 : score >= 2 ? 1 : -1;
+      delta = hasFood && cov.community && cov.faith && hasTextile ? 3 : hasFood && cov.community && score >= 3 ? 2 : score >= 2 ? 0 : -2;
     } else if (level === TIER.SETTLERS) {
       let score = (hasFood ? 1 : 0) + (cov.community ? 1 : 0) + (cov.faith ? 1 : 0);
       if (cov.education) score++;
@@ -513,7 +513,7 @@ export function buildInspectorInfo(
       if (hasSalt) score++;
       if (hasTobacco) score++;
       if (cov.doctor) score++;
-      delta = hasFood && cov.community && score >= 5 ? 4 : score >= 3 ? 1 : -1;
+      delta = hasFood && cov.community && score >= 6 ? 3 : hasFood && cov.community && score >= 4 ? 1 : -2;
     } else {
       let score =
         (hasFood ? 1 : 0) +
@@ -528,13 +528,15 @@ export function buildInspectorInfo(
       if (cov.hygiene) score++;
       if (hasConfectionery) score++;
       if (level >= TIER.ARISTOCRATS && cov.doctor) score++;
-      const minFull = level >= TIER.ARISTOCRATS ? 7 : 6;
-      delta = hasFood && cov.community && score >= minFull ? 4 : score >= 4 ? 1 : -1;
+      const minFull = level >= TIER.ARISTOCRATS ? 8 : 7;
+      delta = hasFood && cov.community && score >= minFull ? 3 : hasFood && cov.community && score >= 5 ? 1 : -2;
     }
 
     const taxRate = inspectorOptions?.taxRate ?? 1.0;
     const taxMod = !eb.onFire && eb.diseaseTicksRemaining <= 0 ? getTaxHappinessModifier(taxRate) : 0;
     delta += taxMod;
+    // Happiness ticks every 2 seconds -> convert to per-second rate for display
+    const deltaPerSec = round1(delta / 2);
 
     const needs: Array<{ label: string; satisfied: boolean; detail?: string }> = [
       {
@@ -559,7 +561,7 @@ export function buildInspectorInfo(
     ];
     if (taxMod !== 0) {
       needs.push({
-        label: taxMod > 0 ? `Steuern (+${taxMod}%/s)` : `Steuern (${taxMod}%/s)`,
+        label: taxMod > 0 ? `Steuern (+${round1(taxMod / 2)}%/s)` : `Steuern (${round1(taxMod / 2)}%/s)`,
         satisfied: taxMod > 0,
       });
     }
@@ -593,15 +595,15 @@ export function buildInspectorInfo(
     if (inspectorOptions?.upgradesLocked && level < TIER.ARISTOCRATS) {
       upgradeHint = '🔒 Aufstiege aktuell im Wirtschafts-Panel gesperrt.';
     } else if (level === TIER.SAILORS) {
-      upgradeHint = `Aufstieg zu Pioniere: ab 80 % Zufriedenheit + 3 Bretter (Lager: ${boards}).`;
+      upgradeHint = `Aufstieg zu Pioniere: ab 80 % + Nahrung & Gemeinschaft + 3 Bretter (Lager: ${boards}).`;
     } else if (level === TIER.PIONEERS) {
-      upgradeHint = `Aufstieg zu Siedler: ab 80 % + Glaube/Schule/Textilien + 2 Bretter (${boards}), 2 Ziegel (${bricks}).`;
+      upgradeHint = `Aufstieg zu Siedler: ab 80 % + Glaube (Pavillon) & Textilien + 3 Bretter (${boards}), 3 Ziegel (${bricks}).`;
     } else if (level === TIER.SETTLERS) {
-      upgradeHint = `Aufstieg zu Bürger: ab 80 % + Schule + Taverne/Salz/Tabak + 2 Bretter (${boards}), 2 Ziegel (${bricks}).`;
+      upgradeHint = `Aufstieg zu Bürger: ab 80 % + Dorfschule, Textilien & Salz/Tabak + 3 Bretter (${boards}), 4 Ziegel (${bricks}).`;
     } else if (level === TIER.CITIZENS) {
-      upgradeHint = `Aufstieg zu Kaufleute: ab 80 % + Badehaus + Luxusgut + 1 Brett (${boards}), 2 Ziegel (${bricks}).`;
+      upgradeHint = `Aufstieg zu Kaufleute: ab 80 % + Badehaus, Dorfschule & Gewürz (od. Salz+Tabak) + 3 B (${boards}), 5 Z (${bricks}).`;
     } else if (level === TIER.MERCHANTS) {
-      upgradeHint = `Aufstieg zu Aristokraten: ab 80 % + Schule, Badehaus, Arzt + Gewürz/Süßwaren + 2 B, 3 Z.`;
+      upgradeHint = `Aufstieg zu Aristokraten: ab 80 % + Schule, Badehaus, Arzt & Süßwaren + 4 B (${boards}), 6 Z (${bricks}).`;
     }
 
     const tierDef = gameData.tiers[level];
@@ -609,7 +611,7 @@ export function buildInspectorInfo(
       tierDef && !eb.onFire ? Math.round(tierDef.taxIncome * eb.inhabitants * taxRate) * 2 : 0;
 
     residentialDetails = {
-      happinessDeltaPerSec: delta,
+      happinessDeltaPerSec: deltaPerSec,
       hasRoad,
       maxInhabitants: tierDef?.inhabitantsMax ?? eb.inhabitants,
       needs,

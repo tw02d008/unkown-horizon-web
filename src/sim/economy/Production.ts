@@ -124,7 +124,9 @@ export interface ServiceCoverage {
 const MONTH_TICKS = 30 * TICK_RATE;
 const FOOD_DURATION_TICKS = 60 * TICK_RATE;
 const GOOD_DURATION_TICKS = 120 * TICK_RATE;
-const HAPPINESS_CHECK_TICKS = TICK_RATE;
+const HAPPINESS_CHECK_TICKS = TICK_RATE * 2;
+const IMMIGRATION_CHECK_TICKS = TICK_RATE * 6;
+const UPGRADE_RESET_HAPPINESS = 52;
 const EMIGRATION_HAPPINESS_THRESHOLD = 25;
 
 export const SERVICE_BUILDINGS = new Set<number>([
@@ -185,6 +187,10 @@ export function createEconomyBuilding(
           ...baseStorage,
           slotSizes: {
             ...(baseStorage.slotSizes ?? {}),
+            [RES.FOOD]: baseStorage.slotSizes?.[RES.FOOD] ?? 4,
+            [RES.TEXTILE]: baseStorage.slotSizes?.[RES.TEXTILE] ?? 4,
+            [RES.SALT]: baseStorage.slotSizes?.[RES.SALT] ?? 4,
+            [RES.TOBACCO_PRODUCTS]: baseStorage.slotSizes?.[RES.TOBACCO_PRODUCTS] ?? 4,
             [RES.CONDIMENTS]: baseStorage.slotSizes?.[RES.CONDIMENTS] ?? 4,
             [RES.CONFECTIONERY]: baseStorage.slotSizes?.[RES.CONFECTIONERY] ?? 4,
           },
@@ -479,18 +485,18 @@ function stepResidentialBuilding(
 
     let delta = 0;
     if (eb.onFire) {
-      delta = -4;
+      delta = -5;
     } else if (eb.diseaseTicksRemaining > 0) {
-      delta = -3;
+      delta = -4;
     } else if (level === TIER.SAILORS) {
-      delta = hasFood && cov.community ? 4 : hasFood || cov.community ? 1 : -1;
-      if (cov.faith) delta += 1;
+      delta = hasFood && cov.community ? 2 : hasFood || cov.community ? 0 : -2;
+      if (hasFood && cov.community && cov.faith) delta += 1;
     } else if (level === TIER.PIONEERS) {
       let score = (hasFood ? 1 : 0) + (cov.community ? 1 : 0);
       if (cov.faith) score++;
       if (cov.education) score++;
       if (hasTextile) score++;
-      delta = hasFood && cov.community && score >= 3 ? 4 : score >= 2 ? 1 : -1;
+      delta = hasFood && cov.community && cov.faith && hasTextile ? 3 : hasFood && cov.community && score >= 3 ? 2 : score >= 2 ? 0 : -2;
     } else if (level === TIER.SETTLERS) {
       let score = (hasFood ? 1 : 0) + (cov.community ? 1 : 0) + (cov.faith ? 1 : 0);
       if (cov.education) score++;
@@ -499,7 +505,7 @@ function stepResidentialBuilding(
       if (hasSalt) score++;
       if (hasTobacco) score++;
       if (cov.doctor) score++;
-      delta = hasFood && cov.community && score >= 5 ? 4 : score >= 3 ? 1 : -1;
+      delta = hasFood && cov.community && score >= 6 ? 3 : hasFood && cov.community && score >= 4 ? 1 : -2;
     } else {
       let score =
         (hasFood ? 1 : 0) +
@@ -514,8 +520,8 @@ function stepResidentialBuilding(
       if (cov.hygiene) score++;
       if (hasConfectionery) score++;
       if (level >= TIER.ARISTOCRATS && cov.doctor) score++;
-      const minFull = level >= TIER.ARISTOCRATS ? 7 : 6;
-      delta = hasFood && cov.community && score >= minFull ? 4 : score >= 4 ? 1 : -1;
+      const minFull = level >= TIER.ARISTOCRATS ? 8 : 7;
+      delta = hasFood && cov.community && score >= minFull ? 3 : hasFood && cov.community && score >= 5 ? 1 : -2;
     }
 
     if (!eb.onFire && eb.diseaseTicksRemaining <= 0) {
@@ -530,7 +536,8 @@ function stepResidentialBuilding(
       !eb.onFire &&
       eb.diseaseTicksRemaining <= 0 &&
       eb.happiness >= happyGrow &&
-      eb.inhabitants < tierDef.inhabitantsMax
+      eb.inhabitants < tierDef.inhabitantsMax &&
+      tick % IMMIGRATION_CHECK_TICKS === 0
     ) {
       eb.inhabitants++;
       changed = true;
@@ -552,54 +559,59 @@ function stepResidentialBuilding(
       eb.happiness >= happyUpgrade
     ) {
       let upgraded = false;
-      if (level === TIER.SAILORS && settlement.consume(RES.BOARDS, 3)) {
+      if (level === TIER.SAILORS && hasFood && cov.community && settlement.consume(RES.BOARDS, 3)) {
         upgraded = true;
       } else if (
         level === TIER.PIONEERS &&
-        (cov.faith || cov.education || hasTextile) &&
-        settlement.get(RES.BOARDS) >= 2 &&
-        settlement.get(RES.BRICKS) >= 2
+        cov.faith &&
+        hasTextile &&
+        settlement.get(RES.BOARDS) >= 3 &&
+        settlement.get(RES.BRICKS) >= 3
       ) {
-        settlement.consume(RES.BOARDS, 2);
-        settlement.consume(RES.BRICKS, 2);
+        settlement.consume(RES.BOARDS, 3);
+        settlement.consume(RES.BRICKS, 3);
         upgraded = true;
       } else if (
         level === TIER.SETTLERS &&
         cov.education &&
-        (cov.getTogether || hasSalt || hasTobacco) &&
-        settlement.get(RES.BOARDS) >= 2 &&
-        settlement.get(RES.BRICKS) >= 2
+        hasTextile &&
+        (hasSalt || hasTobacco) &&
+        settlement.get(RES.BOARDS) >= 3 &&
+        settlement.get(RES.BRICKS) >= 4
       ) {
-        settlement.consume(RES.BOARDS, 2);
-        settlement.consume(RES.BRICKS, 2);
+        settlement.consume(RES.BOARDS, 3);
+        settlement.consume(RES.BRICKS, 4);
         upgraded = true;
       } else if (
         level === TIER.CITIZENS &&
         cov.hygiene &&
-        (hasSalt || hasTobacco || hasTextile || cov.getTogether) &&
-        settlement.get(RES.BOARDS) >= 1 &&
-        settlement.get(RES.BRICKS) >= 2
+        cov.education &&
+        (hasCondiments || (hasSalt && hasTobacco)) &&
+        settlement.get(RES.BOARDS) >= 3 &&
+        settlement.get(RES.BRICKS) >= 5
       ) {
-        settlement.consume(RES.BOARDS, 1);
-        settlement.consume(RES.BRICKS, 2);
+        settlement.consume(RES.BOARDS, 3);
+        settlement.consume(RES.BRICKS, 5);
         upgraded = true;
       } else if (
         level === TIER.MERCHANTS &&
         cov.education &&
         cov.hygiene &&
         cov.doctor &&
-        (hasCondiments || hasConfectionery) &&
-        settlement.get(RES.BOARDS) >= 2 &&
-        settlement.get(RES.BRICKS) >= 3
+        hasConfectionery &&
+        settlement.get(RES.BOARDS) >= 4 &&
+        settlement.get(RES.BRICKS) >= 6
       ) {
-        settlement.consume(RES.BOARDS, 2);
-        settlement.consume(RES.BRICKS, 3);
+        settlement.consume(RES.BOARDS, 4);
+        settlement.consume(RES.BRICKS, 6);
         upgraded = true;
       }
 
       if (upgraded) {
         const nextLevel = level + 1;
         eb.instance.level = nextLevel;
+        // Reset happiness after advancing so each tier requires establishing its own supply chains
+        eb.happiness = UPGRADE_RESET_HAPPINESS;
         const nextSet = pickActionSetForTier(eb.def, nextLevel, prng);
         if (nextSet) eb.instance.actionSetId = nextSet;
         const nextTierDef = gameData.tiers[nextLevel];

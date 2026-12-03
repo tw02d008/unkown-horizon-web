@@ -828,5 +828,65 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     expect(domVictory?.isVictory).toBe(true);
     expect(domVictory?.stats.islandsConquered).toBe(1);
   });
+
+  it('Progression Pacing: resets happiness after tier-up and requires both Faith & Textiles + 3 Bricks for Settlers', () => {
+    const { gameData, mapData } = createTwoIslandFixtures();
+    gameData.buildings[BUILDINGS.PAVILION] = createDef(BUILDINGS.PAVILION, 'pavilion', {
+      sizeX: 2,
+      sizeY: 2,
+      radius: 10,
+      buildingCosts: { [RES.GOLD]: 50 },
+    });
+
+    const world = new SimWorld(909, mapData, gameData, false, null, false, {
+      difficulty: 'normal',
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'standard' },
+    });
+
+    expect(world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45).ok).toBe(true);
+    // Normal difficulty starts with <= 2 bricks so player must build Clay Pit + Brickyard for Settlers
+    expect(world.settlements.get(0)!.get(RES.BRICKS)).toBeLessThanOrEqual(2);
+
+    // Place a house & pavilion on clear tiles inside warehouse radius
+    let houseId = 0;
+    let pavPlaced = false;
+    for (let y = 7; y <= 14 && (!houseId || !pavPlaced); y += 2) {
+      for (let x = 7; x <= 14 && (!houseId || !pavPlaced); x += 2) {
+        if (!houseId) {
+          const r = world.placeBuilding(BUILDINGS.RESIDENTIAL, x, y, 45);
+          if (r.ok) houseId = r.diff.addedBuildings[0]!.id;
+        } else if (!pavPlaced) {
+          const r = world.placeBuilding(BUILDINGS.PAVILION, x, y, 45);
+          if (r.ok) pavPlaced = true;
+        }
+      }
+    }
+    expect(houseId).toBeGreaterThan(0);
+    expect(pavPlaced).toBe(true);
+
+    const eb = world.econBuildings.get(houseId)!;
+    eb.storage.add(RES.FOOD, 5);
+    eb.happiness = 85;
+
+    // 1. Sailors -> Pioneers resets happiness to 52 so no instant double-upgrade occurs
+    for (let i = 0; i < 32; i++) world.stepTick();
+    expect(eb.instance.level).toBe(TIER.PIONEERS);
+    expect(eb.happiness).toBeLessThanOrEqual(56);
+
+    // 2. Even at high happiness + plenty of bricks + Pavilion, Pioneers must NOT advance without Textiles
+    const inv = world.settlements.get(0)!;
+    inv.add(RES.BOARDS, 20);
+    inv.add(RES.BRICKS, 10);
+    eb.happiness = 95;
+    for (let i = 0; i < 64; i++) world.stepTick();
+    expect(eb.instance.level).toBe(TIER.PIONEERS);
+
+    // 3. Supplying Textiles alongside Pavilion & 3 Bricks unlocks Settlers cleanly
+    eb.storage.add(RES.TEXTILE, 4);
+    eb.happiness = 95;
+    for (let i = 0; i < 32; i++) world.stepTick();
+    expect(eb.instance.level).toBe(TIER.SETTLERS);
+    expect(eb.happiness).toBeLessThanOrEqual(56);
+  });
 });
 

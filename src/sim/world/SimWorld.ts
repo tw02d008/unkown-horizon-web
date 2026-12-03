@@ -120,7 +120,7 @@ const DIFFICULTY_PROFILES: Record<DifficultyLevel, DifficultyProfile> = {
     boardsCap: 24,
     toolsCap: 12,
     foodCap: 12,
-    bricksCap: 8,
+    bricksCap: 2,
     upkeepMultiplier: 1.0,
     consumptionMultiplier: 1.2,
   },
@@ -1755,7 +1755,7 @@ export class SimWorld {
       }
     }
 
-    const tierUnlocked = econChanged ? this.syncUnlockedTier() : false;
+    const tierUnlocked = econChanged || tick % TICK_RATE === 0 ? this.syncUnlockedTier() : false;
 
     const preStepFireIds = new Set<number>();
     const preStepPlagueIds = new Set<number>();
