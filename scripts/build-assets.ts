@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,8 @@ const GFX_DIR = path.join(ROOT, 'uh-original', 'content', 'gfx');
 const ATLAS_OUT_DIR = path.join(ROOT, 'public', 'assets', 'atlases');
 const MAX_ATLAS_DIM = 4096;
 const CLOUDFLARE_MAX_BYTES = 25 * 1024 * 1024;
+const FULL_RES_ONLY_CATEGORIES = new Set(['base', 'terrain']);
+const MOBILE_SCALE = 0.5;
 
 interface PackCategory {
   name: string;
@@ -197,6 +200,7 @@ function patchSpritesheetJson(
   rawJson: string,
   imageFileName: string,
   xmlOffsets: ReadonlyMap<string, { xOffset: number; yOffset: number }>,
+  mobileInfo?: { image: string; w: number; h: number },
 ): string {
   const parsed: unknown = JSON.parse(rawJson);
   if (!isRecord(parsed) || !isRecord(parsed['frames']) || !isRecord(parsed['meta'])) {
@@ -218,19 +222,30 @@ function patchSpritesheetJson(
   }
   parsed['meta']['image'] = imageFileName;
   parsed['meta']['scale'] = '1';
+  if (mobileInfo) {
+    parsed['meta']['mobileImage'] = mobileInfo.image;
+    parsed['meta']['mobileSize'] = { w: mobileInfo.w, h: mobileInfo.h };
+  }
   return JSON.stringify(parsed);
+}
+
+interface PackStats {
+  jsonFiles: string[];
+  desktopBytes: number;
+  mobileBytes: number;
 }
 
 async function packCategory(
   category: PackCategory,
   xmlParser: XMLParser,
   useRealEsrgan: boolean,
-): Promise<string[]> {
+  hash: ReturnType<typeof createHash>,
+): Promise<PackStats> {
   const entries: SpriteEntry[] = [];
   for (const relDir of category.dirs) {
     entries.push(...collectPngs(relDir, xmlParser, ASSET_SCALE));
   }
-  if (entries.length === 0) return [];
+  if (entries.length === 0) return { jsonFiles: [], desktopBytes: 0, mobileBytes: 0 };
 
   const xmlOffsets = new Map<string, { xOffset: number; yOffset: number }>();
   for (const e of entries) {
@@ -258,30 +273,64 @@ async function packCategory(
   };
   const outputs = await packAsync(images, options);
 
+  const generateMobile = !FULL_RES_ONLY_CATEGORIES.has(category.name);
   const jsonFiles: string[] = [];
-  const pngByBase = new Map<string, string>();
+  const imageByBase = new Map<string, string>();
+  const mobileByBase = new Map<string, { image: string; w: number; h: number }>();
+  let desktopBytes = 0;
+  let mobileBytes = 0;
+
   for (const item of outputs) {
     if (item.name.endsWith('.png')) {
       const base = item.name.slice(0, -4);
-      pngByBase.set(base, item.name);
-      const compressed = await sharp(item.buffer).png({ compressionLevel: 9 }).toBuffer();
-      if (compressed.byteLength > CLOUDFLARE_MAX_BYTES) {
-        throw new Error(`Atlas ${item.name} exceeds Cloudflare 25 MiB limit (${compressed.byteLength} bytes)`);
+      const webpName = `${base}.webp`;
+      imageByBase.set(base, webpName);
+
+      const srcImg = sharp(item.buffer);
+      const meta = await srcImg.metadata();
+      const origW = meta.width ?? 1;
+      const origH = meta.height ?? 1;
+
+      const webpBuf = await sharp(item.buffer)
+        .webp({ quality: 86, alphaQuality: 95, effort: 5 })
+        .toBuffer();
+      if (webpBuf.byteLength > CLOUDFLARE_MAX_BYTES) {
+        throw new Error(`Atlas ${webpName} exceeds Cloudflare 25 MiB limit (${webpBuf.byteLength} bytes)`);
       }
-      fs.writeFileSync(path.join(ATLAS_OUT_DIR, item.name), compressed);
+      fs.writeFileSync(path.join(ATLAS_OUT_DIR, webpName), webpBuf);
+      desktopBytes += webpBuf.byteLength;
+      hash.update(webpName).update(webpBuf);
+
+      if (generateMobile) {
+        const halfW = Math.max(1, Math.round(origW * MOBILE_SCALE));
+        const halfH = Math.max(1, Math.round(origH * MOBILE_SCALE));
+        const mobileName = `${base}@0.5x.webp`;
+        const mobileBuf = await sharp(item.buffer)
+          .resize(halfW, halfH, { kernel: sharp.kernel.lanczos3 })
+          .webp({ quality: 82, alphaQuality: 92, effort: 5 })
+          .toBuffer();
+        fs.writeFileSync(path.join(ATLAS_OUT_DIR, mobileName), mobileBuf);
+        mobileByBase.set(base, { image: mobileName, w: halfW, h: halfH });
+        mobileBytes += mobileBuf.byteLength;
+        hash.update(mobileName).update(mobileBuf);
+      } else {
+        mobileBytes += webpBuf.byteLength;
+      }
     }
   }
   for (const item of outputs) {
     if (item.name.endsWith('.json')) {
       const base = item.name.slice(0, -5);
-      const imageName = pngByBase.get(base) ?? `${base}.png`;
-      const patched = patchSpritesheetJson(item.buffer.toString('utf8'), imageName, xmlOffsets);
+      const imageName = imageByBase.get(base) ?? `${base}.webp`;
+      const mobileInfo = mobileByBase.get(base);
+      const patched = patchSpritesheetJson(item.buffer.toString('utf8'), imageName, xmlOffsets, mobileInfo);
       fs.writeFileSync(path.join(ATLAS_OUT_DIR, item.name), patched);
+      hash.update(item.name).update(patched);
       jsonFiles.push(`assets/atlases/${item.name}`);
     }
   }
   jsonFiles.sort();
-  return jsonFiles;
+  return { jsonFiles, desktopBytes, mobileBytes };
 }
 
 async function main(): Promise<void> {
@@ -296,21 +345,34 @@ async function main(): Promise<void> {
       : useRealEsrgan
         ? `${ASSET_SCALE}x (realesrgan-ncnn-vulkan + sharp fallback)`
         : `${ASSET_SCALE}x (sharp Lanczos3 + Unsharp Mask)`;
-  console.log(`[build:assets] Upscaling mode: ${modeLabel}, max atlas: ${MAX_ATLAS_DIM}x${MAX_ATLAS_DIM}`);
+  console.log(`[build:assets] Upscaling mode: ${modeLabel}, format: WebP (+0.5x mobile WebP), max atlas: ${MAX_ATLAS_DIM}x${MAX_ATLAS_DIM}`);
 
+  const contentHash = createHash('sha256');
   const categories: Record<string, string[]> = {};
+  let totalDesktopBytes = 0;
+  let totalMobileBytes = 0;
   for (const cat of CATEGORIES) {
     const start = Date.now();
-    const sheets = await packCategory(cat, xmlParser, useRealEsrgan);
-    categories[cat.name] = sheets;
-    console.log(`[build:assets] ${cat.name}: ${sheets.length} atlas page(s) in ${Date.now() - start}ms`);
+    const res = await packCategory(cat, xmlParser, useRealEsrgan, contentHash);
+    categories[cat.name] = res.jsonFiles;
+    totalDesktopBytes += res.desktopBytes;
+    totalMobileBytes += res.mobileBytes;
+    const mb = (res.desktopBytes / (1024 * 1024)).toFixed(2);
+    const mobMb = (res.mobileBytes / (1024 * 1024)).toFixed(2);
+    console.log(
+      `[build:assets] ${cat.name}: ${res.jsonFiles.length} page(s), ${mb} MB desktop / ${mobMb} MB mobile in ${Date.now() - start}ms`,
+    );
   }
 
+  const versionHash = contentHash.digest('hex').slice(0, 10);
   const manifest: AtlasManifest = {
-    version: '1.0.0',
+    version: `2.0.0-webp-${versionHash}`,
     categories,
   };
   fs.writeFileSync(path.join(ATLAS_OUT_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  console.log(
+    `[build:assets] Done! Manifest ${manifest.version} — Total: ${(totalDesktopBytes / (1024 * 1024)).toFixed(2)} MB desktop, ${(totalMobileBytes / (1024 * 1024)).toFixed(2)} MB mobile`,
+  );
 }
 
 main().catch((err: unknown) => {

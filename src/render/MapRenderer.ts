@@ -16,6 +16,7 @@ import { DepthSorter, type DepthSortable } from './iso/DepthSort';
 import {
   footprintScreenCenter,
   footprintToViewBounds,
+  getBuildingViewSpriteRotation,
   getViewSpriteRotation,
   gridToScreen,
   rotateGridToView,
@@ -447,7 +448,7 @@ export class MapRenderer {
       footprintToViewBounds(b.x, b.y, b.sizeX, b.sizeY, rot, ent);
       footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, rot, this.tempScreen);
 
-      const viewRot = getViewSpriteRotation(b.rotation, rot);
+      const viewRot = getBuildingViewSpriteRotation(b.rotation, rot);
       const tex = this.assets.resolveActionTexture(
         this.gameData.actionSetIndex,
         b.actionSetId,

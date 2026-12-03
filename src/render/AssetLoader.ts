@@ -1,5 +1,6 @@
 import { Assets, ImageSource, Spritesheet, type SpritesheetData, Texture } from 'pixi.js';
 import type { ActionSetMap, AnimSequence, AtlasManifest, TileSetMap } from '../shared/types';
+import { AssetCache } from './AssetCache';
 
 export interface AssetLoadProgress {
   readonly loaded: number;
@@ -7,6 +8,8 @@ export interface AssetLoadProgress {
   readonly category: string;
   readonly file: string;
   readonly bytesLoaded: number;
+  readonly cacheHits: number;
+  readonly fromCache: boolean;
   readonly phase: 'start' | 'done';
 }
 
@@ -22,6 +25,22 @@ export interface MemoryDetectEnv {
   readonly userAgent?: string;
   readonly maxTouchPoints?: number;
   readonly deviceMemory?: number;
+}
+
+export interface ExtendedSpritesheetMeta {
+  image?: string;
+  scale?: string;
+  size?: { w: number; h: number };
+  mobileImage?: string;
+  mobileSize?: { w: number; h: number };
+}
+
+export interface AtlasImageChoice {
+  readonly imageFile: string;
+  readonly preScaled: boolean;
+  readonly origW: number;
+  readonly origH: number;
+  readonly targetScale: number;
 }
 
 /**
@@ -100,6 +119,36 @@ export function detectAssetMemoryProfile(env?: MemoryDetectEnv): AssetMemoryProf
 }
 
 /**
+ * Resolves which atlas image file to fetch (pre-scaled `@0.5x.webp` on mobile when available,
+ * otherwise full-res `.webp` with optional client-side downscaling).
+ */
+export function resolveAtlasImageChoice(
+  raw: SpritesheetData,
+  useDownscale: boolean,
+  scale: number,
+): AtlasImageChoice {
+  const meta = (raw.meta ?? {}) as ExtendedSpritesheetMeta;
+  const origW = meta.size?.w ?? 0;
+  const origH = meta.size?.h ?? 0;
+  if (useDownscale && typeof meta.mobileImage === 'string' && meta.mobileImage.length > 0) {
+    return {
+      imageFile: meta.mobileImage,
+      preScaled: true,
+      origW,
+      origH,
+      targetScale: scale,
+    };
+  }
+  return {
+    imageFile: meta.image ?? '',
+    preScaled: false,
+    origW,
+    origH,
+    targetScale: useDownscale ? scale : 1,
+  };
+}
+
+/**
  * Produces a scaled copy of PixiJS `SpritesheetData` matching a downscaled atlas image.
  * Setting `meta.scale = String(resolution)` ensures PixiJS `Texture` keeps identical logical
  * world dimensions (`orig.width`, `orig.height`) and normalized UVs while using 75% less GPU RAM.
@@ -162,19 +211,45 @@ export function scaleSpritesheetData(
 }
 
 interface DecodedAtlasImage {
-  readonly resource: ImageBitmap | HTMLCanvasElement;
+  readonly resource: ImageBitmap | HTMLCanvasElement | HTMLImageElement;
   readonly origW: number;
   readonly origH: number;
   readonly width: number;
   readonly height: number;
 }
 
-async function decodeDownscaledImage(
+async function decodeAtlasBlob(
   blob: Blob,
   origWHint: number,
   origHHint: number,
   scale: number,
+  preScaled: boolean,
 ): Promise<DecodedAtlasImage> {
+  // Fast path: full-res or already pre-scaled @0.5x.webp on server -> zero client resizing!
+  if (preScaled || scale >= 0.99) {
+    if (typeof createImageBitmap === 'function') {
+      const bmp = await createImageBitmap(blob);
+      const origW = origWHint > 0 ? origWHint : preScaled ? Math.round(bmp.width / scale) : bmp.width;
+      const origH = origHHint > 0 ? origHHint : preScaled ? Math.round(bmp.height / scale) : bmp.height;
+      return { resource: bmp, origW, origH, width: bmp.width, height: bmp.height };
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to decode atlas image'));
+        el.src = objectUrl;
+      });
+      const origW = origWHint > 0 ? origWHint : preScaled ? Math.round(img.naturalWidth / scale) : img.naturalWidth;
+      const origH = origHHint > 0 ? origHHint : preScaled ? Math.round(img.naturalHeight / scale) : img.naturalHeight;
+      return { resource: img, origW, origH, width: img.naturalWidth, height: img.naturalHeight };
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  // Client-side downscale fallback (only used if a spritesheet has no pre-scaled mobileImage)
   const hintW = origWHint > 0 ? Math.max(1, Math.round(origWHint * scale)) : 0;
   const hintH = origHHint > 0 ? Math.max(1, Math.round(origHHint * scale)) : 0;
 
@@ -198,14 +273,10 @@ async function decodeDownscaledImage(
     const origW = origWHint > 0 ? origWHint : Math.round(bmp.width / scale);
     const origH = origHHint > 0 ? origHHint : Math.round(bmp.height / scale);
 
-    // If browser honored resizeWidth/resizeHeight natively, no temporary canvas needed!
     if (bmp.width <= expectedW + 1 && bmp.height <= expectedH + 1) {
       return { resource: bmp, origW, origH, width: bmp.width, height: bmp.height };
     }
 
-    // Fallback for older Safari versions that ignore resizeWidth: downscale on a short-lived
-    // canvas, immediately close the full-size bitmap, convert back to a compact ImageBitmap,
-    // and clear the canvas backing store so iOS's 384 MiB canvas cap is never accumulated.
     const canvas = document.createElement('canvas');
     canvas.width = expectedW;
     canvas.height = expectedH;
@@ -230,7 +301,6 @@ async function decodeDownscaledImage(
     }
   }
 
-  // Fallback without createImageBitmap
   const objectUrl = URL.createObjectURL(blob);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -257,27 +327,25 @@ async function decodeDownscaledImage(
   }
 }
 
-async function loadDownscaledSpritesheet(jsonUrl: string, scale: number): Promise<Spritesheet> {
-  const jsonRes = await fetch(jsonUrl);
-  if (!jsonRes.ok) throw new Error(`HTTP ${jsonRes.status} loading ${jsonUrl}`);
-  const rawData = (await jsonRes.json()) as SpritesheetData;
+async function loadCachedSpritesheet(
+  jsonUrl: string,
+  cache: AssetCache,
+  useDownscale: boolean,
+  scale: number,
+): Promise<{ sheet: Spritesheet; fromCache: boolean }> {
+  const { data: rawData, fromCache: jsonFromCache } = await cache.fetchJson<SpritesheetData>(jsonUrl);
 
   const slashIdx = jsonUrl.lastIndexOf('/');
   const dir = slashIdx >= 0 ? jsonUrl.slice(0, slashIdx + 1) : '';
-  const imageFile = rawData.meta?.image ?? '';
-  const imageUrl = `${dir}${imageFile}`;
+  const choice = resolveAtlasImageChoice(rawData, useDownscale, scale);
+  const imageUrl = `${dir}${choice.imageFile}`;
 
-  const imgRes = await fetch(imageUrl);
-  if (!imgRes.ok) throw new Error(`HTTP ${imgRes.status} loading ${imageUrl}`);
-  const blob = await imgRes.blob();
-
-  const origWHint = rawData.meta?.size?.w ?? 0;
-  const origHHint = rawData.meta?.size?.h ?? 0;
-  const decoded = await decodeDownscaledImage(blob, origWHint, origHHint, scale);
+  const { blob, fromCache: imgFromCache } = await cache.fetchBlob(imageUrl);
+  const decoded = await decodeAtlasBlob(blob, choice.origW, choice.origH, choice.targetScale, choice.preScaled);
   const actualResolution = decoded.width / Math.max(1, decoded.origW);
-  const effectiveScale = actualResolution < 0.99 ? scale : 1;
+  const effectiveScale = actualResolution < 0.99 ? actualResolution : 1;
 
-  const scaledData =
+  const sheetData =
     effectiveScale < 0.99
       ? scaleSpritesheetData(rawData, decoded.width, decoded.height, decoded.origW, decoded.origH, effectiveScale)
       : rawData;
@@ -289,24 +357,9 @@ async function loadDownscaledSpritesheet(jsonUrl: string, scale: number): Promis
     alphaMode: 'premultiply-alpha-on-upload',
   });
   const baseTex = new Texture({ source });
-  const sheet = new Spritesheet(baseTex, scaledData);
+  const sheet = new Spritesheet(baseTex, sheetData);
   await sheet.parse();
-  return sheet;
-}
-
-function measureResourceBytes(): number {
-  if (typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function') {
-    return 0;
-  }
-  const entries = performance.getEntriesByType('resource') as PerformanceResourceTiming[];
-  let total = 0;
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i];
-    if (!e) continue;
-    const size = e.transferSize > 0 ? e.transferSize : e.encodedBodySize > 0 ? e.encodedBodySize : e.decodedBodySize;
-    if (size > 0) total += size;
-  }
-  return total;
+  return { sheet, fromCache: jsonFromCache && imgFromCache };
 }
 
 function yieldMacroTask(): Promise<void> {
@@ -333,11 +386,12 @@ export function resolveClosestAngleKey(availableAngles: readonly number[], targe
 }
 
 /**
- * Loads categorized PixiJS v8 Spritesheet atlases with real-time per-file progress reporting,
- * mobile/iOS low-memory downscaling, lazy tier loading, and fast frame lookup.
+ * Loads categorized PixiJS v8 Spritesheet atlases with persistent Cache Storage API caching,
+ * WebP + pre-scaled mobile `@0.5x.webp` support, lazy tier loading, and real-time progress reporting.
  */
 export class AssetLoader {
   readonly memoryProfile: AssetMemoryProfile;
+  readonly assetCache: AssetCache;
   private readonly textures = new Map<string, Texture>();
   private readonly loadedCategories = new Set<string>();
   private readonly pendingCategories = new Map<string, Promise<void>>();
@@ -346,8 +400,9 @@ export class AssetLoader {
   private onCategoryLoadedCb: ((category: string) => void) | null = null;
   private serialChain: Promise<void> = Promise.resolve();
 
-  constructor(memoryProfile?: AssetMemoryProfile) {
+  constructor(memoryProfile?: AssetMemoryProfile, assetCache?: AssetCache) {
     this.memoryProfile = memoryProfile ?? detectAssetMemoryProfile();
+    this.assetCache = assetCache ?? new AssetCache();
   }
 
   static getCategoryForFrameKey(frameKey: string): string | null {
@@ -388,20 +443,19 @@ export class AssetLoader {
     return this.loadedCategories.has(category);
   }
 
-  private async loadSingleAtlas(category: string, url: string): Promise<Spritesheet> {
+  private async loadSingleAtlas(category: string, url: string): Promise<{ sheet: Spritesheet; fromCache: boolean }> {
     const useDownscale =
       this.memoryProfile.lowMemory &&
       this.memoryProfile.spriteTextureScale < 0.99 &&
       !FULL_RES_CATEGORIES.has(category);
 
-    if (useDownscale) {
-      try {
-        return await loadDownscaledSpritesheet(url, this.memoryProfile.spriteTextureScale);
-      } catch (err) {
-        console.warn(`[AssetLoader] Downscaled load failed for ${url}, falling back:`, err);
-      }
+    try {
+      return await loadCachedSpritesheet(url, this.assetCache, useDownscale, this.memoryProfile.spriteTextureScale);
+    } catch (err) {
+      console.warn(`[AssetLoader] Cached load failed for ${url}, falling back to Pixi Assets.load:`, err);
+      const sheet = await Assets.load<Spritesheet>(url);
+      return { sheet, fromCache: false };
     }
-    return Assets.load<Spritesheet>(url);
   }
 
   async loadCategories(
@@ -437,27 +491,33 @@ export class AssetLoader {
       while (cursor < queue.length) {
         const item = queue[cursor++];
         if (!item) break;
+        const startStats = this.assetCache.getStats();
         onProgress?.({
           loaded,
           total,
           category: item.category,
           file: item.file,
-          bytesLoaded: measureResourceBytes(),
+          bytesLoaded: startStats.networkBytes,
+          cacheHits: startStats.cacheHits,
+          fromCache: false,
           phase: 'start',
         });
-        const sheet = await this.loadSingleAtlas(item.category, item.url);
+        const { sheet, fromCache } = await this.loadSingleAtlas(item.category, item.url);
         if (sheet?.textures) {
           for (const [frameName, tex] of Object.entries(sheet.textures)) {
             this.textures.set(frameName, tex);
           }
         }
         loaded++;
+        const doneStats = this.assetCache.getStats();
         onProgress?.({
           loaded,
           total,
           category: item.category,
           file: item.file,
-          bytesLoaded: measureResourceBytes(),
+          bytesLoaded: doneStats.networkBytes,
+          cacheHits: doneStats.cacheHits,
+          fromCache,
           phase: 'done',
         });
         // Give mobile browsers a turn to release transient decode buffers and repaint the bar

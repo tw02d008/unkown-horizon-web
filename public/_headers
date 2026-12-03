@@ -7,5 +7,20 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+/assets/atlases/manifest.json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/audio/manifest.json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/maps/index.json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/scenarios/index.json
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/game-data.json
+  Cache-Control: public, max-age=0, must-revalidate
+
 /index.html
   Cache-Control: public, max-age=0, must-revalidate

@@ -30,10 +30,17 @@ export class LoadingOverlay {
     if (this.detailEl && detail !== undefined) this.detailEl.textContent = detail;
   }
 
-  setTransferStats(loadedCount: number, totalCount: number, bytesLoaded: number): void {
+  setTransferStats(loadedCount: number, totalCount: number, networkBytesLoaded: number, cacheHits = 0): void {
     if (!this.statsEl) return;
-    const sizeText = bytesLoaded > 0 ? ` · ${formatBytes(bytesLoaded)} geladen` : '';
-    this.statsEl.textContent = `${loadedCount} / ${totalCount} Assets${sizeText}`;
+    let suffix = '';
+    if (networkBytesLoaded > 0 && cacheHits > 0) {
+      suffix = ` · ${formatBytes(networkBytesLoaded)} geladen · ⚡ ${cacheHits} aus Cache`;
+    } else if (networkBytesLoaded > 0) {
+      suffix = ` · ${formatBytes(networkBytesLoaded)} geladen`;
+    } else if (cacheHits > 0) {
+      suffix = ` · ⚡ Aus lokalem Cache (0 KB Download)`;
+    }
+    this.statsEl.textContent = `${loadedCount} / ${totalCount} Assets${suffix}`;
   }
 
   setStage(stage: LoadStageId, status: LoadStageStatus): void {

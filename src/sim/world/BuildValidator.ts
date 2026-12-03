@@ -30,6 +30,7 @@ function chooseCoastRotation(
   gy: number,
   sizeX: number,
   sizeY: number,
+  requestedRotation?: number,
 ): number {
   let northCoast = 0;
   let westCoast = 0;
@@ -42,6 +43,14 @@ function chooseCoastRotation(
   for (let y = 0; y < sizeY; y++) {
     if (grid.isCoastline(gx, gy + y)) westCoast++;
     if (grid.isCoastline(gx + sizeX - 1, gy + y)) eastCoast++;
+  }
+
+  // For non-square coastal structures, preserve the footprint axis parity (45/225 vs 135/315)
+  if (sizeX !== sizeY && requestedRotation !== undefined) {
+    if (requestedRotation === 135 || requestedRotation === 315) {
+      return eastCoast > westCoast ? 315 : 135;
+    }
+    return southCoast > northCoast ? 225 : 45;
   }
 
   let bestRot = 45;
@@ -340,7 +349,7 @@ export function validateBuildingPlacement(
 
   const isRoad = buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH;
   const finalRotation = isCoastBuilding
-    ? chooseCoastRotation(grid, gx, gy, sizeX, sizeY)
+    ? chooseCoastRotation(grid, gx, gy, sizeX, sizeY, requestedRotation)
     : isRoad
       ? 315
       : requestedRotation;

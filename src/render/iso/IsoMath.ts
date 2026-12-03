@@ -33,6 +33,19 @@ export function getViewSpriteRotation(worldRotation: number, camRotation: Camera
 }
 
 /**
+ * Converts a building's world-space rotation (`45 | 135 | 225 | 315`) into the view-space
+ * FIFE sprite rotation, compensating for the 90-degree axis offset between Unknown Horizons'
+ * FIFE grid (+x = NE) and IsoMath (+x = SE) so non-square footprints (e.g. 4x2 brickyard)
+ * align flush with their sprites in every building and camera orientation.
+ */
+export function getBuildingViewSpriteRotation(
+  worldRotation: number,
+  camRotation: CameraRotation,
+): number {
+  return getViewSpriteRotation((worldRotation + 270) % 360, camRotation);
+}
+
+/**
  * Rotates grid coordinates `(gx, gy)` around the origin according to camera orientation
  * and writes into `out` without allocating.
  */

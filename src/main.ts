@@ -36,6 +36,7 @@ import type {
   WarehouseInfo,
 } from './shared/types';
 import { stepCameraRotation, type IsoPoint } from './render/iso/IsoMath';
+import { AssetCache } from './render/AssetCache';
 import {
   AssetLoader,
   CORE_ATLAS_CATEGORIES,
@@ -86,15 +87,28 @@ import {
 
 const WORLD_SEED = 1602;
 const AUTO_SAVE_INTERVAL_TICKS = 16 * 180; // every 3 minutes of gameplay
+const assetCache = new AssetCache();
 
 function isRoadBuildingId(buildingId: number): boolean {
   return buildingId === BUILDINGS.TRAIL || buildingId === BUILDINGS.GRAVEL_PATH;
 }
 
 async function fetchJson(url: string): Promise<unknown> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} loading ${url}`);
-  return res.json() as Promise<unknown>;
+  const { data } = await assetCache.fetchJson<unknown>(url);
+  return data;
+}
+
+async function fetchManifestFresh(url: string): Promise<unknown> {
+  try {
+    const res = await fetch(url, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} loading ${url}`);
+    return res.json() as Promise<unknown>;
+  } catch (err) {
+    // Offline fallback: try cached copy if network is temporarily unavailable
+    return fetchJson(url).catch(() => {
+      throw err;
+    });
+  }
 }
 
 async function loadMapByEntry(entry: MapIndexEntry): Promise<MapData> {
@@ -153,46 +167,51 @@ async function bootstrap(): Promise<void> {
 
   loadingOverlay.setStage('engine', 'done');
   loadingOverlay.setStage('data', 'active');
-  loadingOverlay.setProgress(12, 'Lade Spieldaten & Manifeste…', 'game-data.json, Karten, Audio & Szenarien');
+  loadingOverlay.setProgress(10, 'Prüfe Asset-Version & lokalen Cache…', 'atlases/manifest.json');
   hud.setStatus('Lade Spieldaten, Audio & Textur-Atlanten...');
+
+  // 1. Fetch tiny atlas manifest first so persistent Cache Storage is keyed by exact content hash
+  const rawManifest = await fetchManifestFresh('./assets/atlases/manifest.json');
+  if (!isAtlasManifest(rawManifest)) throw new Error('Invalid atlases/manifest.json');
+  await assetCache.init(rawManifest.version);
 
   const dataFiles: ReadonlyArray<readonly [string, string]> = [
     ['./assets/game-data.json', 'Spieldaten (game-data.json)'],
     ['./assets/maps/index.json', 'Karten-Verzeichnis (maps/index.json)'],
-    ['./assets/atlases/manifest.json', 'Atlas-Manifest (atlases/manifest.json)'],
     ['./assets/audio/manifest.json', 'Audio-Manifest (audio/manifest.json)'],
     ['./assets/scenarios/index.json', 'Szenarien (scenarios/index.json)'],
   ];
-  let dataLoaded = 0;
+  let dataLoaded = 1;
+  const totalDataFiles = dataFiles.length + 1;
   const dataResults = await Promise.all(
     dataFiles.map(async ([url, label]) => {
-      loadingOverlay.pushLog(`⬇ ${label}`);
-      const json = await fetchJson(url);
+      const { data, fromCache } = await assetCache.fetchJson<unknown>(url);
       dataLoaded++;
-      const pct = 12 + (dataLoaded / dataFiles.length) * 14;
-      loadingOverlay.setProgress(pct, 'Lade Spieldaten & Manifeste…', `${label} geladen (${dataLoaded}/${dataFiles.length})`);
-      loadingOverlay.setTransferStats(dataLoaded, dataFiles.length, 0);
-      return json;
+      const stats = assetCache.getStats();
+      const pct = 12 + (dataLoaded / totalDataFiles) * 14;
+      loadingOverlay.pushLog(`${fromCache ? '⚡ Cache' : '⬇'} ${label}`);
+      loadingOverlay.setProgress(pct, 'Lade Spieldaten & Manifeste…', `${label} (${dataLoaded}/${totalDataFiles})`);
+      loadingOverlay.setTransferStats(dataLoaded, totalDataFiles, stats.networkBytes, stats.cacheHits);
+      return data;
     }),
   );
 
-  const [rawGameData, rawMapIndex, rawManifest, rawAudioManifest, rawScenarioIndex] = dataResults;
+  const [rawGameData, rawMapIndex, rawAudioManifest, rawScenarioIndex] = dataResults;
 
   if (!isGameData(rawGameData)) throw new Error('Invalid game-data.json');
   if (!isMapIndex(rawMapIndex)) throw new Error('Invalid maps/index.json');
-  if (!isAtlasManifest(rawManifest)) throw new Error('Invalid atlases/manifest.json');
   if (!isAudioManifest(rawAudioManifest)) throw new Error('Invalid audio/manifest.json');
   if (!isScenarioIndex(rawScenarioIndex)) throw new Error('Invalid scenarios/index.json');
   audio.setManifest(rawAudioManifest);
 
   loadingOverlay.setStage('data', 'done');
   loadingOverlay.setStage('atlases', 'active');
-  loadingOverlay.setProgress(26, 'Lade Basis-Atlanten…', 'Bereite Spritesheets vor');
+  loadingOverlay.setProgress(26, 'Lade Basis-Atlanten…', 'Bereite WebP-Spritesheets vor');
   if (memoryProfile.lowMemory) {
-    loadingOverlay.pushLog('📱 Mobil-Speichermodus aktiv (0,5× Texturen, On-Demand-Stufen)');
+    loadingOverlay.pushLog('📱 Mobil-Modus aktiv (kompakte 0,5× WebP-Atlanten & On-Demand-Stufen)');
   }
 
-  const assets = new AssetLoader(memoryProfile);
+  const assets = new AssetLoader(memoryProfile, assetCache);
   assets.setManifest(rawManifest);
   await assets.loadCategories(rawManifest, CORE_ATLAS_CATEGORIES, (p) => {
     const catLabel = getCategoryLabelDe(p.category);
@@ -203,9 +222,14 @@ async function bootstrap(): Promise<void> {
       `Lade Basis-Atlanten (${p.loaded}/${p.total})…`,
       `${catLabel} — ${p.file}`,
     );
-    loadingOverlay.setTransferStats(dataFiles.length + p.loaded, dataFiles.length + p.total, p.bytesLoaded);
+    loadingOverlay.setTransferStats(
+      totalDataFiles + p.loaded,
+      totalDataFiles + p.total,
+      p.bytesLoaded,
+      p.cacheHits,
+    );
     if (p.phase === 'done') {
-      loadingOverlay.pushLog(`✓ ${catLabel}: ${p.file}`);
+      loadingOverlay.pushLog(`${p.fromCache ? '⚡ Cache' : '✓'} ${catLabel}: ${p.file}`);
     }
   });
 

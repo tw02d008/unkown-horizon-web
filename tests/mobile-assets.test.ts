@@ -149,4 +149,94 @@ describe('Mobile / iOS Low-Memory Atlas Loader', () => {
     expect(getGermanDifficultyLabel('hard')).toBe('Schwer');
     expect(getGermanMapName('development')).toBe('Entwicklungs-Inselwelt');
   });
+
+  it('prefers pre-scaled @0.5x.webp mobileImage on low-memory devices and full-res .webp on desktop', async () => {
+    const { resolveAtlasImageChoice } = await import('../src/render/AssetLoader');
+    const sheetWithMobile = {
+      frames: {},
+      meta: {
+        image: 'buildings-sailors-0.webp',
+        mobileImage: 'buildings-sailors-0@0.5x.webp',
+        size: { w: 4096, h: 4096 },
+        scale: '1',
+      },
+    } as unknown as SpritesheetData;
+
+    const mobilePick = resolveAtlasImageChoice(sheetWithMobile, true, 0.5);
+    expect(mobilePick.imageFile).toBe('buildings-sailors-0@0.5x.webp');
+    expect(mobilePick.preScaled).toBe(true);
+
+    const desktopPick = resolveAtlasImageChoice(sheetWithMobile, false, 1);
+    expect(desktopPick.imageFile).toBe('buildings-sailors-0.webp');
+    expect(desktopPick.preScaled).toBe(false);
+
+    const legacySheet: SpritesheetData = {
+      frames: {},
+      meta: { image: 'legacy.png', size: { w: 2048, h: 2048 }, scale: '1' },
+    };
+    const fallbackPick = resolveAtlasImageChoice(legacySheet, true, 0.5);
+    expect(fallbackPick.imageFile).toBe('legacy.png');
+    expect(fallbackPick.preScaled).toBe(false);
+  });
+
+  it('caches assets persistently via Cache Storage API, serves repeat fetches with 0 network bytes, and prunes old versions', async () => {
+    const { ASSET_CACHE_PREFIX, AssetCache } = await import('../src/render/AssetCache');
+    const stores = new Map<string, Map<string, Response>>();
+    stores.set(`${ASSET_CACHE_PREFIX}old-version`, new Map());
+
+    const mockCaches = {
+      open: async (name: string) => {
+        let store = stores.get(name);
+        if (!store) {
+          store = new Map();
+          stores.set(name, store);
+        }
+        return {
+          match: async (req: string) => store!.get(req)?.clone(),
+          put: async (req: string, res: Response) => {
+            store!.set(req, res.clone());
+          },
+        } as unknown as Cache;
+      },
+      keys: async () => [...stores.keys()],
+      delete: async (name: string) => stores.delete(name),
+    };
+
+    let fetchCount = 0;
+    const origCaches = (globalThis as Record<string, unknown>)['caches'];
+    const origFetch = globalThis.fetch;
+    (globalThis as Record<string, unknown>)['caches'] = mockCaches;
+    globalThis.fetch = (async () => {
+      fetchCount++;
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'content-length': '11' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const cache = new AssetCache();
+      await cache.init('2.0.0-webp-abc123');
+      // Wait one microtask for async pruning of stale cache
+      await Promise.resolve();
+      expect(stores.has(`${ASSET_CACHE_PREFIX}old-version`)).toBe(false);
+
+      const first = await cache.fetchJson<{ ok: boolean }>('https://example.test/assets/test.json');
+      expect(first.fromCache).toBe(false);
+      expect(first.data.ok).toBe(true);
+      expect(fetchCount).toBe(1);
+      expect(cache.getStats().networkBytes).toBe(11);
+
+      const second = await cache.fetchJson<{ ok: boolean }>('https://example.test/assets/test.json');
+      expect(second.fromCache).toBe(true);
+      expect(second.data.ok).toBe(true);
+      expect(fetchCount).toBe(1);
+      expect(cache.getStats().cacheHits).toBe(1);
+      expect(cache.getStats().networkBytes).toBe(11);
+    } finally {
+      if (origCaches === undefined) delete (globalThis as Record<string, unknown>)['caches'];
+      else (globalThis as Record<string, unknown>)['caches'] = origCaches;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

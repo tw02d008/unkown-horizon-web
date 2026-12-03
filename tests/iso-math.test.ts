@@ -3,6 +3,7 @@ import { CAMERA_ROTATIONS, TILE_HALF_HEIGHT, TILE_HALF_WIDTH } from '../src/shar
 import {
   footprintScreenCenter,
   footprintToViewBounds,
+  getBuildingViewSpriteRotation,
   getViewSpriteRotation,
   gridToScreen,
   screenToGrid,
@@ -34,6 +35,18 @@ describe('IsoMath', () => {
     expect(getViewSpriteRotation(315, 45)).toBe(315);
     expect(getViewSpriteRotation(315, 135)).toBe(225);
     expect(getViewSpriteRotation(45, 135)).toBe(315);
+  });
+
+  it('compensates FIFE +90deg offset for building sprites so non-square footprints (e.g. 4x2 brickyard) match their frame', () => {
+    // At default camera (45deg), world rotation 45 (sizeX=4 along NW-SE) maps to FIFE view rotation 315
+    expect(getBuildingViewSpriteRotation(45, 45)).toBe(315);
+    // Rotating building 90deg via R (world rotation 135, sizeY=4 along SW-NE) maps to FIFE view rotation 45
+    expect(getBuildingViewSpriteRotation(135, 45)).toBe(45);
+    expect(getBuildingViewSpriteRotation(225, 45)).toBe(135);
+    expect(getBuildingViewSpriteRotation(315, 45)).toBe(225);
+    // Rotating camera 90deg (camRot=135) rotates the sprite view consistently by -90deg
+    expect(getBuildingViewSpriteRotation(45, 135)).toBe(225);
+    expect(getBuildingViewSpriteRotation(135, 135)).toBe(315);
   });
 
   it('keeps footprintScreenCenter aligned with rotated footprint bounds', () => {

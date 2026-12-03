@@ -3,7 +3,12 @@ import { ASSET_SCALE, BUILDINGS, FACTIONS, TIER, TILE_HALF_HEIGHT, TILE_HALF_WID
 import type { ActiveFireInfo, BuildingInstanceData, FlotsamView, GameData, GroundUnitSummary, ProjectileView, ShipSummary } from '../shared/types';
 import type { AssetLoader } from './AssetLoader';
 import type { InterpolatedProjectileSlot, InterpolatedUnitSlot } from './ViewSync';
-import { footprintScreenCenter, getViewSpriteRotation, gridToScreen, type IsoPoint } from './iso/IsoMath';
+import {
+  footprintScreenCenter,
+  getBuildingViewSpriteRotation,
+  gridToScreen,
+  type IsoPoint,
+} from './iso/IsoMath';
 
 export interface PreviewTileSpan {
   x: number;
@@ -383,7 +388,7 @@ export class BuildPreview {
       def?.actionsets[TIER.SAILORS]?.[0]?.setId ??
       (def ? Object.values(def.actionsets)[0]?.[0]?.setId : undefined);
     if (setId) {
-      const viewRot = getViewSpriteRotation(span.rotation, camRotation);
+      const viewRot = getBuildingViewSpriteRotation(span.rotation, camRotation);
       const tex = this.assets.resolveActionTexture(
         this.gameData.actionSetIndex,
         setId,
