@@ -26,7 +26,6 @@ const STORAGE_HUB_IDS = new Set<number>([
 
 const MAX_PICKUP_SAMPLES = 40;
 const TREE_REGROW_TICKS = 35 * TICK_RATE;
-const FORESTER_MAX_TREES_IN_RADIUS = 28;
 
 export interface CollectorStepCallbacks {
   readonly onFellTree?: (treeId: number) => void;
@@ -190,7 +189,7 @@ export class CollectorManager {
         }
         const hx = Math.floor(home.instance.x + home.instance.sizeX * 0.5);
         const hy = Math.floor(home.instance.y + home.instance.sizeY * 0.5);
-        const restTicks = unit.unitTypeId === UNITS.FORESTER_COLLECTOR ? 36 : 12;
+        const restTicks = unit.unitTypeId === UNITS.FORESTER_COLLECTOR ? 20 : 12;
         unit.resetIdle(hx, hy, restTicks);
       }
     }
@@ -222,7 +221,7 @@ export class CollectorManager {
   ): void {
     const id = this.nextUnitId++;
     const unit = new CollectorUnit(id, unitTypeId, homeBuildingId, x, y, capacity);
-    unit.waitTicksLeft = (id % 8) * 2;
+    unit.waitTicksLeft = unitTypeId === UNITS.FORESTER_COLLECTOR ? 4 : (id % 8) * 2;
     this.units.set(id, unit);
   }
 
@@ -301,20 +300,7 @@ export class CollectorManager {
     const hy = Math.floor(home.instance.y + home.instance.sizeY * 0.5);
     const islandId = grid.getIslandId(home.instance.x, home.instance.y);
     if (islandId < 0) {
-      unit.waitTicksLeft = 40;
-      return;
-    }
-
-    // Count existing trees & saplings in radius so forest stays lush without solid overcrowding
-    let treesInRadius = 0;
-    for (const candidate of econBuildings.values()) {
-      if (candidate.instance.buildingId !== BUILDINGS.TREE) continue;
-      if (distanceBetweenBuildings(home.instance, candidate.instance) <= radius + 0.5) {
-        treesInRadius++;
-      }
-    }
-    if (treesInRadius >= FORESTER_MAX_TREES_IN_RADIUS) {
-      unit.waitTicksLeft = 48;
+      unit.waitTicksLeft = 32;
       return;
     }
 
@@ -325,10 +311,16 @@ export class CollectorManager {
     const maxX = home.instance.x + home.instance.sizeX - 1 + radius;
     const nonce = ++this.plantDispatchNonce;
 
+    const dirs: ReadonlyArray<readonly [number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+
     let bestX = 0;
     let bestY = 0;
     let bestScore = -Infinity;
-    let openCount = 0;
 
     for (let ty = minY; ty <= maxY; ty++) {
       for (let tx = minX; tx <= maxX; tx++) {
@@ -345,19 +337,31 @@ export class CollectorManager {
         const key = `${tx},${ty}`;
         if (this.reservedPlantTiles.has(key)) continue;
 
-        // Avoid crowding enclosed town courtyards (skip tiles boxed in on 3+ sides)
-        let adjBlocked = 0;
-        if (grid.getBuildingIdAt(tx + 1, ty) > 0) adjBlocked++;
-        if (grid.getBuildingIdAt(tx - 1, ty) > 0) adjBlocked++;
-        if (grid.getBuildingIdAt(tx, ty + 1) > 0) adjBlocked++;
-        if (grid.getBuildingIdAt(tx, ty - 1) > 0) adjBlocked++;
-        if (adjBlocked >= 3) continue;
+        // Classify orthogonal neighbors: prioritize bare clearings & avoid enclosed town courtyards
+        let adjTrees = 0;
+        let adjOther = 0;
+        for (let d = 0; d < 4; d++) {
+          const dir = dirs[d]!;
+          const nx = tx + dir[0];
+          const ny = ty + dir[1];
+          const nid = grid.getBuildingIdAt(nx, ny);
+          if (nid > 0) {
+            const neb = econBuildings.get(nid);
+            if (neb && neb.instance.buildingId === BUILDINGS.TREE) {
+              adjTrees++;
+            } else {
+              adjOther++;
+            }
+          }
+        }
+        // Skip tiles completely surrounded by trees or boxed into buildings/roads
+        if (adjTrees >= 4 || adjOther >= 3) continue;
 
-        openCount++;
-        // Spread saplings naturally across the grove with deterministic variety
-        const hash = (Math.imul(tx * 73856093 ^ ty * 19349663 ^ (nonce + unit.id) * 83492791, 2654435761) >>> 0) % 1000;
+        const hash =
+          (Math.imul(tx * 73856093 ^ ty * 19349663 ^ (nonce + unit.id) * 83492791, 2654435761) >>> 0) % 1000;
         const dist = Math.sqrt(dSq);
-        const score = hash * 0.01 - Math.abs(dist - radius * 0.55) * 0.35 - adjBlocked * 2.5;
+        // Strongly favor bare clearings (adjTrees === 0) near the Forester so cleared spots refill first
+        const score = 20 - adjTrees * 7.5 - adjOther * 3.0 - dist * 0.6 + hash * 0.004;
         if (score > bestScore) {
           bestScore = score;
           bestX = tx;
@@ -366,14 +370,8 @@ export class CollectorManager {
       }
     }
 
-    if (openCount === 0 || bestScore === -Infinity) {
-      unit.waitTicksLeft = 48;
-      return;
-    }
-
-    // Keep natural balance (~42% tree density of available grove space)
-    if (treesInRadius >= Math.ceil((treesInRadius + openCount) * 0.45)) {
-      unit.waitTicksLeft = 48;
+    if (bestScore === -Infinity) {
+      unit.waitTicksLeft = 40;
       return;
     }
 

@@ -3176,7 +3176,7 @@ export class SimWorld {
       sizeY: 1,
       rotation: 45,
       actionSetId,
-      action: 'idle',
+      action: 'idle_full',
       level: TIER.NATURE,
       ownerId: NATURE_OWNER_ID,
       regrowing: true,

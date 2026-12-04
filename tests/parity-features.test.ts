@@ -368,7 +368,36 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     const ljInfo = world.inspectBuilding(ljId);
     expect(ljInfo?.productionDetails?.statusLabel).toContain('Förster');
 
-    // Place a Forester nearby and verify it dispatches a FORESTER_COLLECTOR, plants a sapling, and matures it
+    // Seed 35 existing trees on one side of the Forester radius (simulating a forest edge with an open clearing)
+    let seededTrees = 0;
+    for (let ty = 6; ty <= 18 && seededTrees < 35; ty++) {
+      for (let tx = 14; tx <= 18 && seededTrees < 35; tx++) {
+        if (world.grid.getBuildingIdAt(tx, ty) !== 0) continue;
+        if (!world.grid.isConstructible(tx, ty) || world.grid.isCoastline(tx, ty)) continue;
+        const tid = 8000 + seededTrees++;
+        const tInst = {
+          id: tid,
+          buildingId: BUILDINGS.TREE,
+          x: tx,
+          y: ty,
+          sizeX: 1,
+          sizeY: 1,
+          rotation: 45,
+          actionSetId: 'as_test',
+          action: 'idle_full',
+          level: TIER.NATURE,
+          ownerId: FACTIONS.NATURE,
+        };
+        world.buildings.set(tid, tInst);
+        world.grid.setBuildingFootprint(tx, ty, 1, 1, tid, false);
+        const tEb = createEconomyBuilding(tInst, gameData.buildings[BUILDINGS.TREE]!, gameData, false);
+        tEb.storage.add(RES.TREES, 1);
+        world.econBuildings.set(tid, tEb);
+      }
+    }
+    expect(seededTrees).toBeGreaterThanOrEqual(30);
+
+    // Place a Forester at the forest edge and verify it STILL dispatches a FORESTER_COLLECTOR and plants into the bare clearing
     expect(isPlayerBuildableId(BUILDINGS.FORESTER)).toBe(true);
     const forRes = world.placeBuilding(BUILDINGS.FORESTER, 12, 13, 45);
     expect(forRes.ok).toBe(true);
