@@ -48,6 +48,7 @@ const SKIP_BOTTLENECK_IDS = new Set<number>([
   BUILDINGS.LOOKOUT,
   BUILDINGS.SIGNAL_FIRE,
   BUILDINGS.BOAT_BUILDER,
+  BUILDINGS.FORESTER,
   BUILDINGS.TRAIL,
   BUILDINGS.GRAVEL_PATH,
   BUILDINGS.SETTLER_RUIN,
@@ -246,7 +247,8 @@ export function computeEconomyStats(
           inst.buildingId === BUILDINGS.PAVILION ||
           inst.buildingId === BUILDINGS.VILLAGE_SCHOOL ||
           inst.buildingId === BUILDINGS.TAVERN ||
-          inst.buildingId === BUILDINGS.PUBLIC_BATH);
+          inst.buildingId === BUILDINGS.PUBLIC_BATH ||
+          inst.buildingId === BUILDINGS.FORESTER);
       const rawHalfMin = active ? def.cost : def.costInactive;
       upkeepPerMin += Math.round(rawHalfMin * 2 * upkeepMultiplier);
     }
@@ -887,7 +889,25 @@ export function buildInspectorInfo(
         }
         if (missingResId !== undefined) {
           status = 'waiting_input';
-          statusLabel = `Wartet auf ${getGermanResourceName(missingResId, gameData)}`;
+          if (inst.buildingId === BUILDINGS.LUMBERJACK && missingResId === RES.TREES) {
+            const ljRad = Math.max(5, def.radius);
+            let matureTrees = 0;
+            for (const other of buildings.values()) {
+              if (
+                other.buildingId === BUILDINGS.TREE &&
+                !other.regrowing &&
+                distanceBetweenBuildings(inst, other) <= ljRad + 1.5
+              ) {
+                matureTrees++;
+              }
+            }
+            statusLabel =
+              matureTrees === 0
+                ? 'Keine ausgewachsenen Bäume im Radius — baue einen Förster!'
+                : 'Wartet auf Baumstämme vom Holzfäller';
+          } else {
+            statusLabel = `Wartet auf ${getGermanResourceName(missingResId, gameData)}`;
+          }
         }
       }
     }
@@ -976,7 +996,25 @@ export function buildInspectorInfo(
     : undefined;
 
   let serviceDetails: ServiceInspectorDetails | undefined;
-  if (rawRadius && rawRadius.kind === 'service' && !eb?.underConstruction) {
+  if (inst.buildingId === BUILDINGS.FORESTER && !eb?.underConstruction) {
+    const fRad = rawRadius?.radius ?? 7;
+    let matureTrees = 0;
+    let saplings = 0;
+    for (const other of buildings.values()) {
+      if (other.buildingId !== BUILDINGS.TREE) continue;
+      if (distanceBetweenBuildings(inst, other) <= fRad + 0.5) {
+        if (other.regrowing) saplings++;
+        else matureTrees++;
+      }
+    }
+    serviceDetails = {
+      coveredHouses: matureTrees,
+      radius: fRad,
+      note: eb?.paused
+        ? `⏸ Pausiert · Bestand im Radius ${fRad}: ${matureTrees} Bäume, ${saplings} Setzlinge.`
+        : `🌲 Bestand im Radius ${fRad}: ${matureTrees} Bäume, ${saplings} Setzlinge · Pflanzt automatisch nach.`,
+    };
+  } else if (rawRadius && rawRadius.kind === 'service' && !eb?.underConstruction) {
     let coveredHouses = 0;
     for (const other of buildings.values()) {
       if (

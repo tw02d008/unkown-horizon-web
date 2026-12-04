@@ -25,12 +25,20 @@ const STORAGE_HUB_IDS = new Set<number>([
 ]);
 
 const MAX_PICKUP_SAMPLES = 40;
-const TREE_REGROW_TICKS = 45 * TICK_RATE;
+const TREE_REGROW_TICKS = 35 * TICK_RATE;
+const FORESTER_MAX_TREES_IN_RADIUS = 28;
+
+export interface CollectorStepCallbacks {
+  readonly onFellTree?: (treeId: number) => void;
+  readonly onPlantTree?: (x: number, y: number, ownerId: number) => boolean;
+}
 
 export class CollectorManager {
   readonly units = new Map<number, CollectorUnit>();
   nextUnitId = 1;
   private readonly reservedTargets = new Set<number>();
+  private readonly reservedPlantTiles = new Set<string>();
+  private plantDispatchNonce = 0;
   private recentPickupWaitTicks: number[] = [];
   private completedPickups = 0;
 
@@ -45,6 +53,8 @@ export class CollectorManager {
       for (let i = 0; i < 2 + extraCarts; i++) this.spawnUnit(UNITS.STORAGE_COLLECTOR, inst.id, cx, cy, 8);
     } else if (inst.buildingId === BUILDINGS.LUMBERJACK) {
       this.spawnUnit(UNITS.LUMBERJACK_COLLECTOR, inst.id, cx, cy, 1);
+    } else if (inst.buildingId === BUILDINGS.FORESTER) {
+      this.spawnUnit(UNITS.FORESTER_COLLECTOR, inst.id, cx, cy, 1);
     } else if (inst.buildingId === BUILDINGS.RESIDENTIAL) {
       this.spawnUnit(UNITS.SETTLER_COLLECTOR, inst.id, cx, cy, 1);
     } else if (inst.buildingId === BUILDINGS.FARM) {
@@ -76,6 +86,9 @@ export class CollectorManager {
     for (const [uid, unit] of this.units) {
       if (unit.homeBuildingId === buildingId) {
         if (unit.targetBuildingId > 0) this.reservedTargets.delete(unit.targetBuildingId);
+        if (unit.unitTypeId === UNITS.FORESTER_COLLECTOR && (unit.targetTileX !== 0 || unit.targetTileY !== 0)) {
+          this.reservedPlantTiles.delete(`${unit.targetTileX},${unit.targetTileY}`);
+        }
         this.units.delete(uid);
       }
     }
@@ -84,6 +97,7 @@ export class CollectorManager {
   clear(): void {
     this.units.clear();
     this.reservedTargets.clear();
+    this.reservedPlantTiles.clear();
     this.recentPickupWaitTicks = [];
     this.completedPickups = 0;
     this.nextUnitId = 1;
@@ -108,10 +122,17 @@ export class CollectorManager {
       if (unit.state !== 'IDLE' && unit.targetBuildingId > 0 && unit.unitTypeId !== UNITS.SETTLER_COLLECTOR) {
         this.reservedTargets.add(unit.targetBuildingId);
       }
+      if (
+        unit.state !== 'IDLE' &&
+        unit.unitTypeId === UNITS.FORESTER_COLLECTOR &&
+        (unit.targetTileX !== 0 || unit.targetTileY !== 0)
+      ) {
+        this.reservedPlantTiles.add(`${unit.targetTileX},${unit.targetTileY}`);
+      }
     }
   }
 
-  /** Steps all collectors and returns `true` if `settlementInventory` or disasters changed. */
+  /** Steps all collectors and returns `true` if `settlementInventory`, trees, or disasters changed. */
   step(
     grid: WorldGrid,
     pathfinder: RoadPathfinder,
@@ -119,6 +140,7 @@ export class CollectorManager {
     settlement: SettlementInventory,
     enableTreeRegrowth = false,
     updatedOut?: BuildingInstanceData[],
+    callbacks?: CollectorStepCallbacks,
   ): boolean {
     let changed = false;
     const getRoadTier = (x: number, y: number): number => grid.getRoadTier(x, y);
@@ -139,7 +161,7 @@ export class CollectorManager {
       if (unit.state === 'WORK_AT_TARGET') {
         unit.workTicksLeft--;
         if (unit.workTicksLeft <= 0) {
-          if (this.finishWorkAtTarget(unit, home, econBuildings, settlement, enableTreeRegrowth, updatedOut)) {
+          if (this.finishWorkAtTarget(unit, home, econBuildings, settlement, enableTreeRegrowth, updatedOut, callbacks)) {
             changed = true;
           }
           unit.flipToReturnPath(getRoadTier);
@@ -149,7 +171,12 @@ export class CollectorManager {
 
       const moveResult = unit.advanceMovement(getRoadTier);
       if (moveResult === 'ARRIVED_TARGET') {
-        const workDuration = unit.unitTypeId === UNITS.LUMBERJACK_COLLECTOR || unit.unitTypeId === UNITS.DISASTER_RECOVERY_COLLECTOR ? 16 : 8;
+        const workDuration =
+          unit.unitTypeId === UNITS.FORESTER_COLLECTOR
+            ? 20
+            : unit.unitTypeId === UNITS.LUMBERJACK_COLLECTOR || unit.unitTypeId === UNITS.DISASTER_RECOVERY_COLLECTOR
+              ? 16
+              : 8;
         unit.startReturnHome(workDuration);
       } else if (moveResult === 'ARRIVED_HOME') {
         if (this.finishReturnHome(unit, home, settlement)) {
@@ -158,9 +185,13 @@ export class CollectorManager {
         if (unit.targetBuildingId > 0) {
           this.reservedTargets.delete(unit.targetBuildingId);
         }
+        if (unit.unitTypeId === UNITS.FORESTER_COLLECTOR && (unit.targetTileX !== 0 || unit.targetTileY !== 0)) {
+          this.reservedPlantTiles.delete(`${unit.targetTileX},${unit.targetTileY}`);
+        }
         const hx = Math.floor(home.instance.x + home.instance.sizeX * 0.5);
         const hy = Math.floor(home.instance.y + home.instance.sizeY * 0.5);
-        unit.resetIdle(hx, hy, 12);
+        const restTicks = unit.unitTypeId === UNITS.FORESTER_COLLECTOR ? 36 : 12;
+        unit.resetIdle(hx, hy, restTicks);
       }
     }
 
@@ -209,6 +240,8 @@ export class CollectorManager {
     }
     if (unit.unitTypeId === UNITS.LUMBERJACK_COLLECTOR) {
       this.dispatchLumberjack(unit, home, econBuildings);
+    } else if (unit.unitTypeId === UNITS.FORESTER_COLLECTOR) {
+      this.dispatchForester(unit, home, grid, econBuildings);
     } else if (unit.unitTypeId === UNITS.FIELD_COLLECTOR) {
       this.dispatchFieldCollector(unit, home, econBuildings);
     } else if (unit.unitTypeId === UNITS.STORAGE_COLLECTOR) {
@@ -255,6 +288,99 @@ export class CollectorManager {
     const hy = Math.floor(home.instance.y + home.instance.sizeY * 0.5);
     this.reservedTargets.add(bestTree.instance.id);
     unit.assignOutboundPath(bestTree.instance.id, buildStraightGridPath(hx, hy, bestTree.instance.x, bestTree.instance.y));
+  }
+
+  private dispatchForester(
+    unit: CollectorUnit,
+    home: EconomyBuilding,
+    grid: WorldGrid,
+    econBuildings: ReadonlyMap<number, EconomyBuilding>,
+  ): void {
+    const radius = Math.max(7, home.def.radius);
+    const hx = Math.floor(home.instance.x + home.instance.sizeX * 0.5);
+    const hy = Math.floor(home.instance.y + home.instance.sizeY * 0.5);
+    const islandId = grid.getIslandId(home.instance.x, home.instance.y);
+    if (islandId < 0) {
+      unit.waitTicksLeft = 40;
+      return;
+    }
+
+    // Count existing trees & saplings in radius so forest stays lush without solid overcrowding
+    let treesInRadius = 0;
+    for (const candidate of econBuildings.values()) {
+      if (candidate.instance.buildingId !== BUILDINGS.TREE) continue;
+      if (distanceBetweenBuildings(home.instance, candidate.instance) <= radius + 0.5) {
+        treesInRadius++;
+      }
+    }
+    if (treesInRadius >= FORESTER_MAX_TREES_IN_RADIUS) {
+      unit.waitTicksLeft = 48;
+      return;
+    }
+
+    const rSq = radius * radius;
+    const minY = home.instance.y - radius;
+    const maxY = home.instance.y + home.instance.sizeY - 1 + radius;
+    const minX = home.instance.x - radius;
+    const maxX = home.instance.x + home.instance.sizeX - 1 + radius;
+    const nonce = ++this.plantDispatchNonce;
+
+    let bestX = 0;
+    let bestY = 0;
+    let bestScore = -Infinity;
+    let openCount = 0;
+
+    for (let ty = minY; ty <= maxY; ty++) {
+      for (let tx = minX; tx <= maxX; tx++) {
+        if (grid.getIslandId(tx, ty) !== islandId) continue;
+        if (grid.getSettlementOwner(tx, ty) !== home.instance.ownerId) continue;
+        if (!grid.isConstructible(tx, ty) || grid.isCoastline(tx, ty)) continue;
+        if (grid.getBuildingIdAt(tx, ty) !== 0 || grid.isRoad(tx, ty)) continue;
+
+        const dx = tx - hx;
+        const dy = ty - hy;
+        const dSq = dx * dx + dy * dy;
+        if (dSq < 2 || dSq > rSq) continue;
+
+        const key = `${tx},${ty}`;
+        if (this.reservedPlantTiles.has(key)) continue;
+
+        // Avoid crowding enclosed town courtyards (skip tiles boxed in on 3+ sides)
+        let adjBlocked = 0;
+        if (grid.getBuildingIdAt(tx + 1, ty) > 0) adjBlocked++;
+        if (grid.getBuildingIdAt(tx - 1, ty) > 0) adjBlocked++;
+        if (grid.getBuildingIdAt(tx, ty + 1) > 0) adjBlocked++;
+        if (grid.getBuildingIdAt(tx, ty - 1) > 0) adjBlocked++;
+        if (adjBlocked >= 3) continue;
+
+        openCount++;
+        // Spread saplings naturally across the grove with deterministic variety
+        const hash = (Math.imul(tx * 73856093 ^ ty * 19349663 ^ (nonce + unit.id) * 83492791, 2654435761) >>> 0) % 1000;
+        const dist = Math.sqrt(dSq);
+        const score = hash * 0.01 - Math.abs(dist - radius * 0.55) * 0.35 - adjBlocked * 2.5;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = tx;
+          bestY = ty;
+        }
+      }
+    }
+
+    if (openCount === 0 || bestScore === -Infinity) {
+      unit.waitTicksLeft = 48;
+      return;
+    }
+
+    // Keep natural balance (~42% tree density of available grove space)
+    if (treesInRadius >= Math.ceil((treesInRadius + openCount) * 0.45)) {
+      unit.waitTicksLeft = 48;
+      return;
+    }
+
+    unit.targetTileX = bestX;
+    unit.targetTileY = bestY;
+    this.reservedPlantTiles.add(`${bestX},${bestY}`);
+    unit.assignOutboundPath(0, buildStraightGridPath(hx, hy, bestX, bestY));
   }
 
   private dispatchFieldCollector(
@@ -471,7 +597,20 @@ export class CollectorManager {
     settlement: SettlementInventory,
     enableTreeRegrowth = false,
     updatedOut?: BuildingInstanceData[],
+    callbacks?: CollectorStepCallbacks,
   ): boolean {
+    if (unit.unitTypeId === UNITS.FORESTER_COLLECTOR) {
+      const tx = unit.targetTileX;
+      const ty = unit.targetTileY;
+      this.reservedPlantTiles.delete(`${tx},${ty}`);
+      unit.targetTileX = 0;
+      unit.targetTileY = 0;
+      if (tx !== 0 || ty !== 0) {
+        return callbacks?.onPlantTree?.(tx, ty, home.instance.ownerId) ?? false;
+      }
+      return false;
+    }
+
     const target = econBuildings.get(unit.targetBuildingId);
     if (!target) return false;
 
@@ -480,8 +619,12 @@ export class CollectorManager {
       unit.carryResource = RES.TREES;
       unit.carryAmount = taken;
       if (enableTreeRegrowth && taken > 0 && target.instance.buildingId === BUILDINGS.TREE) {
-        const rem = (target.woodRemaining ?? 3) - 1;
+        const rem = (target.woodRemaining ?? 2) - 1;
         if (rem <= 0) {
+          if (callbacks?.onFellTree) {
+            callbacks.onFellTree(target.instance.id);
+            return true;
+          }
           target.woodRemaining = 0;
           target.regrowTicksLeft = TREE_REGROW_TICKS;
           target.instance.regrowing = true;

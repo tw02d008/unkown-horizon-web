@@ -34,6 +34,8 @@ export class CollectorUnit {
   requestedResId = 0;
 
   targetBuildingId = 0;
+  targetTileX = 0;
+  targetTileY = 0;
   workTicksLeft = 0;
   waitTicksLeft = 0;
 
@@ -122,6 +124,8 @@ export class CollectorUnit {
     this.state = 'IDLE';
     this.actionCode = UNIT_ACTION_CODE.IDLE;
     this.targetBuildingId = 0;
+    this.targetTileX = 0;
+    this.targetTileY = 0;
     this.carryResource = 0;
     this.carryAmount = 0;
     this.requestedResId = 0;
@@ -184,6 +188,9 @@ export class CollectorUnit {
       waitTicksLeft: this.waitTicksLeft,
       workTicksLeft: this.workTicksLeft,
       targetBuildingId: this.targetBuildingId,
+      ...(this.targetTileX !== 0 || this.targetTileY !== 0
+        ? { targetTileX: this.targetTileX, targetTileY: this.targetTileY }
+        : {}),
       carryResource: this.carryResource,
       carryAmount: this.carryAmount,
       requestedResId: this.requestedResId,
@@ -213,6 +220,8 @@ export class CollectorUnit {
     unit.waitTicksLeft = saved.waitTicksLeft;
     unit.workTicksLeft = saved.workTicksLeft;
     unit.targetBuildingId = saved.targetBuildingId;
+    unit.targetTileX = saved.targetTileX ?? 0;
+    unit.targetTileY = saved.targetTileY ?? 0;
     unit.carryResource = saved.carryResource;
     unit.carryAmount = saved.carryAmount;
     unit.requestedResId = saved.requestedResId;

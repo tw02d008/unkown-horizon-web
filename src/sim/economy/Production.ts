@@ -91,6 +91,7 @@ export function getConstructionDurationSeconds(buildingId: number, def?: Buildin
   if (
     buildingId === BUILDINGS.RESIDENTIAL ||
     buildingId === BUILDINGS.LUMBERJACK ||
+    buildingId === BUILDINGS.FORESTER ||
     buildingId === BUILDINGS.FISHER ||
     buildingId === BUILDINGS.HUNTER
   ) {
@@ -247,7 +248,7 @@ export function createEconomyBuilding(
     recentActiveTicks: 0,
     recentTotalTicks: 0,
     ...(depCap > 0 ? { depositMax: depCap, depositRemaining: depCap } : {}),
-    ...(bid === BUILDINGS.TREE ? { woodRemaining: 3, regrowTicksLeft: 0 } : {}),
+    ...(bid === BUILDINGS.TREE ? { woodRemaining: 2, regrowTicksLeft: 0 } : {}),
   };
 }
 
@@ -668,7 +669,7 @@ export function stepEconomyBuildings(
         eb.regrowTicksLeft--;
         if (eb.regrowTicksLeft <= 0) {
           eb.regrowTicksLeft = 0;
-          eb.woodRemaining = 3;
+          eb.woodRemaining = 2;
           eb.instance.regrowing = false;
           if (eb.storage.get(RES.TREES) < 1) {
             eb.storage.add(RES.TREES, 1);

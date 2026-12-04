@@ -1735,6 +1735,12 @@ export class SimWorld {
           inv,
           this.enableTreeRegrowth,
           this.tickUpdatedBuffer,
+          {
+            onFellTree: (treeId) => {
+              this.fellTreeInternal(treeId);
+            },
+            onPlantTree: (tx, ty) => this.plantSaplingAt(tx, ty),
+          },
         )
       ) {
         econChanged = true;
@@ -3129,6 +3135,62 @@ export class SimWorld {
     this.econBuildings.delete(id);
     this.collectors.onBuildingRemoved(id);
     diff.removedBuildingIds.push(id);
+  }
+
+  private fellTreeInternal(treeId: number): void {
+    const inst = this.buildings.get(treeId);
+    if (!inst || inst.buildingId !== BUILDINGS.TREE) return;
+    const diff: MutationDiff = {
+      addedBuildings: [],
+      updatedBuildings: this.tickUpdatedBuffer,
+      removedBuildingIds: this.tickRemovedBuffer,
+      claimedTiles: [],
+    };
+    this.removeBuildingInternal(treeId, diff);
+  }
+
+  private plantSaplingAt(tx: number, ty: number): boolean {
+    if (
+      !this.grid.inBounds(tx, ty) ||
+      !this.grid.isConstructible(tx, ty) ||
+      this.grid.isCoastline(tx, ty) ||
+      this.grid.getBuildingIdAt(tx, ty) !== 0 ||
+      this.grid.isRoad(tx, ty)
+    ) {
+      return false;
+    }
+    const treeDef = this.gameData.buildings[BUILDINGS.TREE];
+    if (!treeDef) return false;
+    const choices =
+      treeDef.actionsets[TIER.NATURE] ??
+      Object.values(treeDef.actionsets)[0] ??
+      [];
+    const actionSetId = pickWeightedActionSet(choices, this.loop.prng);
+    const id = this.nextInstanceId++;
+    const inst: BuildingInstanceData = {
+      id,
+      buildingId: BUILDINGS.TREE,
+      x: tx,
+      y: ty,
+      sizeX: 1,
+      sizeY: 1,
+      rotation: 45,
+      actionSetId,
+      action: 'idle',
+      level: TIER.NATURE,
+      ownerId: NATURE_OWNER_ID,
+      regrowing: true,
+    };
+    this.buildings.set(id, inst);
+    this.grid.setBuildingFootprint(tx, ty, 1, 1, id, false);
+    const eb = createEconomyBuilding(inst, treeDef, this.gameData, false);
+    eb.woodRemaining = 0;
+    eb.regrowTicksLeft = 35 * TICK_RATE;
+    const preTree = eb.storage.get(RES.TREES);
+    if (preTree > 0) eb.storage.remove(RES.TREES, preTree);
+    this.econBuildings.set(id, eb);
+    this.tickAddedBuffer.push({ ...inst });
+    return true;
   }
 
   private handleBuildingDestroyed(b: BuildingInstanceData): void {

@@ -47,6 +47,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
       { id: 'tool-trail', label: 'Weg', costHint: '5 G / Feld', tool: { kind: 'build', buildingId: BUILDINGS.TRAIL } },
       { id: 'tool-residential', label: 'Wohnhaus', costHint: '100 G · 2 B', tool: { kind: 'build', buildingId: BUILDINGS.RESIDENTIAL } },
       { id: 'tool-lumberjack', label: 'Holzfäller', costHint: '250 G · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.LUMBERJACK } },
+      { id: 'tool-forester', label: 'Förster', costHint: '150 G · 2 B · 1 W', tool: { kind: 'build', buildingId: BUILDINGS.FORESTER } },
       { id: 'tool-fisher', label: 'Fischer', costHint: '250 G · 3 B · 1 W', tool: { kind: 'build', buildingId: BUILDINGS.FISHER } },
       { id: 'tool-hunter', label: 'Jäger', costHint: '250 G · 3 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.HUNTER } },
       { id: 'tool-pavilion', label: 'Pavillon', costHint: '500 G · 5 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.PAVILION } },

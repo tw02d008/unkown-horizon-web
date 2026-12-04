@@ -813,7 +813,9 @@ async function bootstrap(): Promise<void> {
     if (tool.kind === 'build') {
       const reqTier = getRequiredBuildingTier(tool.buildingId, rawGameData);
       const neededCats = AssetLoader.getCategoriesForTier(reqTier);
-      if (neededCats.length > 0) {
+      if (tool.buildingId === BUILDINGS.FORESTER && !neededCats.includes('buildings-pioneers')) {
+        void assets.ensureCategories([...neededCats, 'buildings-pioneers']);
+      } else if (neededCats.length > 0) {
         void assets.ensureCategories(neededCats);
       }
     }

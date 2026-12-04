@@ -464,6 +464,7 @@ export class AiOpponent {
 
     countBuildingsByTypeOnIsland(ctx.buildings, ctx.grid, this.factionId, island.id, this.countsScratch);
     const lumberjacks = this.countsScratch[BUILDINGS.LUMBERJACK] ?? 0;
+    const foresters = this.countsScratch[BUILDINGS.FORESTER] ?? 0;
     const fishers = this.countsScratch[BUILDINGS.FISHER] ?? 0;
     const houses = this.countsScratch[BUILDINGS.RESIDENTIAL] ?? 0;
     const squares = this.countsScratch[BUILDINGS.MAIN_SQUARE] ?? 0;
@@ -567,6 +568,7 @@ export class AiOpponent {
 
     // Tier 0: Basic survival & growth
     if (lumberjacks < 2) consider(BUILDINGS.LUMBERJACK, 100 - lumberjacks * 35 + Math.max(0, 20 - boards) * 2);
+    if (lumberjacks >= 1 && foresters < 1) consider(BUILDINGS.FORESTER, 78);
     if (fishers < 2) consider(BUILDINGS.FISHER, 95 - fishers * 35 + Math.max(0, 20 - food) * 2);
     if (houses < maxHouses && food >= 5 && boards >= 4) consider(BUILDINGS.RESIDENTIAL, 86 - houses * 8);
     if (squares === 0 && houses >= 2) consider(BUILDINGS.MAIN_SQUARE, 80);
@@ -628,6 +630,16 @@ export class AiOpponent {
         )
       : undefined;
 
+    const aiLumberjack =
+      buildingId === BUILDINGS.FORESTER
+        ? [...ctx.buildings.values()].find(
+            (b) =>
+              b.ownerId === this.factionId &&
+              b.buildingId === BUILDINGS.LUMBERJACK &&
+              ctx.grid.getIslandId(b.x, b.y) === island.id,
+          )
+        : undefined;
+
     for (let y = island.minY; y <= island.maxY; y += step) {
       for (let x = island.minX; x <= island.maxX; x += step) {
         const chk = validateBuildingPlacement(
@@ -652,6 +664,11 @@ export class AiOpponent {
               score += 10;
             }
           }
+        }
+        if (aiLumberjack) {
+          const dLj = Math.hypot(x - aiLumberjack.x, y - aiLumberjack.y);
+          if (dLj > 8) continue;
+          score += 30 - Math.abs(dLj - 3.5) * 4;
         }
         if (aiFarm) {
           const dFarm = Math.hypot(x - aiFarm.x, y - aiFarm.y);

@@ -720,6 +720,8 @@ export interface SavedCollectorState {
   waitTicksLeft: number;
   workTicksLeft: number;
   targetBuildingId: number;
+  targetTileX?: number;
+  targetTileY?: number;
   carryResource: number;
   carryAmount: number;
   requestedResId: number;

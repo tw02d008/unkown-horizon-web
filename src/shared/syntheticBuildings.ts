@@ -1,5 +1,5 @@
-import { BUILDINGS, DEFAULT_ACTION_SET_WEIGHT, RES, TIER } from './constants';
-import type { ActionSetMap, BuildingDef, GameData } from './types';
+import { BUILDINGS, DEFAULT_ACTION_SET_WEIGHT, RES, TIER, UNITS } from './constants';
+import type { ActionSetMap, BuildingDef, GameData, UnitDef } from './types';
 
 /**
  * Builds the `BUILDINGS.GRAVEL_PATH` (`id = 43`, Pflasterstraße) definition.
@@ -53,22 +53,121 @@ export function createGravelPathBuildingDef(
 }
 
 /**
- * Ensures synthetic building definitions (currently `BUILDINGS.GRAVEL_PATH`) exist on a
- * loaded `GameData` object, even when reading an older cached `game-data.json`.
+ * Builds the `BUILDINGS.FORESTER` (`id = 78`, Förster) definition.
+ * Uses Unknown Horizons' pioneer wooden lodge (`as_lumberjack_barrack0`) as a distinct
+ * forest lodge sprite and dispatches a `UNITS.FORESTER_COLLECTOR` to plant new tree saplings.
+ */
+export function createForesterBuildingDef(
+  lumberjackDef?: BuildingDef,
+  actionSetIndex?: ActionSetMap,
+): BuildingDef {
+  const preferredSet =
+    actionSetIndex && actionSetIndex['as_lumberjack_barrack0']
+      ? 'as_lumberjack_barrack0'
+      : lumberjackDef?.actionsets[TIER.PIONEERS]?.[0]?.setId ||
+        lumberjackDef?.actionsets[TIER.SAILORS]?.[0]?.setId ||
+        'as_lumberjack_barrack0';
+
+  const choice = [{ setId: preferredSet, weight: DEFAULT_ACTION_SET_WEIGHT }];
+
+  return {
+    id: BUILDINGS.FORESTER,
+    key: 'forester',
+    name: 'Forester',
+    baseclass: 'production.ProductionBuilding',
+    radius: 7,
+    cost: 3,
+    costInactive: 0,
+    sizeX: 2,
+    sizeY: 2,
+    inhabitants: 1,
+    tooltipText: 'Plants new trees nearby to sustain lumberjacks.',
+    tier: TIER.SAILORS,
+    buildingCosts: { [RES.GOLD]: 150, [RES.BOARDS]: 2, [RES.TOOLS]: 1 },
+    showStatusIcons: true,
+    translucent: false,
+    health: 500,
+    storage: null,
+    productionLines: [],
+    collectors: { [UNITS.FORESTER_COLLECTOR]: 1 },
+    fieldBuilder: BUILDINGS.TREE,
+    depositResources: {},
+    actionsets: {
+      [TIER.SAILORS]: choice,
+      [TIER.PIONEERS]: choice,
+    },
+  };
+}
+
+/**
+ * Builds the `UNITS.FORESTER_COLLECTOR` (`id = 1000018`) unit definition using the core
+ * `as_farmer0` sprite set so foresters visibly walk out and plant saplings on open grass.
+ */
+export function createForesterUnitDef(
+  farmerDef?: UnitDef,
+  actionSetIndex?: ActionSetMap,
+): UnitDef {
+  const preferredSet =
+    actionSetIndex && actionSetIndex['as_farmer0']
+      ? 'as_farmer0'
+      : farmerDef?.actionsets[TIER.SAILORS]?.[0]?.setId || 'as_farmer0';
+
+  return {
+    id: UNITS.FORESTER_COLLECTOR,
+    key: 'forester_collector',
+    name: 'Forester',
+    baseclass: farmerDef?.baseclass || 'collectors.BuildingCollector',
+    radius: 7,
+    velocity: farmerDef?.velocity ?? 12,
+    health: 50,
+    storage: null,
+    actionsets: {
+      [TIER.SAILORS]: [{ setId: preferredSet, weight: DEFAULT_ACTION_SET_WEIGHT }],
+    },
+  };
+}
+
+/**
+ * Ensures synthetic building & unit definitions (`GRAVEL_PATH`, `FORESTER`, `FORESTER_COLLECTOR`)
+ * exist on a loaded `GameData` object, even when reading an older cached `game-data.json`.
  */
 export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
-  if (gameData.buildings[BUILDINGS.GRAVEL_PATH]) {
+  const needsGravel = !gameData.buildings[BUILDINGS.GRAVEL_PATH];
+  const needsForester = !gameData.buildings[BUILDINGS.FORESTER];
+  const needsForesterUnit = !gameData.units[UNITS.FORESTER_COLLECTOR];
+  if (!needsGravel && !needsForester && !needsForesterUnit) {
     return gameData;
   }
-  const gravelDef = createGravelPathBuildingDef(
-    gameData.buildings[BUILDINGS.TRAIL],
-    gameData.actionSetIndex,
-  );
+
+  const nextBuildings: Record<number, BuildingDef> = needsGravel || needsForester
+    ? { ...gameData.buildings }
+    : gameData.buildings;
+  if (needsGravel) {
+    nextBuildings[BUILDINGS.GRAVEL_PATH] = createGravelPathBuildingDef(
+      gameData.buildings[BUILDINGS.TRAIL],
+      gameData.actionSetIndex,
+    );
+  }
+  if (needsForester) {
+    nextBuildings[BUILDINGS.FORESTER] = createForesterBuildingDef(
+      gameData.buildings[BUILDINGS.LUMBERJACK],
+      gameData.actionSetIndex,
+    );
+  }
+
+  const nextUnits: Record<number, UnitDef> = needsForesterUnit
+    ? { ...gameData.units }
+    : gameData.units;
+  if (needsForesterUnit) {
+    nextUnits[UNITS.FORESTER_COLLECTOR] = createForesterUnitDef(
+      gameData.units[UNITS.FIELD_COLLECTOR],
+      gameData.actionSetIndex,
+    );
+  }
+
   return {
     ...gameData,
-    buildings: {
-      ...gameData.buildings,
-      [BUILDINGS.GRAVEL_PATH]: gravelDef,
-    },
+    buildings: nextBuildings,
+    units: nextUnits,
   };
 }

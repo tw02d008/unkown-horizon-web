@@ -2,8 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import yaml from 'js-yaml';
-import { BUILDINGS, DEFAULT_ACTION_SET_WEIGHT } from '../src/shared/constants.ts';
-import { createGravelPathBuildingDef } from '../src/shared/syntheticBuildings.ts';
+import { BUILDINGS, DEFAULT_ACTION_SET_WEIGHT, UNITS } from '../src/shared/constants.ts';
+import {
+  createForesterBuildingDef,
+  createForesterUnitDef,
+  createGravelPathBuildingDef,
+} from '../src/shared/syntheticBuildings.ts';
 import type {
   ActionSetChoice,
   BalanceData,
@@ -454,6 +458,18 @@ function main(): void {
   if (!buildings[BUILDINGS.GRAVEL_PATH]) {
     buildings[BUILDINGS.GRAVEL_PATH] = createGravelPathBuildingDef(
       buildings[BUILDINGS.TRAIL],
+      gfxScan.actionSetIndex,
+    );
+  }
+  if (!buildings[BUILDINGS.FORESTER]) {
+    buildings[BUILDINGS.FORESTER] = createForesterBuildingDef(
+      buildings[BUILDINGS.LUMBERJACK],
+      gfxScan.actionSetIndex,
+    );
+  }
+  if (!units[UNITS.FORESTER_COLLECTOR]) {
+    units[UNITS.FORESTER_COLLECTOR] = createForesterUnitDef(
+      units[UNITS.FIELD_COLLECTOR],
       gfxScan.actionSetIndex,
     );
   }

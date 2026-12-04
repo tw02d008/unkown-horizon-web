@@ -343,23 +343,57 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     treeEb.woodRemaining = 1;
     treeEb.storage.add(RES.TREES, 2);
     world.econBuildings.set(treeId, treeEb);
-    // Place lumberjack next to tree so its collector fells it
+    // Place lumberjack next to tree so its collector fells & removes it from the map
     const ljRes = world.placeBuilding(BUILDINGS.LUMBERJACK, 7, 13, 45);
     expect(ljRes.ok).toBe(true);
+    if (!ljRes.ok) return;
+    const ljId = ljRes.diff.addedBuildings[0]!.id;
 
-    let sawRegrowing = false;
+    let treeRemoved = false;
     for (let i = 0; i < 400; i++) {
-      world.stepTick();
-      if (world.buildings.get(treeId)?.regrowing) {
-        sawRegrowing = true;
+      const t = world.stepTick();
+      if (t.removedBuildingIds.includes(treeId) || !world.buildings.has(treeId)) {
+        treeRemoved = true;
         break;
       }
     }
-    expect(sawRegrowing).toBe(true);
-    // Advance 46s so sapling regrows back to full tree
-    for (let i = 0; i < 46 * TICK_RATE; i++) world.stepTick();
-    expect(world.buildings.get(treeId)?.regrowing).toBe(false);
-    expect(world.econBuildings.get(treeId)?.woodRemaining).toBe(3);
+    expect(treeRemoved).toBe(true);
+    expect(world.buildings.has(treeId)).toBe(false);
+    expect(world.grid.getBuildingIdAt(10, 13)).toBe(0);
+
+    // Lumberjack inspector should suggest building a Forester when no mature trees remain in radius
+    const ljEb = world.econBuildings.get(ljId)!;
+    ljEb.storage.remove(RES.TREES, ljEb.storage.get(RES.TREES));
+    ljEb.producing = false;
+    const ljInfo = world.inspectBuilding(ljId);
+    expect(ljInfo?.productionDetails?.statusLabel).toContain('Förster');
+
+    // Place a Forester nearby and verify it dispatches a FORESTER_COLLECTOR, plants a sapling, and matures it
+    expect(isPlayerBuildableId(BUILDINGS.FORESTER)).toBe(true);
+    const forRes = world.placeBuilding(BUILDINGS.FORESTER, 12, 13, 45);
+    expect(forRes.ok).toBe(true);
+    if (!forRes.ok) return;
+    const foresterId = forRes.diff.addedBuildings[0]!.id;
+
+    let plantedSaplingId = 0;
+    for (let i = 0; i < 400 && !plantedSaplingId; i++) {
+      const t = world.stepTick();
+      const sap = t.addedBuildings.find((b) => b.buildingId === BUILDINGS.TREE && b.regrowing);
+      if (sap) plantedSaplingId = sap.id;
+    }
+    expect(plantedSaplingId).toBeGreaterThan(0);
+    expect(world.buildings.get(plantedSaplingId)?.regrowing).toBe(true);
+
+    // Forester inspector shows trees/saplings count
+    const forInfo = world.inspectBuilding(foresterId);
+    expect(forInfo?.serviceDetails?.note).toContain('Setzlinge');
+
+    // Pause lumberjack briefly so we can verify sapling matures cleanly after 35s
+    ljEb.paused = true;
+    for (let i = 0; i < 36 * TICK_RATE; i++) world.stepTick();
+    expect(world.buildings.get(plantedSaplingId)?.regrowing).toBe(false);
+    expect(world.econBuildings.get(plantedSaplingId)?.woodRemaining).toBe(2);
+    expect(world.econBuildings.get(plantedSaplingId)?.storage.get(RES.TREES)).toBeGreaterThanOrEqual(1);
   });
 
   it('Pillar 3: upgrades hubs (+storage & +carts) and upgrades Trails to faster Gravel Paths', () => {

@@ -35,6 +35,7 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.TRAIL]: TIER.SAILORS,
   [BUILDINGS.RESIDENTIAL]: TIER.SAILORS,
   [BUILDINGS.LUMBERJACK]: TIER.SAILORS,
+  [BUILDINGS.FORESTER]: TIER.SAILORS,
   [BUILDINGS.FISHER]: TIER.SAILORS,
   [BUILDINGS.HUNTER]: TIER.SAILORS,
   [BUILDINGS.PAVILION]: TIER.SAILORS,
@@ -128,10 +129,10 @@ export const PRODUCTION_CHAINS: readonly ProductionChainDef[] = [
     outputResId: RES.BOARDS,
     outputLabel: 'Bretter',
     steps: [
-      { label: 'Bäume' },
+      { buildingId: BUILDINGS.FORESTER, label: 'Förster (pflanzt Bäume)' },
       { buildingId: BUILDINGS.LUMBERJACK, label: 'Holzfäller' },
     ],
-    note: 'Grundbaustoff für Häuser, Betriebe & Schiffe',
+    note: 'Grundbaustoff für Häuser, Betriebe & Schiffe — Förster hält den Wald nachhaltig',
   },
   {
     id: 'food-fish',
@@ -363,6 +364,7 @@ const TERRITORY_RADIUS_IDS = new Set<number>([
 
 const HARVEST_RADIUS_IDS = new Set<number>([
   BUILDINGS.LUMBERJACK,
+  BUILDINGS.FORESTER,
   BUILDINGS.FARM,
 ]);
 
@@ -418,12 +420,16 @@ export function getBuildingRadiusInfo(buildingId: number, gameData?: GameData): 
     const r =
       buildingId === BUILDINGS.LUMBERJACK
         ? Math.max(5, rawRad)
-        : Math.max(6.5, rawRad + 4);
+        : buildingId === BUILDINGS.FORESTER
+          ? Math.max(7, rawRad)
+          : Math.max(6.5, rawRad + 4);
     const label =
       buildingId === BUILDINGS.LUMBERJACK
         ? 'Holzfäller-Radius (fällt Bäume direkt im Kreis)'
-        : 'Ernte-Radius (erntet Felder & Weiden im Kreis direkt ab)';
-    return { radius: r, kind: 'harvest', color: 0x4ade80, label };
+        : buildingId === BUILDINGS.FORESTER
+          ? 'Forst-Radius (pflanzt neue Bäume im Kreis)'
+          : 'Ernte-Radius (erntet Felder & Weiden im Kreis direkt ab)';
+    return { radius: r, kind: 'harvest', color: buildingId === BUILDINGS.FORESTER ? 0x22c55e : 0x4ade80, label };
   }
 
   if (SERVICE_RADIUS_IDS.has(buildingId)) {
