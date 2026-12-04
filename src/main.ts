@@ -2307,7 +2307,12 @@ async function bootstrap(): Promise<void> {
         }
       }
       if (inspectedBuildingId !== null) {
-        worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: inspectedBuildingId } satisfies MainToSimMessage);
+        const changedThisTick =
+          msg.updatedBuildings.some((b) => b.id === inspectedBuildingId) ||
+          msg.removedBuildingIds.includes(inspectedBuildingId);
+        if (changedThisTick || msg.tick % 4 === 0) {
+          worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: inspectedBuildingId } satisfies MainToSimMessage);
+        }
       } else {
         refreshUnitInspector();
       }

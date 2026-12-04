@@ -1,6 +1,7 @@
 import { FACTIONS, RES, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
 import { FERTILITY_LABELS_DE, type FertilityKey } from '../shared/progression';
+import { PanelRenderGuard } from './domStability';
 import type {
   ArmyStance,
   DiplomacyEntry,
@@ -86,6 +87,7 @@ export class ShipPanel {
   private readonly kontorApplyBtn = document.getElementById('btn-kontor-trade-apply') as HTMLButtonElement | null;
   private readonly kontorListEl = document.getElementById('kontor-trade-list');
 
+  private readonly renderGuard = new PanelRenderGuard(this.panelEl);
   private selectedShipId: number | null = null;
   private activeIslandId = 0;
   private ships: ShipSummary[] = [];
@@ -98,6 +100,10 @@ export class ShipPanel {
   private collapsible = false;
   private drawerOpen = false;
   private hasData = false;
+  private lastSettlementSig = '';
+  private lastShipSelSig = '';
+  private lastRouteStopsSig = '';
+  private lastKontorTradeSig = '';
 
   setCollapsible(collapsible: boolean): void {
     this.collapsible = collapsible;
@@ -296,13 +302,19 @@ export class ShipPanel {
     this.syncVisibility();
 
     if (this.settlementSel) {
-      this.settlementSel.replaceChildren();
-      for (const w of warehouses) {
-        const opt = document.createElement('option');
-        opt.value = String(w.islandId);
-        opt.textContent = w.name;
-        if (w.islandId === activeIslandId) opt.selected = true;
-        this.settlementSel.appendChild(opt);
+      const setSig = warehouses.map((w) => `${w.islandId}:${w.name}`).join('|');
+      if (setSig !== this.lastSettlementSig) {
+        this.lastSettlementSig = setSig;
+        this.settlementSel.replaceChildren();
+        for (const w of warehouses) {
+          const opt = document.createElement('option');
+          opt.value = String(w.islandId);
+          opt.textContent = w.name;
+          if (w.islandId === activeIslandId) opt.selected = true;
+          this.settlementSel.appendChild(opt);
+        }
+      } else if (!this.renderGuard.hasFocusedInput() && this.settlementSel.value !== String(activeIslandId)) {
+        this.settlementSel.value = String(activeIslandId);
       }
       this.settlementSel.disabled = warehouses.length === 0;
     }
@@ -319,30 +331,44 @@ export class ShipPanel {
     }
 
     if (this.shipSel) {
-      this.shipSel.replaceChildren();
-      for (const s of ships) {
-        const opt = document.createElement('option');
-        opt.value = String(s.id);
-        opt.textContent = s.name;
-        if (s.id === this.selectedShipId) opt.selected = true;
-        this.shipSel.appendChild(opt);
+      const shipSig = ships.map((s) => `${s.id}:${s.name}`).join('|');
+      if (shipSig !== this.lastShipSelSig) {
+        this.lastShipSelSig = shipSig;
+        this.shipSel.replaceChildren();
+        for (const s of ships) {
+          const opt = document.createElement('option');
+          opt.value = String(s.id);
+          opt.textContent = s.name;
+          if (s.id === this.selectedShipId) opt.selected = true;
+          this.shipSel.appendChild(opt);
+        }
+      } else if (
+        !this.renderGuard.hasFocusedInput() &&
+        this.selectedShipId !== null &&
+        this.shipSel.value !== String(this.selectedShipId)
+      ) {
+        this.shipSel.value = String(this.selectedShipId);
       }
     }
 
-    for (const sel of [this.stopASel, this.stopBSel]) {
-      if (!sel) continue;
-      const prev = sel.value;
-      sel.replaceChildren();
-      for (const w of routeCandidates) {
-        const opt = document.createElement('option');
-        opt.value = String(w.id);
-        opt.textContent = w.ownerId === FACTIONS.PLAYER ? w.name : `🤝 ${w.name}`;
-        sel.appendChild(opt);
-      }
-      if (prev && routeCandidates.some((w) => String(w.id) === prev)) {
-        sel.value = prev;
-      } else if (sel === this.stopBSel && routeCandidates[1]) {
-        sel.value = String(routeCandidates[1].id);
+    const routeSig = routeCandidates.map((w) => `${w.id}:${w.ownerId}:${w.name}`).join('|');
+    if (routeSig !== this.lastRouteStopsSig) {
+      this.lastRouteStopsSig = routeSig;
+      for (const sel of [this.stopASel, this.stopBSel]) {
+        if (!sel) continue;
+        const prev = sel.value;
+        sel.replaceChildren();
+        for (const w of routeCandidates) {
+          const opt = document.createElement('option');
+          opt.value = String(w.id);
+          opt.textContent = w.ownerId === FACTIONS.PLAYER ? w.name : `🤝 ${w.name}`;
+          sel.appendChild(opt);
+        }
+        if (prev && routeCandidates.some((w) => String(w.id) === prev)) {
+          sel.value = prev;
+        } else if (sel === this.stopBSel && routeCandidates[1]) {
+          sel.value = String(routeCandidates[1].id);
+        }
       }
     }
 
@@ -362,7 +388,7 @@ export class ShipPanel {
 
     this.renderDetails();
     this.renderArmyBox();
-    this.renderKontorTradeList();
+    this.renderGuard.runOrDefer(() => this.renderKontorTradeList());
   }
 
   private getActiveWarehouse(): WarehouseInfo | null {
@@ -388,12 +414,18 @@ export class ShipPanel {
 
   private renderKontorTradeList(): void {
     if (!this.kontorListEl) return;
-    this.kontorListEl.replaceChildren();
     const wh = this.getActiveWarehouse();
-    if (!wh?.tradeOffers) return;
+    const entries = wh?.tradeOffers
+      ? Object.entries(wh.tradeOffers).filter(([, offer]) => offer && offer.mode !== 'none')
+      : [];
+    const sig = `${wh?.id ?? -1}|${entries.map(([k, o]) => `${k}:${o.mode}:${o.limit}`).join('|')}`;
+    if (sig === this.lastKontorTradeSig) return;
+    this.lastKontorTradeSig = sig;
 
-    for (const [k, offer] of Object.entries(wh.tradeOffers)) {
-      if (!offer || offer.mode === 'none') continue;
+    this.kontorListEl.replaceChildren();
+    if (!wh) return;
+
+    for (const [k, offer] of entries) {
       const resId = Number.parseInt(k, 10);
       const row = document.createElement('div');
       row.className = 'ship-row';
@@ -405,7 +437,7 @@ export class ShipPanel {
       const del = document.createElement('button');
       del.type = 'button';
       del.textContent = '✕';
-      del.style.padding = '1px 5px';
+      del.style.padding = '2px 7px';
       del.onclick = () => this.callbacks?.onSetWarehouseTrade?.(wh.id, resId, 'none', 0);
       row.append(label, del);
       this.kontorListEl.appendChild(row);

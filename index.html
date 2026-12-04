@@ -349,13 +349,19 @@
         color: #e2e8f0;
         border: 1px solid rgba(224, 225, 221, 0.28);
         border-radius: 5px;
-        padding: 4px 8px;
+        padding: 5px 10px;
+        min-height: 28px;
         font-size: 11px;
         font-weight: 600;
         cursor: pointer;
+        user-select: none;
+        transition: background-color 0.1s ease, transform 0.06s ease;
       }
       .quest-btn:hover:not(:disabled) {
         background: #273755;
+      }
+      .quest-btn:active:not(:disabled) {
+        transform: translateY(1px);
       }
       .quest-btn:disabled {
         opacity: 0.48;
@@ -366,10 +372,16 @@
         border-color: #f4d35e;
         color: #f4d35e;
       }
+      .quest-btn.primary:hover:not(:disabled) {
+        background: #365c86;
+      }
       .quest-btn.success {
         background: #14532d;
         border-color: #4ade80;
         color: #dcfce7;
+      }
+      .quest-btn.success:hover:not(:disabled) {
+        background: #166534;
       }
       html.touch-ui .quest-btn {
         min-height: 36px;
@@ -679,16 +691,31 @@
       .diplo-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 4px;
+        gap: 5px;
       }
       .diplo-actions button {
         background: #1b263b;
         color: #e0e1dd;
-        border: 1px solid rgba(224, 225, 221, 0.24);
-        border-radius: 4px;
-        padding: 2px 6px;
-        font-size: 10px;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 5px;
+        padding: 5px 9px;
+        min-height: 28px;
+        font-size: 11px;
+        font-weight: 600;
         cursor: pointer;
+        user-select: none;
+        transition: background-color 0.1s ease, transform 0.06s ease;
+      }
+      .diplo-actions button:hover:not(:disabled) {
+        background: #273755;
+        border-color: rgba(244, 211, 94, 0.5);
+      }
+      .diplo-actions button:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+      .diplo-proposal-card .diplo-actions button {
+        flex: 1 1 0;
+        padding: 6px 10px;
       }
       #diplomacy-proposals {
         display: none;
@@ -711,14 +738,20 @@
         border-color: rgba(248, 113, 113, 0.55);
       }
       .diplo-accept-btn {
-        background: rgba(22, 101, 52, 0.85) !important;
-        border-color: rgba(74, 222, 128, 0.6) !important;
+        background: rgba(22, 101, 52, 0.9) !important;
+        border-color: rgba(74, 222, 128, 0.65) !important;
         color: #dcfce7 !important;
       }
+      .diplo-accept-btn:hover:not(:disabled) {
+        background: rgba(21, 128, 61, 0.95) !important;
+      }
       .diplo-reject-btn {
-        background: rgba(127, 29, 29, 0.75) !important;
-        border-color: rgba(248, 113, 113, 0.5) !important;
+        background: rgba(127, 29, 29, 0.82) !important;
+        border-color: rgba(248, 113, 113, 0.55) !important;
         color: #fecaca !important;
+      }
+      .diplo-reject-btn:hover:not(:disabled) {
+        background: rgba(153, 27, 27, 0.92) !important;
       }
       #btn-diplomacy.has-alert {
         border-color: rgba(244, 211, 94, 0.85);
@@ -1397,27 +1430,33 @@
       .insp-btn {
         flex: 1;
         min-width: 96px;
+        min-height: 28px;
         background: #1b263b;
         color: #e2e8f0;
         border: 1px solid rgba(224, 225, 221, 0.26);
         border-radius: 6px;
-        padding: 5px 8px;
+        padding: 6px 10px;
         font-size: 11px;
         font-weight: 600;
         cursor: pointer;
+        user-select: none;
+        transition: background-color 0.1s ease, transform 0.06s ease;
       }
       .insp-btn:hover:not(:disabled) { background: #273755; }
+      .insp-btn:active:not(:disabled) { transform: translateY(1px); }
       .insp-btn:disabled { opacity: 0.45; cursor: default; }
       .insp-btn.primary {
         background: #2c4b6e;
         border-color: #f4d35e;
         color: #f4d35e;
       }
+      .insp-btn.primary:hover:not(:disabled) { background: #365c86; }
       .insp-btn.success {
         background: #14532d;
         border-color: #4ade80;
         color: #dcfce7;
       }
+      .insp-btn.success:hover:not(:disabled) { background: #166534; }
       #context-tooltip {
         display: none;
         padding: 4px 10px;

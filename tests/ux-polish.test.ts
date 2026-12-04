@@ -8,6 +8,7 @@ import { BUILDINGS, FACTIONS, GROUND_ID, RES, TIER } from '../src/shared/constan
 import { getBuildingRadiusInfo, getRequiredBuildingTier } from '../src/shared/progression';
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
 import { SimWorld } from '../src/sim/world/SimWorld';
+import { PanelRenderGuard } from '../src/ui/domStability';
 import { parseTouchPreference, TouchGestureTracker } from '../src/ui/TouchController';
 
 function createMinimalBuildingDef(
@@ -710,6 +711,65 @@ describe('UX & Bugfix verification suite', () => {
     const hubInsp = world.inspectBuilding(whId);
     expect(hubInsp?.hubInfo?.marketCarts).toBe(3);
     expect(hubInsp?.hubInfo?.cartTasks?.length).toBe(3);
+  });
+
+  it('defers live panel DOM rebuilds while pointer press is active so button clicks never drop mid-tick', async () => {
+    const rootListeners = new Map<string, Array<() => void>>();
+    const winListeners = new Map<string, Array<() => void>>();
+
+    const fakeRoot = {
+      addEventListener: (ev: string, cb: () => void) => {
+        const list = rootListeners.get(ev) ?? [];
+        list.push(cb);
+        rootListeners.set(ev, list);
+      },
+      contains: () => false,
+    } as unknown as HTMLElement;
+
+    const prevWin = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        addEventListener: (ev: string, cb: () => void) => {
+          const list = winListeners.get(ev) ?? [];
+          list.push(cb);
+          winListeners.set(ev, list);
+        },
+      },
+    });
+
+    try {
+      const guard = new PanelRenderGuard(fakeRoot);
+      const rendered: string[] = [];
+
+      // Idle render executes synchronously
+      guard.runOrDefer(() => rendered.push('initial'));
+      expect(rendered).toEqual(['initial']);
+
+      // Simulate pointerdown on button -> live ticks arrive during click -> must NOT rebuild DOM yet
+      for (const cb of rootListeners.get('pointerdown') ?? []) cb();
+      expect(guard.isInteracting()).toBe(true);
+
+      guard.runOrDefer(() => rendered.push('tick-1'));
+      guard.runOrDefer(() => rendered.push('tick-2-latest'));
+      expect(rendered).toEqual(['initial']);
+
+      // Simulate pointerup followed synchronously by click -> DOM still untouched during click turn
+      for (const cb of winListeners.get('pointerup') ?? []) cb();
+      expect(rendered).toEqual(['initial']);
+
+      // After click turn finishes (setTimeout 0), only the latest deferred render flushes
+      await new Promise((r) => setTimeout(r, 15));
+      expect(guard.isInteracting()).toBe(false);
+      expect(rendered).toEqual(['initial', 'tick-2-latest']);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: prevWin,
+      });
+    }
   });
 });
 

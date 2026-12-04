@@ -1,5 +1,6 @@
 import { TICK_RATE } from '../shared/constants';
 import { getGermanDifficultyLabel, getGermanResourceName } from '../shared/deNames';
+import { PanelRenderGuard } from './domStability';
 import type {
   GameData,
   ScenarioIndexEntry,
@@ -34,6 +35,7 @@ export class ScenarioPanel {
   private readonly questsSummaryEl = document.getElementById('quest-summary');
   private readonly goalsEl = document.getElementById('victory-goals-list');
   private readonly toggleBtn = document.getElementById('btn-scenario') as HTMLButtonElement | null;
+  private readonly renderGuard = new PanelRenderGuard(this.panelEl);
   private visible = false;
   private callbacks: ScenarioPanelCallbacks | null = null;
   private gameData: GameData | null = null;
@@ -42,6 +44,9 @@ export class ScenarioPanel {
   private lastCompletedQuests = 0;
   private lastVictoryState: VictoryInfo | null = null;
   private lastVictoryGoals: VictoryGoalProgress[] = [];
+  private lastQuestsSig = '';
+  private lastGoalsSig = '';
+  private lastLogSig = '';
 
   bind(entries: readonly ScenarioIndexEntry[], callbacks: ScenarioPanelCallbacks, gameData?: GameData): void {
     this.callbacks = callbacks;
@@ -74,7 +79,11 @@ export class ScenarioPanel {
     this.visible = next;
     if (this.panelEl) this.panelEl.style.display = next ? 'flex' : 'none';
     this.toggleBtn?.classList.toggle('active', next);
-    if (next) this.render();
+    if (next) {
+      this.render();
+    } else {
+      this.renderGuard.clearPending();
+    }
   }
 
   isVisible(): boolean {
@@ -94,7 +103,7 @@ export class ScenarioPanel {
     this.lastVictoryState = victoryState;
     this.lastVictoryGoals = [...victoryGoals];
 
-    if (this.selectEl && this.selectEl.value !== progress.scenarioId) {
+    if (this.selectEl && !this.renderGuard.hasFocusedInput() && this.selectEl.value !== progress.scenarioId) {
       this.selectEl.value = progress.scenarioId;
     }
     if (this.toggleBtn) {
@@ -105,10 +114,17 @@ export class ScenarioPanel {
       else if ((victoryState && !victoryState.isVictory) || progress.status === 'lost') badge = ' 💀';
       else if (this.lastQuests.length > 0) badge = ` (${this.lastQuests.length})`;
       else if (progress.status === 'active') badge = ' •';
-      this.toggleBtn.textContent = `📜 Aufträge${badge}`;
+      const nextLabel = `📜 Aufträge${badge}`;
+      if (this.toggleBtn.textContent !== nextLabel) {
+        this.toggleBtn.textContent = nextLabel;
+      }
       this.toggleBtn.classList.toggle('quest-highlight', hasOffered || hasReadyDelivery);
     }
-    if (this.visible) this.render();
+    if (this.visible) {
+      this.renderGuard.runOrDefer(() => {
+        if (this.visible) this.render();
+      });
+    }
   }
 
   private render(): void {
@@ -127,33 +143,41 @@ export class ScenarioPanel {
             : p.status === 'active'
               ? `Aktiv: ${p.currentHeadline}`
               : 'Freies Spiel';
-      this.statusEl.textContent = stateBadge;
-      this.statusEl.dataset['status'] = p.status;
+      if (this.statusEl.textContent !== stateBadge) {
+        this.statusEl.textContent = stateBadge;
+      }
+      if (this.statusEl.dataset['status'] !== p.status) {
+        this.statusEl.dataset['status'] = p.status;
+      }
     }
 
-    if (this.taskEl) {
+    if (this.taskEl && this.taskEl.textContent !== p.currentTask) {
       this.taskEl.textContent = p.currentTask;
     }
 
     if (this.logEl) {
-      this.logEl.replaceChildren();
       const recent = p.logEntries.slice(-5).reverse();
-      if (recent.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'diplo-meta';
-        empty.textContent = 'Wähle oben ein Tutorial- oder Kampagnen-Szenario.';
-        this.logEl.appendChild(empty);
-      } else {
-        for (const item of recent) {
-          const row = document.createElement('div');
-          row.className = 'diplo-card';
-          const h = document.createElement('strong');
-          h.textContent = `[T${item.tick}] ${item.headline}`;
-          const m = document.createElement('div');
-          m.className = 'diplo-meta';
-          m.textContent = item.task || item.message;
-          row.append(h, m);
-          this.logEl.appendChild(row);
+      const logSig = recent.map((item) => `${item.tick}:${item.headline}:${item.task || item.message}`).join('|');
+      if (logSig !== this.lastLogSig || this.logEl.childElementCount === 0) {
+        this.lastLogSig = logSig;
+        this.logEl.replaceChildren();
+        if (recent.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'diplo-meta';
+          empty.textContent = 'Wähle oben ein Tutorial- oder Kampagnen-Szenario.';
+          this.logEl.appendChild(empty);
+        } else {
+          for (const item of recent) {
+            const row = document.createElement('div');
+            row.className = 'diplo-card';
+            const h = document.createElement('strong');
+            h.textContent = `[T${item.tick}] ${item.headline}`;
+            const m = document.createElement('div');
+            m.className = 'diplo-meta';
+            m.textContent = item.task || item.message;
+            row.append(h, m);
+            this.logEl.appendChild(row);
+          }
         }
       }
     }
@@ -161,9 +185,23 @@ export class ScenarioPanel {
 
   private renderQuests(): void {
     if (this.questsSummaryEl) {
-      this.questsSummaryEl.textContent = `Erfüllt: ${this.lastCompletedQuests}`;
+      const summaryText = `Erfüllt: ${this.lastCompletedQuests}`;
+      if (this.questsSummaryEl.textContent !== summaryText) {
+        this.questsSummaryEl.textContent = summaryText;
+      }
     }
     if (!this.questsEl) return;
+
+    const questsSig = this.lastQuests
+      .map(
+        (q) =>
+          `${q.id}:${q.status}:${q.canDeliver ? 1 : 0}:${q.currentAmount}/${q.targetAmount}:${formatTicksMinSec(q.remainingTicks)}`,
+      )
+      .join('|');
+    if (questsSig === this.lastQuestsSig && this.questsEl.childElementCount > 0) {
+      return;
+    }
+    this.lastQuestsSig = questsSig;
     this.questsEl.replaceChildren();
 
     if (this.lastQuests.length === 0) {
@@ -281,6 +319,16 @@ export class ScenarioPanel {
 
   private renderVictoryGoals(): void {
     if (!this.goalsEl) return;
+    const goalsSig =
+      (this.lastVictoryState ? `${this.lastVictoryState.isVictory ? 'W' : 'L'}:${this.lastVictoryState.title}` : 'none') +
+      '|' +
+      this.lastVictoryGoals
+        .map((g) => `${g.label}:${g.achieved ? 1 : 0}:${Math.round(g.progress * 100)}:${g.detail}`)
+        .join('|');
+    if (goalsSig === this.lastGoalsSig && (this.goalsEl.childElementCount > 0 || (this.lastVictoryGoals.length === 0 && !this.lastVictoryState))) {
+      return;
+    }
+    this.lastGoalsSig = goalsSig;
     this.goalsEl.replaceChildren();
 
     if (this.lastVictoryState) {

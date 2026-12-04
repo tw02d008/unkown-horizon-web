@@ -2,6 +2,7 @@ import { BUILDINGS, FACTIONS, RES, TIER, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
 import { getTierNameDe, PRODUCTION_CHAINS, TIER_UNLOCK_HINTS_DE } from '../shared/progression';
 import { isPlayerBuildableId } from './BuildMenu';
+import { PanelRenderGuard } from './domStability';
 import type {
   ArmyStance,
   BuildingInspectorInfo,
@@ -74,6 +75,8 @@ export class StatsPanel {
   private readonly bottlenecksEl = document.getElementById('stats-bottlenecks');
   private readonly toggleBtn = document.getElementById('btn-stats') as HTMLButtonElement | null;
   private readonly inspectorEl = document.getElementById('inspector-box');
+  private readonly statsGuard = new PanelRenderGuard(this.panelEl);
+  private readonly inspectorGuard = new PanelRenderGuard(this.inspectorEl);
 
   private visible = false;
   private activeTab: StatsTabId = 'overview';
@@ -81,6 +84,8 @@ export class StatsPanel {
   private lastStats: EconomyStats | null = null;
   private lastTiers: Record<number, number> = {};
   private lastGameData: GameData | null = null;
+  private lastInspectorSig = '';
+  private lastStatsSig = '';
 
   bind(callbacks: StatsPanelCallbacks, gameData: GameData): void {
     this.callbacks = callbacks;
@@ -95,6 +100,7 @@ export class StatsPanel {
           const next = btn.dataset['statsTab'];
           if (next === 'overview' || next === 'flows' || next === 'chains') {
             this.activeTab = next;
+            this.lastStatsSig = '';
             this.syncTabButtons();
             this.render();
           }
@@ -108,7 +114,12 @@ export class StatsPanel {
     this.visible = next;
     if (this.panelEl) this.panelEl.style.display = next ? 'flex' : 'none';
     this.toggleBtn?.classList.toggle('active', next);
-    if (next) this.render();
+    if (next) {
+      this.lastStatsSig = '';
+      this.render();
+    } else {
+      this.statsGuard.clearPending();
+    }
   }
 
   isVisible(): boolean {
@@ -125,17 +136,23 @@ export class StatsPanel {
         stats.population.foodDemandPerMin > 0 &&
         stats.population.foodProductionPerMin < stats.population.foodDemandPerMin;
       const logCongested = stats.logistics?.status === 'congested';
-      if (warnCount > 0) {
-        this.toggleBtn.textContent = `📊 Wirtschaft (${warnCount} ⚠)`;
-      } else if (foodDeficit) {
-        this.toggleBtn.textContent = '📊 Wirtschaft (🍽 ⚠)';
-      } else if (logCongested) {
-        this.toggleBtn.textContent = '📊 Wirtschaft (🚚 ⚠)';
-      } else {
-        this.toggleBtn.textContent = '📊 Wirtschaft';
+      const nextLabel =
+        warnCount > 0
+          ? `📊 Wirtschaft (${warnCount} ⚠)`
+          : foodDeficit
+            ? '📊 Wirtschaft (🍽 ⚠)'
+            : logCongested
+              ? '📊 Wirtschaft (🚚 ⚠)'
+              : '📊 Wirtschaft';
+      if (this.toggleBtn.textContent !== nextLabel) {
+        this.toggleBtn.textContent = nextLabel;
       }
     }
-    if (this.visible) this.render();
+    if (this.visible) {
+      this.statsGuard.runOrDefer(() => {
+        if (this.visible) this.render();
+      });
+    }
   }
 
   private createInspectorHeader(
@@ -200,6 +217,18 @@ export class StatsPanel {
   }
 
   showShipInspector(ship: ShipSummary, playerSoldiersOnLand: number): void {
+    if (!this.inspectorEl) return;
+    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
+    if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+    this.inspectorGuard.runOrDefer(() => {
+      if (!this.inspectorEl) return;
+      if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+      this.lastInspectorSig = sig;
+      this.renderShipInspectorNow(ship, playerSoldiersOnLand);
+    });
+  }
+
+  private renderShipInspectorNow(ship: ShipSummary, playerSoldiersOnLand: number): void {
     if (!this.inspectorEl) return;
     this.inspectorEl.style.display = 'flex';
     this.inspectorEl.dataset['category'] = 'unit';
@@ -298,9 +327,27 @@ export class StatsPanel {
   ): void {
     if (!this.inspectorEl) return;
     if (!soldier && totalLandSoldiers <= 0) {
+      this.lastInspectorSig = '';
+      this.inspectorGuard.clearPending();
       this.inspectorEl.style.display = 'none';
       return;
     }
+    const sig = `soldier:${soldier?.id ?? 'army'}:${soldier ? `${soldier.hp}/${soldier.maxHp}:${Math.round(soldier.x)},${Math.round(soldier.y)}:${soldier.state}` : 'none'}:${totalLandSoldiers}:${armyStance}`;
+    if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+    this.inspectorGuard.runOrDefer(() => {
+      if (!this.inspectorEl) return;
+      if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+      this.lastInspectorSig = sig;
+      this.renderSoldierInspectorNow(soldier, totalLandSoldiers, armyStance);
+    });
+  }
+
+  private renderSoldierInspectorNow(
+    soldier: GroundUnitSummary | null,
+    totalLandSoldiers: number,
+    armyStance: ArmyStance,
+  ): void {
+    if (!this.inspectorEl) return;
     this.inspectorEl.style.display = 'flex';
     this.inspectorEl.dataset['category'] = 'combat';
     this.inspectorEl.replaceChildren();
@@ -372,12 +419,48 @@ export class StatsPanel {
     }
   }
 
+  private buildInspectorSignature(info: BuildingInspectorInfo): string {
+    return JSON.stringify(info, (key, val: unknown) => {
+      if (typeof val === 'number') {
+        if (key === 'progressRatio' || key === 'repairProgress' || key === 'constructionProgress') {
+          return Math.round(val * 50);
+        }
+        if (
+          key === 'constructionSecondsLeft' ||
+          key === 'inputWaitSeconds' ||
+          key === 'pickupWaitSeconds' ||
+          key === 'avgInputWaitSeconds' ||
+          key === 'avgPickupWaitSeconds'
+        ) {
+          return Math.round(val);
+        }
+      }
+      return val;
+    });
+  }
+
   showInspector(info: BuildingInspectorInfo | null): void {
     if (!this.inspectorEl) return;
     if (!info) {
+      this.lastInspectorSig = '';
+      this.inspectorGuard.clearPending();
       this.inspectorEl.style.display = 'none';
       return;
     }
+    const sig = this.buildInspectorSignature(info);
+    if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') {
+      return;
+    }
+    this.inspectorGuard.runOrDefer(() => {
+      if (!this.inspectorEl) return;
+      if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+      this.lastInspectorSig = sig;
+      this.renderBuildingInspectorNow(info);
+    });
+  }
+
+  private renderBuildingInspectorNow(info: BuildingInspectorInfo): void {
+    if (!this.inspectorEl) return;
     this.inspectorEl.style.display = 'flex';
     this.inspectorEl.replaceChildren();
 
@@ -1041,6 +1124,9 @@ export class StatsPanel {
   private render(): void {
     const s = this.lastStats;
     if (!s) return;
+    const sig = `${this.activeTab}:${JSON.stringify(s)}:${JSON.stringify(this.lastTiers)}`;
+    if (sig === this.lastStatsSig) return;
+    this.lastStatsSig = sig;
     this.syncTabButtons();
 
     if (this.activeTab === 'overview') {

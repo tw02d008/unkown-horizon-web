@@ -1,5 +1,6 @@
 import { TICK_RATE } from '../shared/constants';
 import type { DiplomaticEvent } from '../shared/types';
+import { PanelRenderGuard } from './domStability';
 
 export interface EventLogPanelCallbacks {
   onFocusLocation: (x: number, y: number) => void;
@@ -20,6 +21,7 @@ export class EventLogPanel {
   private readonly panelEl = document.getElementById('eventlog-panel');
   private readonly listEl = document.getElementById('eventlog-list');
   private readonly toggleBtn = document.getElementById('btn-eventlog') as HTMLButtonElement | null;
+  private readonly renderGuard = new PanelRenderGuard(this.panelEl);
   private visible = false;
   private events: DiplomaticEvent[] = [];
   private seenCount = 0;
@@ -40,6 +42,8 @@ export class EventLogPanel {
       this.unreadDanger = false;
       this.syncToggleBadge();
       this.render();
+    } else {
+      this.renderGuard.clearPending();
     }
   }
 
@@ -82,7 +86,9 @@ export class EventLogPanel {
     if (this.visible) {
       this.seenCount = this.events.length;
       this.unreadDanger = false;
-      this.render();
+      this.renderGuard.runOrDefer(() => {
+        if (this.visible) this.render();
+      });
     } else {
       if (this.seenCount > this.events.length) {
         this.seenCount = Math.max(0, this.events.length - newlyAdded.length);
