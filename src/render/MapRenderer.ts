@@ -27,59 +27,184 @@ import type { RenderLayers } from './layers/Layers';
 const OCEAN_PADDING = 20;
 const MEGA_WATER_STEP = 10;
 
-const AMBIENT_WORK_BUILDINGS = new Set<number>([
-  BUILDINGS.MAIN_SQUARE,
-  BUILDINGS.PASTURE,
-  BUILDINGS.CATTLE_RUN,
-  BUILDINGS.PIGSTY,
+const CROP_FIELD_BUILDINGS = new Set<number>([
+  BUILDINGS.POTATO_FIELD,
+  BUILDINGS.SUGARCANE_FIELD,
+  BUILDINGS.TOBACCO_FIELD,
+  BUILDINGS.HERBARY,
+  BUILDINGS.CORN_FIELD,
+  BUILDINGS.SPICE_FIELD,
+  BUILDINGS.COCOA_FIELD,
+  BUILDINGS.VINEYARD,
+  BUILDINGS.HOP_FIELD,
 ]);
 
 export interface BuildingAnimationSpec {
   readonly preferredActions: readonly string[];
   readonly animate: boolean;
   readonly speedMultiplier: number;
+  readonly minDurationMs: number;
+  readonly durationScale: number;
+  readonly restFraction: number;
+  readonly allowReverse: boolean;
+  readonly tempoJitter: number;
 }
 
+const FROZEN_ANIM_SPEC: BuildingAnimationSpec = {
+  preferredActions: ['idle', 'idle_full'],
+  animate: false,
+  speedMultiplier: 0,
+  minDurationMs: 5000,
+  durationScale: 1,
+  restFraction: 0,
+  allowReverse: false,
+  tempoJitter: 0,
+};
+
 /**
- * Determines which action sequence and speed a building should visually play.
+ * Determines which action sequence, calm natural tempo, and organic per-building variation
+ * a building should visually play.
  * - Paused or under-construction buildings freeze cleanly on static `idle`.
- * - Windmills turn briskly while grinding (`work`) and gently in the coastal breeze when idle.
- * - Market squares and animal pastures stay lively even when idle.
- * - All other workshops, signal fires, beehives, tents, and crop fields play their authentic
- *   multi-frame Unknown Horizons sprite sequences whenever their active action has >1 frame.
+ * - Windmills turn gracefully (~4.8s/rev while grinding, ~10.5s/rev in the coastal breeze).
+ * - Animal pastures (sheep, cattle, pigs) graze slowly with organic rest pauses, varied speeds,
+ *   and alternating directions so adjacent farms never move in robotic lockstep.
+ * - Signal fires flicker gently (~3s loop) and crop fields grow slowly (~30s cycle).
  */
 export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingAnimationSpec {
   if (b.underConstruction || b.paused) {
-    return {
-      preferredActions: ['idle', 'idle_full'],
-      animate: false,
-      speedMultiplier: 0,
-    };
+    return FROZEN_ANIM_SPEC;
   }
   if (b.buildingId === BUILDINGS.WINDMILL) {
     return {
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
-      speedMultiplier: b.action === 'work' ? 1.0 : 0.42,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.45,
+      minDurationMs: 4800,
+      durationScale: 2.4,
+      restFraction: 0,
+      allowReverse: false,
+      tempoJitter: 0.12,
     };
   }
-  if (AMBIENT_WORK_BUILDINGS.has(b.buildingId)) {
+  if (b.buildingId === BUILDINGS.PASTURE) {
     return {
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
-      speedMultiplier: b.action === 'work' ? 1.0 : 0.72,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.8,
+      minDurationMs: 28000,
+      durationScale: 2.8,
+      restFraction: 0.3,
+      allowReverse: true,
+      tempoJitter: 0.22,
+    };
+  }
+  if (b.buildingId === BUILDINGS.CATTLE_RUN) {
+    return {
+      preferredActions: ['work', 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.8,
+      minDurationMs: 24000,
+      durationScale: 3.5,
+      restFraction: 0.32,
+      allowReverse: true,
+      tempoJitter: 0.22,
+    };
+  }
+  if (b.buildingId === BUILDINGS.PIGSTY) {
+    return {
+      preferredActions: ['work', 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.8,
+      minDurationMs: 16000,
+      durationScale: 3.5,
+      restFraction: 0.28,
+      allowReverse: true,
+      tempoJitter: 0.2,
+    };
+  }
+  if (b.buildingId === BUILDINGS.SIGNAL_FIRE) {
+    return {
+      preferredActions: [b.action, 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: 1.0,
+      minDurationMs: 2800,
+      durationScale: 2.0,
+      restFraction: 0,
+      allowReverse: false,
+      tempoJitter: 0.14,
+    };
+  }
+  if (b.buildingId === BUILDINGS.MAIN_SQUARE) {
+    return {
+      preferredActions: ['work', 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: 1.0,
+      minDurationMs: 8500,
+      durationScale: 4.0,
+      restFraction: 0.18,
+      allowReverse: true,
+      tempoJitter: 0.16,
+    };
+  }
+  if (b.buildingId === BUILDINGS.RESIDENTIAL) {
+    return {
+      preferredActions: [b.action, 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: 1.0,
+      minDurationMs: 9500,
+      durationScale: 4.5,
+      restFraction: 0.35,
+      allowReverse: true,
+      tempoJitter: 0.22,
+    };
+  }
+  if (b.buildingId === BUILDINGS.ALVEARIES) {
+    return {
+      preferredActions: [b.action, 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: 1.0,
+      minDurationMs: 6000,
+      durationScale: 2.8,
+      restFraction: 0.15,
+      allowReverse: true,
+      tempoJitter: 0.18,
+    };
+  }
+  if (CROP_FIELD_BUILDINGS.has(b.buildingId)) {
+    return {
+      preferredActions: [b.action, 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: 1.0,
+      minDurationMs: 30000,
+      durationScale: 1.0,
+      restFraction: 0,
+      allowReverse: false,
+      tempoJitter: 0.15,
     };
   }
   return {
     preferredActions: [b.action, 'idle', 'idle_full'],
     animate: true,
     speedMultiplier: 1.0,
+    minDurationMs: 3600,
+    durationScale: 1.6,
+    restFraction: 0,
+    allowReverse: false,
+    tempoJitter: 0.12,
   };
 }
 
+function hashEntityUint(entityId: number, salt: number): number {
+  let h = (Math.imul(entityId ^ salt, 2654435761) ^ (salt >>> 7)) | 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822519);
+  return (h ^ (h >>> 13)) >>> 0;
+}
+
 /**
- * Computes a deterministic, per-building phase-offset animation frame index
- * respecting Unknown Horizons' per-action `durationMs` (`tm_*` timing).
+ * Computes a calm, deterministic, organically varied animation frame index per building:
+ * - Respects per-building minimum durations & `tm_*` timings (never strobing on 500ms defaults)
+ * - Adds deterministic tempo jitter & phase offset so identical neighboring buildings desynchronize
+ * - Inserts smooth zero-jump grazing/idle pauses & alternating direction where appropriate
  */
 export function computeBuildingAnimFrame(
   elapsedMs: number,
@@ -87,19 +212,52 @@ export function computeBuildingAnimFrame(
   durationMs: number,
   frameCount: number,
   speedMultiplier = 1,
+  spec?: Pick<BuildingAnimationSpec, 'minDurationMs' | 'durationScale' | 'restFraction' | 'allowReverse' | 'tempoJitter'>,
 ): number {
   if (frameCount <= 1 || speedMultiplier <= 0) return 0;
-  const effectiveDuration = Math.max(200, (durationMs > 0 ? durationMs : 5000) / speedMultiplier);
-  const phaseMs = (Math.imul(entityId, 2654435761) >>> 0) % Math.max(1, Math.round(effectiveDuration));
-  const progress = (((elapsedMs + phaseMs) % effectiveDuration) + effectiveDuration) % effectiveDuration / effectiveDuration;
-  return Math.floor(progress * frameCount) % frameCount;
+
+  const minDur = spec?.minDurationMs ?? 3600;
+  const durScale = spec?.durationScale ?? 1.5;
+  const jitter = spec?.tempoJitter ?? 0.12;
+  const baseRest = spec?.restFraction ?? 0;
+  const allowReverse = spec?.allowReverse ?? false;
+
+  const rawDur = durationMs > 0 ? durationMs * durScale : minDur;
+  const tempoUnit = (hashEntityUint(entityId, 0x9e3779b1) % 1000) / 1000;
+  const tempoFactor = 1 + (tempoUnit * 2 - 1) * jitter;
+  const effectiveDuration = Math.max(400, (Math.max(minDur, rawDur) * tempoFactor) / speedMultiplier);
+
+  const phaseMs = hashEntityUint(entityId, 0x85ebca6b) % Math.max(1, Math.round(effectiveDuration));
+  const cycleU = (((elapsedMs + phaseMs) % effectiveDuration) + effectiveDuration) % effectiveDuration / effectiveDuration;
+
+  let motionProgress = cycleU;
+  if (baseRest > 0.01) {
+    const restVar = (hashEntityUint(entityId, 0xc2b2ae35) % 1000) / 1000;
+    const restFrac = Math.min(0.55, Math.max(0.08, baseRest * (0.65 + restVar * 0.7)));
+    const pauseAt = 0.15 + ((hashEntityUint(entityId, 0x27d4eb2f) % 1000) / 1000) * 0.7;
+    const activeFrac = 1 - restFrac;
+    const pauseStart = pauseAt * activeFrac;
+    if (cycleU < pauseStart) {
+      motionProgress = cycleU / activeFrac;
+    } else if (cycleU < pauseStart + restFrac) {
+      motionProgress = pauseAt;
+    } else {
+      motionProgress = (cycleU - restFrac) / activeFrac;
+    }
+  }
+
+  let idx = Math.floor(motionProgress * frameCount) % frameCount;
+  if (allowReverse && (hashEntityUint(entityId, 0x165667b1) & 1) === 1) {
+    idx = (frameCount - 1 - idx) % frameCount;
+  }
+  return idx;
 }
 
 interface RenderedEntity extends DepthSortable {
   data: BuildingInstanceData;
   readonly sprite: Sprite;
   animSeq?: AnimSequence;
-  animSpeed: number;
+  animSpec?: BuildingAnimationSpec;
   lastFrameIndex: number;
 }
 
@@ -381,7 +539,6 @@ export class MapRenderer {
       zOrder: 0,
       data: b,
       sprite,
-      animSpeed: 1,
       lastFrameIndex: -1,
     };
     if (b.buildingId === BUILDINGS.TRAIL || b.buildingId === BUILDINGS.GRAVEL_PATH) {
@@ -441,12 +598,14 @@ export class MapRenderer {
       const sy = ent.sprite.y;
       if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
 
+      const spec = ent.animSpec;
       const frameIdx = computeBuildingAnimFrame(
         elapsedMs,
         ent.id,
         seq.durationMs,
         seq.frames.length,
-        ent.animSpeed,
+        spec?.speedMultiplier ?? 1,
+        spec,
       );
       if (frameIdx === ent.lastFrameIndex && ent.sprite.visible) continue;
       const frameKey = seq.frames[frameIdx];
@@ -568,7 +727,7 @@ export class MapRenderer {
       );
       const isAnimated = Boolean(animSpec.animate && seq && seq.frames.length > 1);
       ent.animSeq = isAnimated ? seq : undefined;
-      ent.animSpeed = animSpec.speedMultiplier;
+      ent.animSpec = isAnimated ? animSpec : undefined;
       const frameIdx =
         isAnimated && seq
           ? computeBuildingAnimFrame(
@@ -576,7 +735,8 @@ export class MapRenderer {
               ent.id,
               seq.durationMs,
               seq.frames.length,
-              ent.animSpeed,
+              animSpec.speedMultiplier,
+              animSpec,
             )
           : 0;
       const frameKey = seq?.frames[frameIdx];

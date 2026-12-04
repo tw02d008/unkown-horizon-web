@@ -450,11 +450,11 @@ export class AtmosphereLayer {
     for (let i = 0; i < this.activeGlowCount; i++) {
       const g = this.glowPool[i];
       if (!g || !g.sprite.visible) continue;
-      const speed = g.isFire ? 0.011 : 0.0035;
-      const amp = g.isFire ? 0.22 : 0.08;
+      const speed = g.isFire ? 0.0045 : 0.0022;
+      const amp = g.isFire ? 0.13 : 0.06;
       const pulse = 1 + Math.sin(elapsedMs * speed + g.phase) * amp;
       g.sprite.alpha = g.baseAlpha * pulse;
-      g.sprite.scale.set(g.baseScale * (0.94 + pulse * 0.06));
+      g.sprite.scale.set(g.baseScale * (0.95 + pulse * 0.05));
     }
   }
 

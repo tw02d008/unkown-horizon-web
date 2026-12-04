@@ -40,15 +40,16 @@ function loadFramesForRotation(rotDir: string, gfxRoot: string): string[] {
 }
 
 function loadActionRotations(actionDir: string, gfxRoot: string): Record<number, AnimSequence> {
-  const dirs = listDirsSorted(actionDir);
+  const entries = fs.readdirSync(actionDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   let durationMs = DEFAULT_ANIMATION_LENGTH_MS;
   const rotDirs: string[] = [];
-  for (const d of dirs) {
-    if (d.startsWith('tm_')) {
-      const parsed = Number.parseInt(d.slice(3), 10);
+  for (const ent of entries) {
+    if (ent.name === '.DS_Store') continue;
+    if (ent.name.startsWith('tm_')) {
+      const parsed = Number.parseInt(ent.name.slice(3), 10);
       if (Number.isFinite(parsed) && parsed > 0) durationMs = parsed;
-    } else {
-      rotDirs.push(d);
+    } else if (ent.isDirectory()) {
+      rotDirs.push(ent.name);
     }
   }
   const rotations: Record<number, AnimSequence> = {};

@@ -236,14 +236,14 @@ export class BuildPreview {
     this.fireGfx.clear();
     if (fires.length === 0 && plagues.length === 0) return;
 
-    const pulse = 0.4 + 0.25 * Math.sin(elapsedMs * 0.01);
+    const pulse = 0.42 + 0.18 * Math.sin(elapsedMs * 0.0045);
     for (let i = 0; i < fires.length; i++) {
       const f = fires[i];
       if (!f) continue;
       this.drawIsoRect(this.fireGfx, f.x, f.y, f.sizeX, f.sizeY, camRotation, 0xff5500, pulse);
       footprintScreenCenter(f.x, f.y, f.sizeX, f.sizeY, camRotation, this.tempPt);
       this.fireGfx
-        .circle(this.tempPt.x, this.tempPt.y - (26 + Math.sin(elapsedMs * 0.014 + i) * 4) * ASSET_SCALE, 12 * ASSET_SCALE)
+        .circle(this.tempPt.x, this.tempPt.y - (26 + Math.sin(elapsedMs * 0.006 + i) * 3) * ASSET_SCALE, 12 * ASSET_SCALE)
         .fill({ color: 0xff9900, alpha: 0.78 })
         .circle(this.tempPt.x, this.tempPt.y - 24 * ASSET_SCALE, 6 * ASSET_SCALE)
         .fill({ color: 0xffe066, alpha: 0.9 });
