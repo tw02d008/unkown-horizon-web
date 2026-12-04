@@ -592,6 +592,17 @@ export class AssetLoader {
     return this.textures.get(frameKey);
   }
 
+  getOrRequestTexture(frameKey: string): Texture | undefined {
+    const tex = this.textures.get(frameKey);
+    if (!tex && this.manifest) {
+      const cat = AssetLoader.getCategoryForFrameKey(frameKey);
+      if (cat && !this.loadedCategories.has(cat) && !this.pendingCategories.has(cat)) {
+        void this.ensureCategories([cat]);
+      }
+    }
+    return tex;
+  }
+
   resolveTileTexture(
     tileSetIndex: TileSetMap,
     setId: string,
@@ -607,13 +618,12 @@ export class AssetLoader {
     return frameKey ? this.textures.get(frameKey) : undefined;
   }
 
-  resolveActionTexture(
+  resolveActionSequence(
     actionSetIndex: ActionSetMap,
     setId: string,
     preferredActions: readonly string[],
     rotation: number,
-    frameIndex = 0,
-  ): Texture | undefined {
+  ): AnimSequence | undefined {
     const setEntry = actionSetIndex[setId];
     if (!setEntry) return undefined;
 
@@ -636,17 +646,20 @@ export class AssetLoader {
       const closest = resolveClosestAngleKey(angles, rotation);
       seq = closest !== undefined ? actionEntry[closest] : undefined;
     }
-    if (!seq || seq.frames.length === 0) return undefined;
+    return seq && seq.frames.length > 0 ? seq : undefined;
+  }
+
+  resolveActionTexture(
+    actionSetIndex: ActionSetMap,
+    setId: string,
+    preferredActions: readonly string[],
+    rotation: number,
+    frameIndex = 0,
+  ): Texture | undefined {
+    const seq = this.resolveActionSequence(actionSetIndex, setId, preferredActions, rotation);
+    if (!seq) return undefined;
     const frameKey = seq.frames[frameIndex % seq.frames.length];
-    if (!frameKey) return undefined;
-    const tex = this.textures.get(frameKey);
-    if (!tex && this.manifest) {
-      const cat = AssetLoader.getCategoryForFrameKey(frameKey);
-      if (cat && !this.loadedCategories.has(cat) && !this.pendingCategories.has(cat)) {
-        void this.ensureCategories([cat]);
-      }
-    }
-    return tex;
+    return frameKey ? this.getOrRequestTexture(frameKey) : undefined;
   }
 
   private getSortedAngleKeys(actionEntry: Record<number, AnimSequence>): number[] {

@@ -9,6 +9,7 @@ import {
 } from '../src/shared/progression';
 import { generateRandomMap } from '../src/shared/RandomMapGenerator';
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
+import { computeBuildingAnimFrame, resolveBuildingAnimationSpec } from '../src/render/MapRenderer';
 import { WorldMirror } from '../src/render/WorldMirror';
 import { createEconomyBuilding } from '../src/sim/economy/Production';
 import { CollectorUnit } from '../src/sim/entities/UnitEntity';
@@ -1073,6 +1074,119 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     expect(aiTowerInfo.radiusInfo?.kind).toBe('combat');
     expect(aiTowerInfo.radiusInfo?.siblingCount).toBe(0);
   });
+
+  it('Building Animations: animates Windmill blades & multi-frame buildings and keeps continuous production smoothly in work action', () => {
+    // 1. Windmill visual specs: full speed when grinding, gentle breeze when idle, frozen when paused/constructing
+    const baseWindmill = {
+      id: 42,
+      buildingId: BUILDINGS.WINDMILL,
+      x: 10,
+      y: 10,
+      sizeX: 2,
+      sizeY: 2,
+      rotation: 45,
+      actionSetId: 'as_windmill0',
+      action: 'work',
+      level: TIER.CITIZENS,
+      ownerId: FACTIONS.PLAYER,
+    };
+    const wmWork = resolveBuildingAnimationSpec(baseWindmill);
+    expect(wmWork.animate).toBe(true);
+    expect(wmWork.preferredActions[0]).toBe('work');
+    expect(wmWork.speedMultiplier).toBe(1.0);
+
+    const wmIdle = resolveBuildingAnimationSpec({ ...baseWindmill, action: 'idle' });
+    expect(wmIdle.animate).toBe(true);
+    expect(wmIdle.preferredActions[0]).toBe('work');
+    expect(wmIdle.speedMultiplier).toBeGreaterThan(0);
+    expect(wmIdle.speedMultiplier).toBeLessThan(1.0);
+
+    const wmPaused = resolveBuildingAnimationSpec({ ...baseWindmill, paused: true });
+    expect(wmPaused.animate).toBe(false);
+    expect(wmPaused.preferredActions[0]).toBe('idle');
+
+    const wmSite = resolveBuildingAnimationSpec({ ...baseWindmill, underConstruction: true });
+    expect(wmSite.animate).toBe(false);
+    expect(wmSite.preferredActions[0]).toBe('idle');
+
+    // Market square & animal pastures stay lively; standard workshops follow their active action
+    const sqSpec = resolveBuildingAnimationSpec({
+      ...baseWindmill,
+      buildingId: BUILDINGS.MAIN_SQUARE,
+      actionSetId: 'as_mainsquare0',
+      action: 'idle',
+    });
+    expect(sqSpec.preferredActions[0]).toBe('work');
+
+    const bakeryIdle = resolveBuildingAnimationSpec({
+      ...baseWindmill,
+      buildingId: BUILDINGS.BAKERY,
+      actionSetId: 'as_bakery0',
+      action: 'idle',
+    });
+    expect(bakeryIdle.preferredActions[0]).toBe('idle');
+
+    // 2. Frame progression covers all 35 windmill frames smoothly and desynchronizes neighboring buildings
+    const seenFrames = new Set<number>();
+    for (let t = 0; t < 2000; t += 40) {
+      seenFrames.add(computeBuildingAnimFrame(t, 42, 2000, 35, 1.0));
+    }
+    expect(seenFrames.size).toBeGreaterThanOrEqual(30);
+    expect(computeBuildingAnimFrame(500, 42, 2000, 35, 0)).toBe(0);
+    expect(computeBuildingAnimFrame(500, 42, 2000, 1, 1.0)).toBe(0);
+    const fA = computeBuildingAnimFrame(0, 10, 2000, 35, 1.0);
+    const fB = computeBuildingAnimFrame(0, 11, 2000, 35, 1.0);
+    expect(fA).not.toBe(fB);
+
+    // 3. Continuous production keeps action='work' across consecutive cycles without 1-tick idle flicker
+    const { gameData, mapData } = createTwoIslandFixtures();
+    gameData.buildings[BUILDINGS.WINDMILL] = createDef(BUILDINGS.WINDMILL, 'windmill', {
+      sizeX: 2,
+      sizeY: 2,
+      radius: 8,
+      buildingCosts: { [RES.GOLD]: 100 },
+      storage: { type: 'SlotsStorage', slotSizes: { [RES.CORN]: 8, [RES.FLOUR]: 8 } },
+      productionLines: [{ id: 'flour', time: 1, consumes: [[RES.CORN, -1]], produces: [[RES.FLOUR, 1]] }],
+      actionsets: { [TIER.SAILORS]: [{ setId: 'as_windmill0', weight: 10 }] },
+    });
+    gameData.actionSetIndex['as_windmill0'] = {
+      idle: { 45: { durationMs: 5000, frames: ['idle_0'] } },
+      work: { 45: { durationMs: 2000, frames: ['w0', 'w1', 'w2'] } },
+    };
+
+    const world = new SimWorld(955, mapData, gameData, false, null, false, {
+      matchSettings: { aiCount: 0, enablePirates: false, enableDisasters: false, startResources: 'abundant' },
+    });
+    expect(world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 10, 45).ok).toBe(true);
+    let wmId = 0;
+    for (let ty = 7; ty <= 14 && !wmId; ty += 2) {
+      for (let tx = 8; tx <= 14 && !wmId; tx += 2) {
+        const res = world.placeBuilding(BUILDINGS.WINDMILL, tx, ty, 45);
+        if (res.ok) wmId = res.diff.addedBuildings[0]!.id;
+      }
+    }
+    expect(wmId).toBeGreaterThan(0);
+
+    const eb = world.econBuildings.get(wmId)!;
+    eb.storage.add(RES.CORN, 2);
+    // Start cycle 1
+    world.stepTick();
+    expect(eb.instance.action).toBe('work');
+
+    // Step across cycle 1 completion into cycle 2: action must NEVER flicker to 'idle' while corn remains
+    for (let i = 0; i < TICK_RATE * 2 + 2; i++) {
+      world.stepTick();
+      if (eb.storage.get(RES.CORN) > 0 || eb.producing) {
+        expect(eb.instance.action).toBe('work');
+      }
+    }
+    expect(eb.storage.get(RES.FLOUR)).toBe(2);
+
+    // Once corn is exhausted and cycle 2 finishes, next tick cleanly transitions to 'idle'
+    world.stepTick();
+    expect(eb.instance.action).toBe('idle');
+  });
 });
+
 
 

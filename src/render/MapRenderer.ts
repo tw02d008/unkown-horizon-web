@@ -9,7 +9,7 @@ import {
   UNITS,
   type CameraRotation,
 } from '../shared/constants';
-import type { BuildingInstanceData, GameData, MapData, MapTileTuple } from '../shared/types';
+import type { AnimSequence, BuildingInstanceData, GameData, MapData, MapTileTuple } from '../shared/types';
 import type { AssetLoader } from './AssetLoader';
 import type { InterpolatedUnitSlot } from './ViewSync';
 import { DepthSorter, type DepthSortable } from './iso/DepthSort';
@@ -27,9 +27,80 @@ import type { RenderLayers } from './layers/Layers';
 const OCEAN_PADDING = 20;
 const MEGA_WATER_STEP = 10;
 
+const AMBIENT_WORK_BUILDINGS = new Set<number>([
+  BUILDINGS.MAIN_SQUARE,
+  BUILDINGS.PASTURE,
+  BUILDINGS.CATTLE_RUN,
+  BUILDINGS.PIGSTY,
+]);
+
+export interface BuildingAnimationSpec {
+  readonly preferredActions: readonly string[];
+  readonly animate: boolean;
+  readonly speedMultiplier: number;
+}
+
+/**
+ * Determines which action sequence and speed a building should visually play.
+ * - Paused or under-construction buildings freeze cleanly on static `idle`.
+ * - Windmills turn briskly while grinding (`work`) and gently in the coastal breeze when idle.
+ * - Market squares and animal pastures stay lively even when idle.
+ * - All other workshops, signal fires, beehives, tents, and crop fields play their authentic
+ *   multi-frame Unknown Horizons sprite sequences whenever their active action has >1 frame.
+ */
+export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingAnimationSpec {
+  if (b.underConstruction || b.paused) {
+    return {
+      preferredActions: ['idle', 'idle_full'],
+      animate: false,
+      speedMultiplier: 0,
+    };
+  }
+  if (b.buildingId === BUILDINGS.WINDMILL) {
+    return {
+      preferredActions: ['work', 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.42,
+    };
+  }
+  if (AMBIENT_WORK_BUILDINGS.has(b.buildingId)) {
+    return {
+      preferredActions: ['work', 'idle', 'idle_full'],
+      animate: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.72,
+    };
+  }
+  return {
+    preferredActions: [b.action, 'idle', 'idle_full'],
+    animate: true,
+    speedMultiplier: 1.0,
+  };
+}
+
+/**
+ * Computes a deterministic, per-building phase-offset animation frame index
+ * respecting Unknown Horizons' per-action `durationMs` (`tm_*` timing).
+ */
+export function computeBuildingAnimFrame(
+  elapsedMs: number,
+  entityId: number,
+  durationMs: number,
+  frameCount: number,
+  speedMultiplier = 1,
+): number {
+  if (frameCount <= 1 || speedMultiplier <= 0) return 0;
+  const effectiveDuration = Math.max(200, (durationMs > 0 ? durationMs : 5000) / speedMultiplier);
+  const phaseMs = (Math.imul(entityId, 2654435761) >>> 0) % Math.max(1, Math.round(effectiveDuration));
+  const progress = (((elapsedMs + phaseMs) % effectiveDuration) + effectiveDuration) % effectiveDuration / effectiveDuration;
+  return Math.floor(progress * frameCount) % frameCount;
+}
+
 interface RenderedEntity extends DepthSortable {
   data: BuildingInstanceData;
   readonly sprite: Sprite;
+  animSeq?: AnimSequence;
+  animSpeed: number;
+  lastFrameIndex: number;
 }
 
 interface RenderedUnit extends DepthSortable {
@@ -89,6 +160,7 @@ export class MapRenderer {
   private readonly depthSorter = new DepthSorter();
   private readonly entities: RenderedEntity[] = [];
   private readonly vegetationEntities: RenderedEntity[] = [];
+  private readonly animatedEntities: RenderedEntity[] = [];
   private readonly roadSprites = new Map<number, RenderedEntity>();
   private readonly entityById = new Map<number, RenderedEntity>();
   private readonly unitSprites = new Map<number, RenderedUnit>();
@@ -100,6 +172,7 @@ export class MapRenderer {
   private currentMap: MapData | null = null;
   private rotation: CameraRotation = 45;
   private unitRenderStamp = 0;
+  private lastElapsedMs = 0;
 
   constructor(layers: RenderLayers, assets: AssetLoader, gameData: GameData) {
     this.layers = layers;
@@ -281,6 +354,7 @@ export class MapRenderer {
     for (const child of this.layers.decal.removeChildren()) child.destroy();
     this.entities.length = 0;
     this.vegetationEntities.length = 0;
+    this.animatedEntities.length = 0;
     this.entityById.clear();
     this.roadSprites.clear();
     this.unitSprites.clear();
@@ -307,6 +381,8 @@ export class MapRenderer {
       zOrder: 0,
       data: b,
       sprite,
+      animSpeed: 1,
+      lastFrameIndex: -1,
     };
     if (b.buildingId === BUILDINGS.TRAIL || b.buildingId === BUILDINGS.GRAVEL_PATH) {
       this.layers.decal.addChild(sprite);
@@ -323,8 +399,11 @@ export class MapRenderer {
   }
 
   /**
-   * Zero-allocation procedural wind sway for visible vegetation (`TREE` & `AMBIENT`),
-   * leaving trunks grounded at their anchor while smoothly swaying canopies sub-pixel.
+   * Zero-allocation per-frame ambient & building animations for visible viewport entities:
+   * 1) Procedural wind sway for vegetation (`TREE` & `AMBIENT`)
+   * 2) Multi-frame sprite playback for animated buildings (Windmill blades, Bakery, Brewery,
+   *    Distillery, Charcoal Burner, Salt Ponds, Smeltery, Toolmaker, Weaponsmith, Cannon Foundry,
+   *    Signal Fire, Main Square, Alvearies, Pastures, Cattle Runs, Pigsties, and Crop Fields).
    */
   updateAmbientAnimations(
     elapsedMs: number,
@@ -333,6 +412,7 @@ export class MapRenderer {
     minWorldY = -Infinity,
     maxWorldY = Infinity,
   ): void {
+    this.lastElapsedMs = elapsedMs;
     const pad = 128 * ASSET_SCALE;
     const x0 = minWorldX - pad;
     const x1 = maxWorldX + pad;
@@ -350,6 +430,34 @@ export class MapRenderer {
       const gust = Math.sin(elapsedMs * 0.00043 + ent.data.x * 0.14) * 0.4 + 0.6;
       ent.sprite.skew.x = breeze * gust * 0.015;
       ent.sprite.rotation = Math.sin(elapsedMs * 0.00068 + phase * 1.31) * 0.008;
+    }
+
+    for (let i = 0; i < this.animatedEntities.length; i++) {
+      const ent = this.animatedEntities[i];
+      if (!ent) continue;
+      const seq = ent.animSeq;
+      if (!seq || seq.frames.length <= 1) continue;
+      const sx = ent.sprite.x;
+      const sy = ent.sprite.y;
+      if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
+
+      const frameIdx = computeBuildingAnimFrame(
+        elapsedMs,
+        ent.id,
+        seq.durationMs,
+        seq.frames.length,
+        ent.animSpeed,
+      );
+      if (frameIdx === ent.lastFrameIndex && ent.sprite.visible) continue;
+      const frameKey = seq.frames[frameIdx];
+      if (!frameKey) continue;
+      const tex = this.assets.getOrRequestTexture(frameKey);
+      if (tex) {
+        ent.sprite.texture = tex;
+        ent.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
+        ent.sprite.visible = true;
+        ent.lastFrameIndex = frameIdx;
+      }
     }
   }
 
@@ -440,6 +548,8 @@ export class MapRenderer {
     }
     this.layers.decal.sortChildren();
 
+    this.animatedEntities.length = 0;
+
     for (let i = 0; i < this.entities.length; i++) {
       const ent = this.entities[i];
       if (!ent) continue;
@@ -449,18 +559,39 @@ export class MapRenderer {
       footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, rot, this.tempScreen);
 
       const viewRot = getBuildingViewSpriteRotation(b.rotation, rot);
-      const tex = this.assets.resolveActionTexture(
+      const animSpec = resolveBuildingAnimationSpec(b);
+      const seq = this.assets.resolveActionSequence(
         this.gameData.actionSetIndex,
         b.actionSetId,
-        [b.action, 'idle', 'idle_full'],
+        animSpec.preferredActions,
         viewRot,
       );
+      const isAnimated = Boolean(animSpec.animate && seq && seq.frames.length > 1);
+      ent.animSeq = isAnimated ? seq : undefined;
+      ent.animSpeed = animSpec.speedMultiplier;
+      const frameIdx =
+        isAnimated && seq
+          ? computeBuildingAnimFrame(
+              this.lastElapsedMs,
+              ent.id,
+              seq.durationMs,
+              seq.frames.length,
+              ent.animSpeed,
+            )
+          : 0;
+      const frameKey = seq?.frames[frameIdx];
+      const tex = frameKey ? this.assets.getOrRequestTexture(frameKey) : undefined;
       if (tex) {
         ent.sprite.texture = tex;
         ent.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
         ent.sprite.visible = true;
+        ent.lastFrameIndex = frameIdx;
       } else {
         ent.sprite.visible = false;
+        ent.lastFrameIndex = -1;
+      }
+      if (isAnimated) {
+        this.animatedEntities.push(ent);
       }
       ent.sprite.position.set(this.tempScreen.x, this.tempScreen.y);
       if (b.underConstruction) {

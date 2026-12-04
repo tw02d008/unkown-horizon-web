@@ -380,6 +380,11 @@ function stepProductionBuilding(
         changed = true;
       }
     } else {
+      if (eb.instance.action !== 'idle') {
+        eb.instance.action = 'idle';
+        updatedOut.push({ ...eb.instance });
+        changed = true;
+      }
       const refLine = lines[eb.activeLineIndex] ?? lines[0];
       if (refLine && !isLineOutputFull(eb, refLine)) {
         eb.inputWaitTicks++;
@@ -415,11 +420,6 @@ function stepProductionBuilding(
     eb.activeLineIndex = (eb.activeLineIndex + 1) % lines.length;
     eb.producing = false;
     eb.progressTicks = 0;
-    if (eb.instance.action !== 'idle') {
-      eb.instance.action = 'idle';
-      updatedOut.push({ ...eb.instance });
-      changed = true;
-    }
   }
   return changed;
 }
