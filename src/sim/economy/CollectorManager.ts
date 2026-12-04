@@ -37,7 +37,6 @@ export class CollectorManager {
   nextUnitId = 1;
   private readonly reservedTargets = new Set<number>();
   private readonly reservedPlantTiles = new Set<string>();
-  private plantDispatchNonce = 0;
   private recentPickupWaitTicks: number[] = [];
   private completedPickups = 0;
 
@@ -309,7 +308,6 @@ export class CollectorManager {
     const maxY = home.instance.y + home.instance.sizeY - 1 + radius;
     const minX = home.instance.x - radius;
     const maxX = home.instance.x + home.instance.sizeX - 1 + radius;
-    const nonce = ++this.plantDispatchNonce;
 
     const dirs: ReadonlyArray<readonly [number, number]> = [
       [1, 0],
@@ -358,7 +356,9 @@ export class CollectorManager {
         if (adjTrees >= 4 || adjOther >= 3) continue;
 
         const hash =
-          (Math.imul(tx * 73856093 ^ ty * 19349663 ^ (nonce + unit.id) * 83492791, 2654435761) >>> 0) % 1000;
+          (Math.imul(tx * 73856093 ^ ty * 19349663 ^ unit.id * 83492791 ^ home.instance.id * 2654435761, 2246822519) >>>
+            0) %
+          1000;
         const dist = Math.sqrt(dSq);
         // Strongly favor bare clearings (adjTrees === 0) near the Forester so cleared spots refill first
         const score = 20 - adjTrees * 7.5 - adjOther * 3.0 - dist * 0.6 + hash * 0.004;
