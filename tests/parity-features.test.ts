@@ -1201,30 +1201,43 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     const fB = computeBuildingAnimFrame(0, 11, 2000, 35, wmWork.speedMultiplier, wmWork);
     expect(fA).not.toBe(fB);
 
-    // 2b. Sheep pastures move calmly (never turbo even with 500ms fallback), include grazing pauses,
-    // and vary direction/phase across neighboring pastures
+    // 2b. Sheep pastures move calmly (never turbo even with 500ms fallback), ALWAYS forward (no moonwalk),
+    // include multi-stop grazing pauses, and desynchronize across neighboring pastures
     const pastureSpec = resolveBuildingAnimationSpec({
       ...baseWindmill,
       buildingId: BUILDINGS.PASTURE,
       actionSetId: 'as_pasture0',
       action: 'work',
     });
-    expect(pastureSpec.minDurationMs).toBeGreaterThanOrEqual(24000);
+    expect(pastureSpec.minDurationMs).toBeGreaterThanOrEqual(18000);
     expect(pastureSpec.restFraction).toBeGreaterThan(0);
-    expect(pastureSpec.allowReverse).toBe(true);
+    expect(pastureSpec.multiPause).toBe(true);
 
-    // Over 1 second, a 200-frame sheep pasture should advance at most ~15 frames (calm walk, not 200-frame turbo)
+    // Over 1 second, a 200-frame sheep pasture should advance at most ~18 frames (calm walk, not 200-frame turbo)
     const pastureFrames1s = new Set<number>();
     for (let t = 0; t < 1000; t += 50) {
       pastureFrames1s.add(computeBuildingAnimFrame(t, 101, 500, 200, pastureSpec.speedMultiplier, pastureSpec));
     }
-    expect(pastureFrames1s.size).toBeLessThanOrEqual(16);
+    expect(pastureFrames1s.size).toBeLessThanOrEqual(18);
 
-    // Verify grazing rest pauses exist over a full 35s cycle (consecutive 500ms samples hold the same pose)
+    // Verify animals NEVER walk backward across 10 different entity IDs and include grazing pauses
+    for (let id = 100; id < 110; id++) {
+      let prev = computeBuildingAnimFrame(0, id, 10000, 200, pastureSpec.speedMultiplier, pastureSpec);
+      for (let t = 100; t <= 30000; t += 100) {
+        const cur = computeBuildingAnimFrame(t, id, 10000, 200, pastureSpec.speedMultiplier, pastureSpec);
+        const delta = cur - prev;
+        // Must either stay paused (0), advance forward (>0, small step), or wrap cleanly near 199 -> 0
+        const validForwardOrWrap = (delta >= 0 && delta <= 10) || (prev >= 185 && cur <= 15);
+        expect(validForwardOrWrap).toBe(true);
+        prev = cur;
+      }
+    }
+
+    // Verify grazing rest pauses exist over a full cycle (consecutive 300ms samples hold the same pose)
     let holdStreak = 0;
     let maxHoldStreak = 0;
     let prevF = -1;
-    for (let t = 0; t < 38000; t += 500) {
+    for (let t = 0; t < 28000; t += 300) {
       const f = computeBuildingAnimFrame(t, 101, 10000, 200, pastureSpec.speedMultiplier, pastureSpec);
       if (f === prevF) {
         holdStreak++;
@@ -1236,14 +1249,20 @@ describe('Original Unknown Horizons Parity Features (Pillars 1-6)', () => {
     }
     expect(maxHoldStreak).toBeGreaterThanOrEqual(3);
 
-    // Signal fire flickers calmly (>= 2.5s loop, not 500ms strobe)
+    // Signal fire flickers smoothly (~1.2-1.5s loop -> ~8-12 FPS, neither 500ms strobe nor choppy 3.5 FPS)
     const fireSpec = resolveBuildingAnimationSpec({
       ...baseWindmill,
       buildingId: BUILDINGS.SIGNAL_FIRE,
       actionSetId: 'as_signalfire0',
       action: 'idle',
     });
-    expect(fireSpec.minDurationMs).toBeGreaterThanOrEqual(2500);
+    expect(fireSpec.minDurationMs).toBeGreaterThanOrEqual(1100);
+    expect(fireSpec.minDurationMs).toBeLessThanOrEqual(1600);
+    const fireFrames1s = new Set<number>();
+    for (let t = 0; t < 1000; t += 50) {
+      fireFrames1s.add(computeBuildingAnimFrame(t, 77, 1400, 10, fireSpec.speedMultiplier, fireSpec));
+    }
+    expect(fireFrames1s.size).toBeGreaterThanOrEqual(6);
 
     // 3. Continuous production keeps action='work' across consecutive cycles without 1-tick idle flicker
     const { gameData, mapData } = createTwoIslandFixtures();

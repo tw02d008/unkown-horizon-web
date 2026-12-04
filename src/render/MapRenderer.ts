@@ -46,7 +46,7 @@ export interface BuildingAnimationSpec {
   readonly minDurationMs: number;
   readonly durationScale: number;
   readonly restFraction: number;
-  readonly allowReverse: boolean;
+  readonly multiPause: boolean;
   readonly tempoJitter: number;
 }
 
@@ -57,18 +57,21 @@ const FROZEN_ANIM_SPEC: BuildingAnimationSpec = {
   minDurationMs: 5000,
   durationScale: 1,
   restFraction: 0,
-  allowReverse: false,
+  multiPause: false,
   tempoJitter: 0,
 };
 
 /**
- * Determines which action sequence, calm natural tempo, and organic per-building variation
+ * Determines which action sequence, natural tempo, and organic per-building variation
  * a building should visually play.
+ * - All animations always play forward (animals/people never walk backward).
  * - Paused or under-construction buildings freeze cleanly on static `idle`.
- * - Windmills turn gracefully (~4.8s/rev while grinding, ~10.5s/rev in the coastal breeze).
- * - Animal pastures (sheep, cattle, pigs) graze slowly with organic rest pauses, varied speeds,
- *   and alternating directions so adjacent farms never move in robotic lockstep.
- * - Signal fires flicker gently (~3s loop) and crop fields grow slowly (~30s cycle).
+ * - Windmills turn gracefully (~3.5s/rev while grinding, ~5.8s/rev in the coastal breeze).
+ * - Animal pastures (sheep, cattle, pigs) graze calmly at ~11-14 FPS with two variable
+ *   per-cycle grazing pauses and individual tempo/phase offsets so neighboring farms look distinct.
+ * - Signal fires flicker smoothly (~1.3s loop -> ~8-12 FPS, neither strobing nor choppy).
+ * - Workshops stay smooth (>=8 FPS) while slow multi-stage sprites (smeltery, charcoal, crops)
+ *   honor their long original `tm_*` durations.
  */
 export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingAnimationSpec {
   if (b.underConstruction || b.paused) {
@@ -78,11 +81,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
     return {
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
-      speedMultiplier: b.action === 'work' ? 1.0 : 0.45,
-      minDurationMs: 4800,
-      durationScale: 2.4,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.6,
+      minDurationMs: 3500,
+      durationScale: 1.75,
       restFraction: 0,
-      allowReverse: false,
+      multiPause: false,
       tempoJitter: 0.12,
     };
   }
@@ -90,11 +93,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
     return {
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
-      speedMultiplier: b.action === 'work' ? 1.0 : 0.8,
-      minDurationMs: 28000,
-      durationScale: 2.8,
-      restFraction: 0.3,
-      allowReverse: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.85,
+      minDurationMs: 20000,
+      durationScale: 2.0,
+      restFraction: 0.28,
+      multiPause: true,
       tempoJitter: 0.22,
     };
   }
@@ -102,11 +105,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
     return {
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
-      speedMultiplier: b.action === 'work' ? 1.0 : 0.8,
-      minDurationMs: 24000,
-      durationScale: 3.5,
-      restFraction: 0.32,
-      allowReverse: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.85,
+      minDurationMs: 16000,
+      durationScale: 2.6,
+      restFraction: 0.3,
+      multiPause: true,
       tempoJitter: 0.22,
     };
   }
@@ -114,11 +117,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
     return {
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
-      speedMultiplier: b.action === 'work' ? 1.0 : 0.8,
-      minDurationMs: 16000,
-      durationScale: 3.5,
-      restFraction: 0.28,
-      allowReverse: true,
+      speedMultiplier: b.action === 'work' ? 1.0 : 0.85,
+      minDurationMs: 10000,
+      durationScale: 2.5,
+      restFraction: 0.26,
+      multiPause: true,
       tempoJitter: 0.2,
     };
   }
@@ -127,11 +130,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
       preferredActions: [b.action, 'idle', 'idle_full'],
       animate: true,
       speedMultiplier: 1.0,
-      minDurationMs: 2800,
-      durationScale: 2.0,
+      minDurationMs: 1200,
+      durationScale: 0.92,
       restFraction: 0,
-      allowReverse: false,
-      tempoJitter: 0.14,
+      multiPause: false,
+      tempoJitter: 0.12,
     };
   }
   if (b.buildingId === BUILDINGS.MAIN_SQUARE) {
@@ -139,11 +142,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
       preferredActions: ['work', 'idle', 'idle_full'],
       animate: true,
       speedMultiplier: 1.0,
-      minDurationMs: 8500,
-      durationScale: 4.0,
-      restFraction: 0.18,
-      allowReverse: true,
-      tempoJitter: 0.16,
+      minDurationMs: 2200,
+      durationScale: 2.2,
+      restFraction: 0.16,
+      multiPause: false,
+      tempoJitter: 0.15,
     };
   }
   if (b.buildingId === BUILDINGS.RESIDENTIAL) {
@@ -151,11 +154,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
       preferredActions: [b.action, 'idle', 'idle_full'],
       animate: true,
       speedMultiplier: 1.0,
-      minDurationMs: 9500,
-      durationScale: 4.5,
-      restFraction: 0.35,
-      allowReverse: true,
-      tempoJitter: 0.22,
+      minDurationMs: 2400,
+      durationScale: 2.4,
+      restFraction: 0.28,
+      multiPause: false,
+      tempoJitter: 0.2,
     };
   }
   if (b.buildingId === BUILDINGS.ALVEARIES) {
@@ -163,11 +166,11 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
       preferredActions: [b.action, 'idle', 'idle_full'],
       animate: true,
       speedMultiplier: 1.0,
-      minDurationMs: 6000,
-      durationScale: 2.8,
-      restFraction: 0.15,
-      allowReverse: true,
-      tempoJitter: 0.18,
+      minDurationMs: 2400,
+      durationScale: 1.2,
+      restFraction: 0.12,
+      multiPause: false,
+      tempoJitter: 0.16,
     };
   }
   if (CROP_FIELD_BUILDINGS.has(b.buildingId)) {
@@ -178,7 +181,7 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
       minDurationMs: 30000,
       durationScale: 1.0,
       restFraction: 0,
-      allowReverse: false,
+      multiPause: false,
       tempoJitter: 0.15,
     };
   }
@@ -186,10 +189,10 @@ export function resolveBuildingAnimationSpec(b: BuildingInstanceData): BuildingA
     preferredActions: [b.action, 'idle', 'idle_full'],
     animate: true,
     speedMultiplier: 1.0,
-    minDurationMs: 3600,
-    durationScale: 1.6,
+    minDurationMs: 1000,
+    durationScale: 1.15,
     restFraction: 0,
-    allowReverse: false,
+    multiPause: false,
     tempoJitter: 0.12,
   };
 }
@@ -201,10 +204,11 @@ function hashEntityUint(entityId: number, salt: number): number {
 }
 
 /**
- * Computes a calm, deterministic, organically varied animation frame index per building:
- * - Respects per-building minimum durations & `tm_*` timings (never strobing on 500ms defaults)
- * - Adds deterministic tempo jitter & phase offset so identical neighboring buildings desynchronize
- * - Inserts smooth zero-jump grazing/idle pauses & alternating direction where appropriate
+ * Computes a smooth, strictly forward-playing, organically varied animation frame index per building:
+ * - Respects per-building minimum durations & `tm_*` timings so fires stay fluid and pastures stay calm
+ * - Adds deterministic tempo jitter & full-cycle phase offset so identical neighboring buildings desynchronize
+ * - Inserts smooth zero-jump grazing/idle pauses (two per-cycle shifting pauses for pastures) so animals
+ *   pause at different spots each lap without ever walking backward
  */
 export function computeBuildingAnimFrame(
   elapsedMs: number,
@@ -212,45 +216,75 @@ export function computeBuildingAnimFrame(
   durationMs: number,
   frameCount: number,
   speedMultiplier = 1,
-  spec?: Pick<BuildingAnimationSpec, 'minDurationMs' | 'durationScale' | 'restFraction' | 'allowReverse' | 'tempoJitter'>,
+  spec?: Pick<BuildingAnimationSpec, 'minDurationMs' | 'durationScale' | 'restFraction' | 'multiPause' | 'tempoJitter'>,
 ): number {
   if (frameCount <= 1 || speedMultiplier <= 0) return 0;
 
-  const minDur = spec?.minDurationMs ?? 3600;
-  const durScale = spec?.durationScale ?? 1.5;
+  const minDur = spec?.minDurationMs ?? 1000;
+  const durScale = spec?.durationScale ?? 1.15;
   const jitter = spec?.tempoJitter ?? 0.12;
   const baseRest = spec?.restFraction ?? 0;
-  const allowReverse = spec?.allowReverse ?? false;
+  const multiPause = spec?.multiPause ?? false;
 
   const rawDur = durationMs > 0 ? durationMs * durScale : minDur;
   const tempoUnit = (hashEntityUint(entityId, 0x9e3779b1) % 1000) / 1000;
   const tempoFactor = 1 + (tempoUnit * 2 - 1) * jitter;
   const effectiveDuration = Math.max(400, (Math.max(minDur, rawDur) * tempoFactor) / speedMultiplier);
 
-  const phaseMs = hashEntityUint(entityId, 0x85ebca6b) % Math.max(1, Math.round(effectiveDuration));
-  const cycleU = (((elapsedMs + phaseMs) % effectiveDuration) + effectiveDuration) % effectiveDuration / effectiveDuration;
+  // Golden-ratio low-discrepancy spacing guarantees consecutively placed farms/windmills
+  // (adjacent entity IDs) start far apart in the cycle instead of clustering by chance.
+  const goldenPhase = (entityId * 0.6180339887498949) % 1;
+  const hashJitter = ((hashEntityUint(entityId, 0x85ebca6b) % 1000) / 1000) * 0.12;
+  const phaseMs = (((goldenPhase + hashJitter) % 1) + 1) % 1 * effectiveDuration;
+  const shiftedMs = elapsedMs + phaseMs;
+  const cycleIndex = Math.floor(shiftedMs / effectiveDuration);
+  const cycleU = (((shiftedMs % effectiveDuration) + effectiveDuration) % effectiveDuration) / effectiveDuration;
 
   let motionProgress = cycleU;
   if (baseRest > 0.01) {
-    const restVar = (hashEntityUint(entityId, 0xc2b2ae35) % 1000) / 1000;
-    const restFrac = Math.min(0.55, Math.max(0.08, baseRest * (0.65 + restVar * 0.7)));
-    const pauseAt = 0.15 + ((hashEntityUint(entityId, 0x27d4eb2f) % 1000) / 1000) * 0.7;
+    const cycleSalt = Math.imul(cycleIndex + 1, 0x27d4eb2f);
+    const restVar = (hashEntityUint(entityId, 0xc2b2ae35 ^ cycleSalt) % 1000) / 1000;
+    const restFrac = Math.min(0.48, Math.max(0.08, baseRest * (0.7 + restVar * 0.6)));
     const activeFrac = 1 - restFrac;
-    const pauseStart = pauseAt * activeFrac;
-    if (cycleU < pauseStart) {
-      motionProgress = cycleU / activeFrac;
-    } else if (cycleU < pauseStart + restFrac) {
-      motionProgress = pauseAt;
+
+    if (multiPause) {
+      // Two distinct grazing stops per lap whose positions & split vary gently from lap to lap
+      const p1 = 0.12 + ((hashEntityUint(entityId, 0x165667b1 ^ cycleSalt) % 1000) / 1000) * 0.3;
+      const p2 = 0.56 + ((hashEntityUint(entityId, 0x94d049bb ^ cycleSalt) % 1000) / 1000) * 0.32;
+      const split = 0.32 + ((hashEntityUint(entityId, 0x62a9d9ed ^ cycleSalt) % 1000) / 1000) * 0.36;
+      const r1 = restFrac * split;
+      const r2 = restFrac - r1;
+
+      const s1Start = p1 * activeFrac;
+      const s1End = s1Start + r1;
+      const s2Start = p2 * activeFrac + r1;
+      const s2End = s2Start + r2;
+
+      if (cycleU < s1Start) {
+        motionProgress = cycleU / activeFrac;
+      } else if (cycleU < s1End) {
+        motionProgress = p1;
+      } else if (cycleU < s2Start) {
+        motionProgress = (cycleU - r1) / activeFrac;
+      } else if (cycleU < s2End) {
+        motionProgress = p2;
+      } else {
+        motionProgress = (cycleU - restFrac) / activeFrac;
+      }
     } else {
-      motionProgress = (cycleU - restFrac) / activeFrac;
+      const pauseAt = 0.15 + ((hashEntityUint(entityId, 0x27d4eb2f ^ cycleSalt) % 1000) / 1000) * 0.7;
+      const pauseStart = pauseAt * activeFrac;
+      if (cycleU < pauseStart) {
+        motionProgress = cycleU / activeFrac;
+      } else if (cycleU < pauseStart + restFrac) {
+        motionProgress = pauseAt;
+      } else {
+        motionProgress = (cycleU - restFrac) / activeFrac;
+      }
     }
   }
 
-  let idx = Math.floor(motionProgress * frameCount) % frameCount;
-  if (allowReverse && (hashEntityUint(entityId, 0x165667b1) & 1) === 1) {
-    idx = (frameCount - 1 - idx) % frameCount;
-  }
-  return idx;
+  return Math.floor(Math.min(0.999999, Math.max(0, motionProgress)) * frameCount) % frameCount;
 }
 
 interface RenderedEntity extends DepthSortable {
