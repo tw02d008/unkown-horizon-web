@@ -1,137 +1,313 @@
-import { Container, Graphics } from 'pixi.js';
+import { Container, Matrix, Sprite, Texture } from 'pixi.js';
 import type { CameraRotation } from '../shared/constants';
 import { FOG_CELL_SIZE, type FogOfWarGrid } from '../shared/fogOfWar';
 import { gridToScreen } from './iso/IsoMath';
 
+const PX_PER_CELL = 6;
+const PAD_CELLS = 2;
+
+function hash2d(ix: number, iy: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function smoothNoise2d(x: number, y: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const a = hash2d(ix, iy);
+  const b = hash2d(ix + 1, iy);
+  const c = hash2d(ix, iy + 1);
+  const d = hash2d(ix + 1, iy + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function fbmCloud(x: number, y: number): number {
+  return (
+    smoothNoise2d(x, y) * 0.54 +
+    smoothNoise2d(x * 2.07 + 13.4, y * 2.07 + 7.1) * 0.30 +
+    smoothNoise2d(x * 4.21 + 29.7, y * 4.21 + 19.3) * 0.16
+  );
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Renders completely opaque (100 % blickdicht) nautical Fog of War over unexplored 2×2-tile blocks,
- * with a soft cloudy mist bank along the explored/unexplored frontier.
+ * Separable horizontal + vertical box blur on a Float32Array.
+ * Running two passes approximates a silky Gaussian falloff with zero browser-filter quirks.
+ */
+function boxBlurPass(src: Float32Array, tmp: Float32Array, dst: Float32Array, w: number, h: number, radius: number): void {
+  const inv = 1 / (radius * 2 + 1);
+  // Horizontal
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    let sum = 0;
+    for (let dx = -radius; dx <= radius; dx++) {
+      const sx = dx < 0 ? 0 : dx >= w ? w - 1 : dx;
+      sum += src[row + sx]!;
+    }
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum * inv;
+      const outX = x - radius < 0 ? 0 : x - radius;
+      const inX = x + radius + 1 >= w ? w - 1 : x + radius + 1;
+      sum += src[row + inX]! - src[row + outX]!;
+    }
+  }
+  // Vertical
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let dy = -radius; dy <= radius; dy++) {
+      const sy = dy < 0 ? 0 : dy >= h ? h - 1 : dy;
+      sum += tmp[sy * w + x]!;
+    }
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = sum * inv;
+      const outY = y - radius < 0 ? 0 : y - radius;
+      const inY = y + radius + 1 >= h ? h - 1 : y + radius + 1;
+      sum += tmp[inY * w + x]! - tmp[outY * w + x]!;
+    }
+  }
+}
+
+/**
+ * Renders atmospheric, 100 % opaque cloud-bank Fog of War using a single GPU-filtered Sprite
+ * projected with the exact isometric affine matrix (`grid -> screen`).
  *
- * Uses per-row run-length merging with individual convex `.poly().fill()` calls so PixiJS v8
- * triangulation never punches even-odd holes where polygons touch, and aligns strictly to tile
- * boundaries (`tile - 0.5`).
+ * - Every unexplored cell has `alpha = 1.0` (completely impossible to see through).
+ * - A 2-pass blurred + FBM-modulated cloud frontier fades smoothly into the explored rim,
+ *   producing soft Anno-style maritime mist with zero hard edges or geometric artifacts.
  */
 export class FogOfWarLayer {
   private readonly container = new Container({ label: 'fog-of-war' });
-  private readonly shroudGfx = new Graphics({ label: 'fog-of-war-shroud' });
-  private readonly mistGfx = new Graphics({ label: 'fog-of-war-mist' });
+  private sprite: Sprite | null = null;
+  private texture: Texture | null = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private imgData: ImageData | null = null;
+
   private grid: FogOfWarGrid | null = null;
   private rotation: CameraRotation = 45;
+
+  private texW = 0;
+  private texH = 0;
+  private cloudField: Float32Array | null = null;
+  private detailField: Float32Array | null = null;
+  private rawBuf: Float32Array | null = null;
+  private tmpBuf: Float32Array | null = null;
+  private blurBuf: Float32Array | null = null;
+
   private readonly p0 = { x: 0, y: 0 };
-  private readonly p1 = { x: 0, y: 0 };
-  private readonly p2 = { x: 0, y: 0 };
-  private readonly p3 = { x: 0, y: 0 };
-  private readonly pc = { x: 0, y: 0 };
+  private readonly px = { x: 0, y: 0 };
+  private readonly py = { x: 0, y: 0 };
 
   constructor(parent: Container) {
-    this.container.addChild(this.shroudGfx, this.mistGfx);
     parent.addChild(this.container);
   }
 
   setGrid(grid: FogOfWarGrid | null, rot: CameraRotation): void {
     this.grid = grid;
     this.rotation = rot;
-    this.rebuild();
+    if (!grid || !grid.enabled) {
+      if (this.sprite) this.sprite.visible = false;
+      return;
+    }
+    this.ensureBuffers(grid);
+    this.rebuildTexture();
+    this.updateTransform();
   }
 
   setRotation(rot: CameraRotation): void {
     if (rot === this.rotation) return;
     this.rotation = rot;
-    this.rebuild();
+    this.updateTransform();
   }
 
   applyRevealed(indices: readonly number[]): void {
     if (!this.grid || !this.grid.enabled || indices.length === 0) return;
     if (this.grid.applyRevealedIndices(indices)) {
-      this.rebuild();
+      this.rebuildTexture();
     }
   }
 
   clear(): void {
     this.grid = null;
-    this.shroudGfx.clear();
-    this.mistGfx.clear();
+    if (this.sprite) {
+      this.sprite.visible = false;
+    }
   }
 
-  private rebuild(): void {
-    this.shroudGfx.clear();
-    this.mistGfx.clear();
+  private ensureBuffers(g: FogOfWarGrid): void {
+    if (typeof document === 'undefined') return;
+    const w = (g.cols + PAD_CELLS * 2) * PX_PER_CELL;
+    const h = (g.rows + PAD_CELLS * 2) * PX_PER_CELL;
+    if (this.texW === w && this.texH === h && this.canvas && this.sprite) {
+      return;
+    }
+
+    this.texW = w;
+    this.texH = h;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    this.canvas = canvas;
+    this.ctx = ctx;
+    this.imgData = ctx.createImageData(w, h);
+
+    const len = w * h;
+    this.rawBuf = new Float32Array(len);
+    this.tmpBuf = new Float32Array(len);
+    this.blurBuf = new Float32Array(len);
+
+    // Precompute smooth multi-octave cloud fields once per map size
+    const cloud = new Float32Array(len);
+    const detail = new Float32Array(len);
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      const ny = y * 0.045;
+      const dy = y * 0.11;
+      for (let x = 0; x < w; x++) {
+        cloud[row + x] = fbmCloud(x * 0.045, ny);
+        detail[row + x] = fbmCloud(x * 0.11 + 41.2, dy + 17.8);
+      }
+    }
+    this.cloudField = cloud;
+    this.detailField = detail;
+
+    if (this.sprite) {
+      this.container.removeChild(this.sprite);
+      this.sprite.destroy();
+    }
+    if (this.texture) {
+      this.texture.destroy(true);
+    }
+
+    const tex = Texture.from({ resource: canvas, scaleMode: 'linear' });
+    const spr = new Sprite(tex);
+    spr.label = 'fog-of-war-sprite';
+    this.texture = tex;
+    this.sprite = spr;
+    this.container.addChild(spr);
+  }
+
+  private rebuildTexture(): void {
     const g = this.grid;
-    if (!g || !g.enabled) return;
+    if (
+      !g ||
+      !g.enabled ||
+      !this.ctx ||
+      !this.imgData ||
+      !this.rawBuf ||
+      !this.tmpBuf ||
+      !this.blurBuf ||
+      !this.cloudField ||
+      !this.detailField ||
+      !this.texture ||
+      !this.sprite
+    ) {
+      return;
+    }
+
+    const w = this.texW;
+    const h = this.texH;
+    const raw = this.rawBuf;
+    const tmp = this.tmpBuf;
+    const blur = this.blurBuf;
+    const cloud = this.cloudField;
+    const detail = this.detailField;
+
+    // 1) Rasterize unexplored cells into the grid-space density buffer (with outer padding = unexplored)
+    for (let py = 0; py < h; py++) {
+      const cy = Math.floor(py / PX_PER_CELL) - PAD_CELLS;
+      const row = py * w;
+      const inY = cy >= 0 && cy < g.rows;
+      const cellRow = cy * g.cols;
+      for (let px = 0; px < w; px++) {
+        const cx = Math.floor(px / PX_PER_CELL) - PAD_CELLS;
+        const explored = inY && cx >= 0 && cx < g.cols && g.cells[cellRow + cx] === 1;
+        raw[row + px] = explored ? 0 : 1;
+      }
+    }
+
+    // 2) Two separable box-blur passes create a silky, isotropic Gaussian falloff
+    boxBlurPass(raw, tmp, blur, w, h, 4);
+    boxBlurPass(blur, tmp, raw, w, h, 4);
+    // `raw` now holds the double-blurred fog density in [0..1]
+
+    // 3) Shade organic maritime cloud banks:
+    //    - Interior unexplored (density >= 0.48): alpha = 255 (100 % opaque, nothing can shine through)
+    //      with subtle billowing slate-blue / silver-grey cloud billows so it looks like rich fog.
+    //    - Frontier (density 0.06 .. 0.48): FBM-modulated soft mist fading seamlessly onto explored tiles.
+    const data = this.imgData.data;
+    const len = w * h;
+    for (let i = 0; i < len; i++) {
+      const d = raw[i]!;
+      const c = cloud[i]!;
+      const dt = detail[i]!;
+
+      // Modulate the frontier organically with cloud noise while guaranteeing 100 % opacity even on unexplored corners
+      const modulated = d + (c - 0.5) * 0.20 + (dt - 0.5) * 0.08;
+      const alphaF = smoothstep(0.04, 0.34, modulated);
+
+      const off = i * 4;
+      if (alphaF <= 0.004) {
+        data[off] = 0;
+        data[off + 1] = 0;
+        data[off + 2] = 0;
+        data[off + 3] = 0;
+        continue;
+      }
+
+      // Billowing cloud texture: deeper slate-navy in troughs, soft misty silver-blue on cloud crests,
+      // and slightly brighter maritime mist right along the translucent frontier.
+      const billow = c * 0.65 + dt * 0.35;
+      const rimGlow = (1 - smoothstep(0.30, 0.80, d)) * 0.42;
+      const brightness = Math.min(1, billow * 0.85 + rimGlow);
+
+      // Deep nautical cloud palette (#182838 troughs -> #6b849b crests -> #a8bfd2 misty edge)
+      const r = Math.round(24 + brightness * 112);
+      const gCol = Math.round(40 + brightness * 124);
+      const b = Math.round(56 + brightness * 134);
+
+      data[off] = r;
+      data[off + 1] = gCol;
+      data[off + 2] = b;
+      data[off + 3] = Math.round(alphaF * 255);
+    }
+
+    this.ctx.putImageData(this.imgData, 0, 0);
+    this.texture.source.update();
+    this.sprite.visible = true;
+  }
+
+  private updateTransform(): void {
+    const g = this.grid;
+    if (!g || !g.enabled || !this.sprite) return;
 
     const rot = this.rotation;
-    // Tiny overscan eliminates subpixel hairline seams between adjacent spans without overlap holes.
-    const seamPad = 0.08;
-    const shroudStyle = { color: 0x07131f, alpha: 1 };
+    const tilesPerPx = FOG_CELL_SIZE / PX_PER_CELL;
+    const originX = g.minX - PAD_CELLS * FOG_CELL_SIZE - 0.5;
+    const originY = g.minY - PAD_CELLS * FOG_CELL_SIZE - 0.5;
 
-    // Pass 1: 100 % opaque merged row spans covering EVERY unexplored cell (inner + border).
-    for (let cy = 0; cy < g.rows; cy++) {
-      const rowOff = cy * g.cols;
-      const y0 = g.minY + cy * FOG_CELL_SIZE - 0.5 - seamPad;
-      const y1 = g.minY + (cy + 1) * FOG_CELL_SIZE - 0.5 + seamPad;
+    gridToScreen(originX, originY, rot, this.p0);
+    gridToScreen(originX + tilesPerPx, originY, rot, this.px);
+    gridToScreen(originX, originY + tilesPerPx, rot, this.py);
 
-      let cx = 0;
-      while (cx < g.cols) {
-        if (g.cells[rowOff + cx] === 1) {
-          cx++;
-          continue;
-        }
-        const startCx = cx;
-        while (cx < g.cols && g.cells[rowOff + cx] !== 1) {
-          cx++;
-        }
-        const endCx = cx;
+    const a = this.px.x - this.p0.x;
+    const b = this.px.y - this.p0.y;
+    const c = this.py.x - this.p0.x;
+    const d = this.py.y - this.p0.y;
 
-        const x0 = g.minX + startCx * FOG_CELL_SIZE - 0.5 - seamPad;
-        const x1 = g.minX + endCx * FOG_CELL_SIZE - 0.5 + seamPad;
-
-        gridToScreen(x0, y0, rot, this.p0);
-        gridToScreen(x1, y0, rot, this.p1);
-        gridToScreen(x1, y1, rot, this.p2);
-        gridToScreen(x0, y1, rot, this.p3);
-
-        this.shroudGfx
-          .poly([
-            this.p0.x, this.p0.y,
-            this.p1.x, this.p1.y,
-            this.p2.x, this.p2.y,
-            this.p3.x, this.p3.y,
-          ])
-          .fill(shroudStyle);
-      }
-    }
-
-    // Pass 2: Soft maritime cloud/mist puffs along the frontier between explored and unexplored cells.
-    // Drawn ON TOP of the 100 % opaque shroud so nothing behind the frontier can ever peek through.
-    for (let cy = 0; cy < g.rows; cy++) {
-      const rowOff = cy * g.cols;
-      for (let cx = 0; cx < g.cols; cx++) {
-        if (g.cells[rowOff + cx] === 1) continue;
-
-        const touchesExplored =
-          (cx > 0 && g.cells[rowOff + cx - 1] === 1) ||
-          (cx + 1 < g.cols && g.cells[rowOff + cx + 1] === 1) ||
-          (cy > 0 && g.cells[rowOff - g.cols + cx] === 1) ||
-          (cy + 1 < g.rows && g.cells[rowOff + g.cols + cx] === 1);
-        if (!touchesExplored) continue;
-
-        const tileCx = g.minX + (cx + 0.5) * FOG_CELL_SIZE - 0.5;
-        const tileCy = g.minY + (cy + 0.5) * FOG_CELL_SIZE - 0.5;
-        gridToScreen(tileCx, tileCy, rot, this.pc);
-
-        const hash = ((cx * 73856093) ^ (cy * 19349663)) & 0xff;
-        const rx = 38 + (hash % 14);
-        const ry = 20 + ((hash >> 3) % 8);
-        const ox = ((hash & 7) - 3.5) * 2.5;
-        const oy = (((hash >> 4) & 7) - 3.5) * 1.5;
-
-        this.mistGfx
-          .ellipse(this.pc.x + ox, this.pc.y + oy, rx, ry)
-          .fill({ color: 0x0d2136, alpha: 0.72 });
-        this.mistGfx
-          .ellipse(this.pc.x + ox * 0.4, this.pc.y + oy * 0.4 - 4, rx * 0.7, ry * 0.65)
-          .fill({ color: 0x1d3b57, alpha: 0.28 });
-      }
-    }
+    this.sprite.setFromMatrix(new Matrix(a, b, c, d, this.p0.x, this.p0.y));
   }
 }
