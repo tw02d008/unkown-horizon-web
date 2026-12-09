@@ -9,6 +9,7 @@ import { getBuildingRadiusInfo, getRequiredBuildingTier } from '../src/shared/pr
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
 import { SimWorld } from '../src/sim/world/SimWorld';
 import { PanelRenderGuard } from '../src/ui/domStability';
+import { pickDefaultMapEntry, sortMapsForMenu } from '../src/ui/StartOverlay';
 import { parseTouchPreference, TouchGestureTracker } from '../src/ui/TouchController';
 
 function createMinimalBuildingDef(
@@ -770,6 +771,37 @@ describe('UX & Bugfix verification suite', () => {
         value: prevWin,
       });
     }
+  });
+
+  it('picks a multi-island map as default instead of development so AI opponents can settle', () => {
+    const mk = (id: string, islandCount: number) => ({
+      id,
+      name: id,
+      file: `assets/maps/${id}.json`,
+      width: 120,
+      height: 120,
+      tileCount: 2500,
+      islandCount,
+      properties: {},
+    });
+    const maps = [
+      mk('development', 2),
+      mk('test-map-tiny', 1),
+      mk('quattro', 4),
+      mk('full-house', 6),
+      mk('singularity40', 1),
+    ];
+
+    const picked = pickDefaultMapEntry(maps);
+    expect(picked?.id).toBe('quattro');
+
+    const sorted = sortMapsForMenu(maps);
+    expect(sorted[0]?.id).toBe('quattro');
+    expect(sorted[1]?.id).toBe('full-house');
+    expect(sorted.at(-1)?.id).not.toBe('quattro');
+    expect(sorted.findIndex((m) => m.id === 'development')).toBeGreaterThan(
+      sorted.findIndex((m) => m.id === 'full-house'),
+    );
   });
 });
 

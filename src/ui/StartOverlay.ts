@@ -11,6 +11,46 @@ import type { SaveSlotMeta } from './SaveStorage';
 
 export const RANDOM_MAP_ID = '__random__';
 
+/** Preferred multi-island maps for default freeplay so AI rivals always have islands to settle. */
+const PREFERRED_DEFAULT_MAP_IDS: readonly string[] = [
+  'quattro',
+  'full-house',
+  'fight-for-res',
+  'triple',
+  'rouver',
+  'mp-dev',
+];
+
+const DEV_OR_TINY_MAP_IDS = new Set(['development', 'test-map-tiny', 'singularity40']);
+
+/** Picks a proper multi-island map as default instead of the single/dev test map. */
+export function pickDefaultMapEntry(maps: readonly MapIndexEntry[]): MapIndexEntry | undefined {
+  if (maps.length === 0) return undefined;
+  for (const preferredId of PREFERRED_DEFAULT_MAP_IDS) {
+    const found = maps.find((m) => m.id === preferredId && m.islandCount >= 3);
+    if (found) return found;
+  }
+  const multiIsland = maps
+    .filter((m) => m.islandCount >= 3 && !DEV_OR_TINY_MAP_IDS.has(m.id))
+    .sort((a, b) => b.islandCount - a.islandCount || b.tileCount - a.tileCount);
+  if (multiIsland[0]) return multiIsland[0];
+  const nonDev = maps.find((m) => !DEV_OR_TINY_MAP_IDS.has(m.id));
+  return nonDev ?? maps[0];
+}
+
+/** Sorts maps with proper multi-island worlds first and dev/tiny maps at the end. */
+export function sortMapsForMenu(maps: readonly MapIndexEntry[]): MapIndexEntry[] {
+  const rank = (m: MapIndexEntry): number => {
+    const prefIdx = PREFERRED_DEFAULT_MAP_IDS.indexOf(m.id);
+    if (prefIdx >= 0) return prefIdx;
+    if (DEV_OR_TINY_MAP_IDS.has(m.id)) return 100 + (m.id === 'development' ? 0 : 1);
+    return 50 - Math.min(20, m.islandCount);
+  };
+  return [...maps].sort((a, b) => rank(a) - rank(b) || b.islandCount - a.islandCount);
+}
+
+export type StartMenuTab = 'play' | 'saves' | 'settings';
+
 export interface StartOverlayCallbacks {
   onStartOrResume: (
     mapId: string,
@@ -53,11 +93,21 @@ function formatSavedTime(iso: string): string {
 }
 
 /**
- * Clean start & pause modal overlay allowing scenario/map/random-map/match-settings selection,
- * multi-slot savegame management, quick resume, and control reference.
+ * Clean, tabbed start & pause modal overlay keeping the initial play screen uncluttered:
+ * - Tab 1 ("Spielen"): Map, Difficulty, collapsible advanced options, Start & Quick-Resume.
+ * - Tab 2 ("Spielstände"): Named saves, auto-saves, quick save/load, JSON import/export.
+ * - Tab 3 ("Einstellungen"): Touch/Desktop mode, graphics quality, audio & controls reference.
  */
 export class StartOverlay {
   private readonly root = document.getElementById('start-overlay');
+  private readonly tabPlayBtn = document.getElementById('start-tab-play') as HTMLButtonElement | null;
+  private readonly tabSavesBtn = document.getElementById('start-tab-saves') as HTMLButtonElement | null;
+  private readonly tabSettingsBtn = document.getElementById('start-tab-settings') as HTMLButtonElement | null;
+  private readonly panePlay = document.getElementById('start-pane-play');
+  private readonly paneSaves = document.getElementById('start-pane-saves');
+  private readonly paneSettings = document.getElementById('start-pane-settings');
+  private readonly advSummaryEl = document.getElementById('start-advanced-summary');
+
   private readonly mapSel = document.getElementById('start-map-select') as HTMLSelectElement | null;
   private readonly randomBox = document.getElementById('start-random-box');
   private readonly randomSeedInput = document.getElementById('start-random-seed') as HTMLInputElement | null;
@@ -74,7 +124,6 @@ export class StartOverlay {
   private readonly loadBtn = document.getElementById('btn-start-load') as HTMLButtonElement | null;
   private readonly closeBtn = document.getElementById('btn-menu-close') as HTMLButtonElement | null;
   private readonly openMenuBtn = document.getElementById('btn-main-menu') as HTMLButtonElement | null;
-  private readonly savesBox = document.getElementById('start-saves-box');
   private readonly saveNameInput = document.getElementById('save-slot-name') as HTMLInputElement | null;
   private readonly saveNamedBtn = document.getElementById('btn-save-named') as HTMLButtonElement | null;
   private readonly saveSlotsList = document.getElementById('save-slots-list');
@@ -91,21 +140,26 @@ export class StartOverlay {
     callbacks: StartOverlayCallbacks,
   ): void {
     this.callbacks = callbacks;
+    const sortedMaps = sortMapsForMenu(maps);
+
+    if (this.tabPlayBtn) this.tabPlayBtn.onclick = () => this.setActiveTab('play');
+    if (this.tabSavesBtn) this.tabSavesBtn.onclick = () => this.setActiveTab('saves');
+    if (this.tabSettingsBtn) this.tabSettingsBtn.onclick = () => this.setActiveTab('settings');
 
     if (this.mapSel) {
       this.mapSel.replaceChildren();
+      for (const m of sortedMaps) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = `${getGermanMapName(m.id, m.name)} (${m.islandCount} Inseln)`;
+        if (m.id === defaultMapId) opt.selected = true;
+        this.mapSel.appendChild(opt);
+      }
+
       const randOpt = document.createElement('option');
       randOpt.value = RANDOM_MAP_ID;
       randOpt.textContent = '🎲 Zufallskarte (Archipel-Generator)';
       this.mapSel.appendChild(randOpt);
-
-      for (const m of maps) {
-        const opt = document.createElement('option');
-        opt.value = m.id;
-        opt.textContent = `${getGermanMapName(m.id, m.name)} (${m.islandCount} Inseln · ${m.width}×${m.height})`;
-        if (m.id === defaultMapId) opt.selected = true;
-        this.mapSel.appendChild(opt);
-      }
       this.mapSel.onchange = () => this.syncConditionalFields();
     }
 
@@ -130,6 +184,10 @@ export class StartOverlay {
         this.scenSel.appendChild(opt);
       }
       this.scenSel.onchange = () => this.syncConditionalFields();
+    }
+
+    for (const el of [this.aiCountSel, this.startResSel, this.piratesChk, this.disastersChk]) {
+      if (el) el.onchange = () => this.syncAdvancedSummary();
     }
 
     if (this.loadBtn) {
@@ -178,7 +236,17 @@ export class StartOverlay {
       };
     }
 
+    this.setActiveTab('play');
     this.syncConditionalFields();
+  }
+
+  setActiveTab(tab: StartMenuTab): void {
+    this.tabPlayBtn?.classList.toggle('active', tab === 'play');
+    this.tabSavesBtn?.classList.toggle('active', tab === 'saves');
+    this.tabSettingsBtn?.classList.toggle('active', tab === 'settings');
+    if (this.panePlay) this.panePlay.style.display = tab === 'play' ? 'flex' : 'none';
+    if (this.paneSaves) this.paneSaves.style.display = tab === 'saves' ? 'flex' : 'none';
+    if (this.paneSettings) this.paneSettings.style.display = tab === 'settings' ? 'flex' : 'none';
   }
 
   private readMatchSettings(chosenMap: string): MatchSettings {
@@ -212,6 +280,25 @@ export class StartOverlay {
     if (this.matchOptsBox) {
       this.matchOptsBox.style.display = isFreeplay ? 'grid' : 'none';
     }
+    this.syncAdvancedSummary();
+  }
+
+  private syncAdvancedSummary(): void {
+    if (!this.advSummaryEl) return;
+    const scenVal = this.scenSel?.value ?? 'freeplay';
+    if (scenVal !== 'freeplay') {
+      const scenLabel = this.scenSel?.selectedOptions[0]?.textContent ?? 'Szenario';
+      this.advSummaryEl.textContent = `Szenario: ${scenLabel}`;
+      return;
+    }
+    const ai = Number.parseInt(this.aiCountSel?.value ?? '1', 10);
+    const parts = [`${ai} KI`];
+    if (this.piratesChk?.checked) parts.push('Piraten');
+    if (this.disastersChk?.checked) parts.push('Katastrophen');
+    const resPreset = this.startResSel?.value;
+    if (resPreset === 'scarce') parts.push('Knappe Vorräte');
+    else if (resPreset === 'abundant') parts.push('Reichlich Vorräte');
+    this.advSummaryEl.textContent = parts.join(' · ');
   }
 
   setHasQuickSave(hasSave: boolean): void {
@@ -220,8 +307,8 @@ export class StartOverlay {
 
   renderSaveSlots(slots: readonly SaveSlotMeta[]): void {
     this.setHasQuickSave(slots.length > 0);
-    if (this.savesBox) {
-      this.savesBox.style.display = this.hasPlayed || slots.length > 0 ? 'flex' : 'none';
+    if (this.tabSavesBtn) {
+      this.tabSavesBtn.textContent = slots.length > 0 ? `💾 Spielstände (${slots.length})` : '💾 Spielstände';
     }
     if (this.saveNameInput && this.saveNamedBtn) {
       this.saveNameInput.disabled = !this.hasPlayed;
@@ -312,16 +399,14 @@ export class StartOverlay {
     return this.visible;
   }
 
-  show(): void {
+  show(tab: StartMenuTab = 'play'): void {
     this.visible = true;
+    this.setActiveTab(tab);
     if (this.root) this.root.style.display = 'flex';
     if (this.openMenuBtn) this.openMenuBtn.classList.add('active');
     if (this.closeBtn) this.closeBtn.style.display = this.hasPlayed ? 'inline-block' : 'none';
     if (this.startBtn) {
-      this.startBtn.textContent = this.hasPlayed ? '▶ Neue Partie / Anwenden' : '▶ Spiel starten';
-    }
-    if (this.savesBox) {
-      this.savesBox.style.display = 'flex';
+      this.startBtn.textContent = this.hasPlayed ? '▶ Neue Partie starten' : '▶ Spiel starten';
     }
     if (this.saveNameInput && this.saveNamedBtn) {
       this.saveNameInput.disabled = !this.hasPlayed;

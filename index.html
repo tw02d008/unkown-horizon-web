@@ -1698,6 +1698,118 @@
         border-top: 1px solid rgba(224, 225, 221, 0.14);
         padding-top: 8px;
       }
+      .start-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .start-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        padding: 4px;
+        border-radius: 8px;
+        background: rgba(10, 20, 34, 0.72);
+        border: 1px solid rgba(224, 225, 221, 0.12);
+      }
+      .start-tab-btn {
+        background: transparent;
+        color: #94a3b8;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        padding: 7px 8px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+      }
+      .start-tab-btn:hover {
+        color: #e2e8f0;
+        background: rgba(27, 38, 59, 0.7);
+      }
+      .start-tab-btn.active {
+        background: #2c4b6e;
+        color: #f4d35e;
+        border-color: rgba(244, 211, 94, 0.55);
+      }
+      .start-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .start-advanced {
+        border: 1px solid rgba(224, 225, 221, 0.16);
+        border-radius: 8px;
+        background: rgba(15, 29, 48, 0.55);
+        padding: 7px 10px;
+      }
+      .start-advanced > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 600;
+        color: #cbd5e1;
+        list-style: none;
+        user-select: none;
+      }
+      .start-advanced > summary::-webkit-details-marker {
+        display: none;
+      }
+      .start-advanced > summary::before {
+        content: '▸';
+        margin-right: 4px;
+        color: #f4d35e;
+        transition: transform 0.12s ease;
+      }
+      .start-advanced[open] > summary::before {
+        content: '▾';
+      }
+      .start-advanced-summary {
+        font-size: 11px;
+        font-weight: 400;
+        color: #94a3b8;
+        margin-left: auto;
+      }
+      .start-advanced-body {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(224, 225, 221, 0.12);
+      }
+      .insp-fert-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+      .insp-fert-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 3px 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        background: rgba(20, 83, 45, 0.48);
+        border: 1px solid rgba(74, 222, 128, 0.42);
+        color: #dcfce7;
+      }
+      .insp-fert-chip.deposit {
+        background: rgba(30, 58, 138, 0.35);
+        border-color: rgba(147, 197, 253, 0.36);
+        color: #dbeafe;
+      }
+      .insp-fert-chip.empty {
+        background: rgba(30, 41, 59, 0.45);
+        border-color: rgba(148, 163, 184, 0.22);
+        color: #94a3b8;
+        font-weight: 400;
+      }
       #loading-overlay {
         position: fixed;
         inset: 0;
@@ -2969,133 +3081,156 @@
         <div class="start-header">
           <div>
             <h1>Unknown Horizons</h1>
-            <p class="start-sub">Spiel-, Welt-, Speicher- &amp; Einstellungsmenü</p>
+            <p class="start-sub">Inselwelt wählen &amp; lossegeln</p>
           </div>
-          <button id="btn-menu-close" type="button" class="start-close-btn" style="display: none" title="Menü schließen (Esc)">
-            ✕ Weiter
-          </button>
+          <div class="start-header-actions">
+            <button id="btn-menu-help" type="button" class="start-close-btn" title="Online-Hilfe &amp; Anleitung (F1)">❓ Hilfe</button>
+            <button id="btn-menu-close" type="button" class="start-close-btn" style="display: none" title="Menü schließen (Esc)">
+              ✕ Weiter
+            </button>
+          </div>
         </div>
 
-        <div class="start-section">
-          <div class="start-section-title">Spiel &amp; Welt</div>
-          <div class="start-field">
-            <label for="start-map-select">Karte wählen</label>
-            <select id="start-map-select"></select>
-          </div>
-          <div id="start-random-box" class="start-opt-grid" style="display: none">
+        <div class="start-tabs" role="tablist">
+          <button id="start-tab-play" type="button" class="start-tab-btn active" role="tab">⛵ Spielen</button>
+          <button id="start-tab-saves" type="button" class="start-tab-btn" role="tab">💾 Spielstände</button>
+          <button id="start-tab-settings" type="button" class="start-tab-btn" role="tab">⚙ Einstellungen</button>
+        </div>
+
+        <div id="start-pane-play" class="start-pane">
+          <div class="start-section">
             <div class="start-field">
-              <label for="start-random-seed">Karten-Seed</label>
-              <div class="start-inline-seed">
-                <input id="start-random-seed" type="number" min="1" max="999999" value="4242" />
-                <button id="btn-random-seed-roll" type="button" title="Neuen Zufalls-Seed würfeln">🎲</button>
+              <label for="start-map-select">Inselwelt</label>
+              <select id="start-map-select"></select>
+            </div>
+            <div id="start-random-box" class="start-opt-grid" style="display: none">
+              <div class="start-field">
+                <label for="start-random-seed">Karten-Seed</label>
+                <div class="start-inline-seed">
+                  <input id="start-random-seed" type="number" min="1" max="999999" value="4242" />
+                  <button id="btn-random-seed-roll" type="button" title="Neuen Zufalls-Seed würfeln">🎲</button>
+                </div>
+              </div>
+              <div class="start-field">
+                <label for="start-random-size">Kartengröße</label>
+                <select id="start-random-size">
+                  <option value="small">Klein (4 Inseln)</option>
+                  <option value="medium" selected>Mittel (6 Inseln)</option>
+                  <option value="large">Groß (8 Inseln)</option>
+                </select>
               </div>
             </div>
             <div class="start-field">
-              <label for="start-random-size">Kartengröße</label>
-              <select id="start-random-size">
-                <option value="small">Klein (4 Inseln)</option>
-                <option value="medium" selected>Mittel (6 Inseln)</option>
-                <option value="large">Groß (8 Inseln)</option>
+              <label for="start-difficulty-select">Schwierigkeitsgrad</label>
+              <select id="start-difficulty-select">
+                <option value="relaxed">Entspannt — viel Startkapital, milder Unterhalt</option>
+                <option value="normal" selected>Normal — ausgewogenes Startkapital &amp; Unterhalt</option>
+                <option value="hard">Anspruchsvoll — knappes Kapital, +35 % Unterhalt</option>
               </select>
             </div>
+
+            <details class="start-advanced">
+              <summary>
+                <span>Erweiterte Optionen &amp; Szenarien</span>
+                <span id="start-advanced-summary" class="start-advanced-summary">1 KI · Piraten · Katastrophen</span>
+              </summary>
+              <div class="start-advanced-body">
+                <div class="start-field">
+                  <label for="start-scenario-select">Modus / Szenario</label>
+                  <select id="start-scenario-select"></select>
+                </div>
+                <div id="start-match-options" class="start-opt-grid">
+                  <div class="start-field">
+                    <label for="start-ai-count">KI-Gegner</label>
+                    <select id="start-ai-count">
+                      <option value="0">0 (Nur du &amp; Freihändler)</option>
+                      <option value="1" selected>1 (Vasco da Gama)</option>
+                      <option value="2">2 (Vasco &amp; Barbarossa)</option>
+                    </select>
+                  </div>
+                  <div class="start-field">
+                    <label for="start-resources-select">Startressourcen</label>
+                    <select id="start-resources-select">
+                      <option value="scarce">Knapp (70 %)</option>
+                      <option value="standard" selected>Standard (100 %)</option>
+                      <option value="abundant">Reichlich (150 %)</option>
+                    </select>
+                  </div>
+                  <label class="start-check-row">
+                    <input id="start-pirates-chk" type="checkbox" checked />
+                    <span>🏴‍☠️ Piraten aktiv</span>
+                  </label>
+                  <label class="start-check-row">
+                    <input id="start-disasters-chk" type="checkbox" checked />
+                    <span>🔥 Katastrophen (Brand/Pest)</span>
+                  </label>
+                </div>
+              </div>
+            </details>
           </div>
-          <div class="start-field">
-            <label for="start-scenario-select">Modus / Szenario</label>
-            <select id="start-scenario-select"></select>
-          </div>
-          <div class="start-field">
-            <label for="start-difficulty-select">Schwierigkeitsgrad</label>
-            <select id="start-difficulty-select">
-              <option value="relaxed">Entspannt (viel Startkapital, milder Unterhalt)</option>
-              <option value="normal" selected>Normal (knappes Startkapital, echter Unterhalt)</option>
-              <option value="hard">Anspruchsvoll (sehr knappes Kapital, +35 % Unterhalt)</option>
-            </select>
-          </div>
-          <div id="start-match-options" class="start-opt-grid">
-            <div class="start-field">
-              <label for="start-ai-count">KI-Gegner</label>
-              <select id="start-ai-count">
-                <option value="0">0 (Nur du &amp; Freihändler)</option>
-                <option value="1" selected>1 (Vasco da Gama)</option>
-                <option value="2">2 (Vasco &amp; Admiral Barbarossa)</option>
-              </select>
-            </div>
-            <div class="start-field">
-              <label for="start-resources-select">Startressourcen</label>
-              <select id="start-resources-select">
-                <option value="scarce">Knapp (70 %)</option>
-                <option value="standard" selected>Standard (100 %)</option>
-                <option value="abundant">Reichlich (150 %)</option>
-              </select>
-            </div>
-            <label class="start-check-row">
-              <input id="start-pirates-chk" type="checkbox" checked />
-              <span>🏴‍☠️ Piraten aktiv</span>
-            </label>
-            <label class="start-check-row">
-              <input id="start-disasters-chk" type="checkbox" checked />
-              <span>🔥 Katastrophen (Brand/Pest)</span>
-            </label>
-          </div>
+
           <div class="start-actions">
             <button id="btn-start-play" type="button" class="start-primary">▶ Spiel starten</button>
-            <button id="btn-start-load" type="button" class="start-secondary" style="display: none">📂 Letzten Stand laden</button>
-            <button id="btn-menu-help" type="button" class="start-secondary">❓ Online-Hilfe</button>
+            <button id="btn-start-load" type="button" class="start-secondary" style="display: none">📂 Weiterspielen</button>
           </div>
         </div>
 
-        <div id="start-saves-box" class="start-section">
-          <div class="start-section-title">Spielstände &amp; Auto-Save (alle 3 Min.)</div>
-          <div class="save-name-row">
-            <input id="save-slot-name" type="text" maxlength="40" placeholder="Name für neuen Spielstand…" disabled />
-            <button id="btn-save-named" type="button" class="start-secondary" disabled>💾 Speichern</button>
+        <div id="start-pane-saves" class="start-pane" style="display: none">
+          <div id="start-saves-box" class="start-section">
+            <div class="start-section-title">Spielstände &amp; Auto-Save (alle 3 Min.)</div>
+            <div class="save-name-row">
+              <input id="save-slot-name" type="text" maxlength="40" placeholder="Name für neuen Spielstand…" disabled />
+              <button id="btn-save-named" type="button" class="start-secondary" disabled>💾 Speichern</button>
+            </div>
+            <div id="save-slots-list"></div>
+            <div class="start-grid-actions">
+              <button id="btn-save-idb" type="button" class="start-secondary" title="Schnellspeicherung in IndexedDB">
+                ⚡ Schnellspeichern
+              </button>
+              <button id="btn-load-idb" type="button" class="start-secondary" title="Schnellspeicherung laden">
+                📂 Schnellladen
+              </button>
+              <button id="btn-export-json" type="button" class="start-secondary" title="Spielstand als .json exportieren">
+                ⬇ JSON exportieren
+              </button>
+              <button id="btn-import-json" type="button" class="start-secondary" title="Spielstand-.json importieren">
+                ⬆ JSON importieren
+              </button>
+            </div>
+            <input id="import-file-input" type="file" accept=".json,application/json" style="display: none" />
           </div>
-          <div id="save-slots-list"></div>
-          <div class="start-grid-actions">
-            <button id="btn-save-idb" type="button" class="start-secondary" title="Schnellspeicherung in IndexedDB">
-              ⚡ Schnellspeichern
-            </button>
-            <button id="btn-load-idb" type="button" class="start-secondary" title="Schnellspeicherung laden">
-              📂 Schnellladen
-            </button>
-            <button id="btn-export-json" type="button" class="start-secondary" title="Spielstand als .json exportieren">
-              ⬇ JSON exportieren
-            </button>
-            <button id="btn-import-json" type="button" class="start-secondary" title="Spielstand-.json importieren">
-              ⬆ JSON importieren
-            </button>
-          </div>
-          <input id="import-file-input" type="file" accept=".json,application/json" style="display: none" />
         </div>
 
-        <div class="start-section">
-          <div class="start-section-title">Einstellungen &amp; System</div>
-          <div class="start-row">
-            <label for="touch-ui-mode">Bedienung / Oberfläche</label>
-            <select id="touch-ui-mode" title="Touch-Modus für iPad &amp; Tablets oder klassische Desktop-Oberfläche">
-              <option value="auto">Automatisch (iPad / Maus)</option>
-              <option value="touch">Touch / iPad erzwingen</option>
-              <option value="desktop">Desktop / Maus erzwingen</option>
-            </select>
+        <div id="start-pane-settings" class="start-pane" style="display: none">
+          <div class="start-section">
+            <div class="start-section-title">Bedienung, Grafik &amp; Ton</div>
+            <div class="start-row">
+              <label for="touch-ui-mode">Bedienung / Oberfläche</label>
+              <select id="touch-ui-mode" title="Touch-Modus für iPad &amp; Tablets oder klassische Desktop-Oberfläche">
+                <option value="auto">Automatisch (iPad / Maus)</option>
+                <option value="touch">Touch / iPad erzwingen</option>
+                <option value="desktop">Desktop / Maus erzwingen</option>
+              </select>
+            </div>
+            <div class="start-row">
+              <label for="graphics-quality">Grafik-Qualität (Shader &amp; Glow)</label>
+              <select id="graphics-quality" title="Grafik-Qualität (Wasser-Shader, Wolkenschatten, Glow)">
+                <option value="high">Hoch</option>
+                <option value="medium">Mittel</option>
+                <option value="low">Niedrig</option>
+              </select>
+            </div>
+            <div class="start-row">
+              <span>Sound &amp; Effekte (Taste M)</span>
+              <button id="btn-audio" type="button" class="start-secondary active" title="Audio Stummschaltung (M)">🔊 Ton</button>
+            </div>
+            <div class="start-status-line" id="hud-status">Unknown Horizons Web — Initialisiere...</div>
           </div>
-          <div class="start-row">
-            <label for="graphics-quality">Grafik-Qualität (Shader &amp; Glow)</label>
-            <select id="graphics-quality" title="Grafik-Qualität (Wasser-Shader, Wolkenschatten, Glow)">
-              <option value="high">Hoch</option>
-              <option value="medium">Mittel</option>
-              <option value="low">Niedrig</option>
-            </select>
-          </div>
-          <div class="start-row">
-            <span>Sound &amp; Effekte (Taste M)</span>
-            <button id="btn-audio" type="button" class="start-secondary active" title="Audio Stummschaltung (M)">🔊 Ton</button>
-          </div>
-          <div class="start-status-line" id="hud-status">Unknown Horizons Web — Initialisiere...</div>
-        </div>
 
-        <div class="start-hints">
-          <strong>iPad / Touch:</strong> 1 Finger verschieben, 2 Finger zoomen, Tippen → <strong>✓ Bauen</strong>, Schiff antippen → Ziel antippen (oder 0,5 s halten).<br />
-          <strong>Desktop:</strong> Linksklick wählt/baut, Rechtsklick befiehlt Schiffe, <strong>WASD</strong> Kamera, <strong>Q/E</strong> Drehen, <strong>F1</strong> Hilfe.
+          <div class="start-hints">
+            <strong>iPad / Touch:</strong> 1 Finger verschieben, 2 Finger zoomen, Tippen → <strong>✓ Bauen</strong>, Schiff antippen → Ziel antippen (oder 0,5 s halten).<br />
+            <strong>Desktop:</strong> Linksklick wählt/baut, Rechtsklick befiehlt Schiffe, <strong>WASD</strong> Kamera, <strong>Q/E</strong> Drehen, <strong>F1</strong> Hilfe.
+          </div>
         </div>
       </div>
     </div>

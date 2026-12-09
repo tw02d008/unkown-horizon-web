@@ -513,6 +513,18 @@ export const FERTILITY_LABELS_DE: Record<FertilityKey, string> = {
   cocoa: 'Kakao',
 };
 
+export const FERTILITY_ICONS: Record<FertilityKey, string> = {
+  potatoes: '🥔',
+  sugarcane: '🎋',
+  tobacco: '🌿',
+  spices: '🌶',
+  herbs: '🌼',
+  corn: '🌾',
+  hops: '🍺',
+  grapes: '🍇',
+  cocoa: '🍫',
+};
+
 export const BUILDING_REQUIRED_FERTILITY: Record<number, FertilityKey> = {
   [BUILDINGS.POTATO_FIELD]: 'potatoes',
   [BUILDINGS.SUGARCANE_FIELD]: 'sugarcane',

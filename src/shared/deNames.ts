@@ -333,10 +333,15 @@ const DIFFICULTY_DE_LABELS: Record<string, string> = {
 };
 
 const MAP_DE_NAMES: Record<string, string> = {
-  development: 'Entwicklungs-Inselwelt',
   quattro: 'Quattro-Archipel',
-  'mp-dev': 'Großer Archipel',
   'full-house': 'Volles Haus',
+  'fight-for-res': 'Kampf um Rohstoffe',
+  triple: 'Dreier-Archipel',
+  rouver: 'Rouver-Inseln',
+  'mp-dev': 'Großer Archipel',
+  development: 'Entwicklungs-Inselwelt',
+  singularity40: 'Einzelinsel (40×40)',
+  'test-map-tiny': 'Mini-Testinsel',
   'the-unknown': 'Die Unbekannte Insel',
   tutorial: 'Einführungs-Insel',
   simple: 'Einfache Inseln',

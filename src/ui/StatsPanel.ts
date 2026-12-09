@@ -1,6 +1,13 @@
 import { BUILDINGS, FACTIONS, RES, TIER, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
-import { getTierNameDe, PRODUCTION_CHAINS, TIER_UNLOCK_HINTS_DE } from '../shared/progression';
+import {
+  FERTILITY_ICONS,
+  FERTILITY_LABELS_DE,
+  getTierNameDe,
+  PRODUCTION_CHAINS,
+  TIER_UNLOCK_HINTS_DE,
+  type FertilityKey,
+} from '../shared/progression';
 import { isPlayerBuildableId } from './BuildMenu';
 import { PanelRenderGuard } from './domStability';
 import type {
@@ -11,6 +18,25 @@ import type {
   GroundUnitSummary,
   ShipSummary,
 } from '../shared/types';
+
+export interface IslandInspectorData {
+  readonly islandId: number;
+  readonly title: string;
+  readonly ownerKind: 'unclaimed' | 'player' | 'ai' | 'trader' | 'pirate';
+  readonly ownerName?: string;
+  readonly fertilities: readonly FertilityKey[];
+  readonly deposits: {
+    readonly trees: number;
+    readonly clay: number;
+    readonly iron: number;
+    readonly stone: number;
+    readonly fish: number;
+  };
+  readonly tileCount: number;
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly isPreview?: boolean;
+}
 
 export interface StatsPanelCallbacks {
   onFocusLocation: (x: number, y: number) => void;
@@ -417,6 +443,101 @@ export class StatsPanel {
       allBtn.onclick = () => this.callbacks?.onCommandArmy?.();
       this.inspectorEl.appendChild(allBtn);
     }
+  }
+
+  showIslandInspector(data: IslandInspectorData): void {
+    if (!this.inspectorEl) return;
+    const sig = `island:${data.islandId}:${data.title}:${data.ownerKind}:${data.ownerName ?? ''}:${data.fertilities.join(',')}:${data.deposits.trees}:${data.deposits.clay}:${data.deposits.iron}:${data.deposits.stone}:${data.deposits.fish}:${data.isPreview ? 1 : 0}`;
+    if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+    this.inspectorGuard.runOrDefer(() => {
+      if (!this.inspectorEl) return;
+      if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
+      this.lastInspectorSig = sig;
+      this.renderIslandInspectorNow(data);
+    });
+  }
+
+  private renderIslandInspectorNow(data: IslandInspectorData): void {
+    if (!this.inspectorEl) return;
+    this.inspectorEl.style.display = 'flex';
+    this.inspectorEl.dataset['category'] =
+      data.ownerKind === 'player'
+        ? 'hub'
+        : data.ownerKind === 'unclaimed'
+          ? 'foreign-nature'
+          : data.ownerKind === 'pirate'
+            ? 'foreign-war'
+            : 'foreign-neutral';
+    this.inspectorEl.replaceChildren();
+
+    const sizeLabel =
+      data.tileCount >= 650 ? 'Große Insel' : data.tileCount >= 320 ? 'Mittlere Insel' : 'Kleine Insel';
+    const sub = data.isPreview
+      ? `Kontor-Vorschau · ${sizeLabel} (${data.tileCount} Felder)`
+      : `${sizeLabel} · ${data.tileCount} Landfelder`;
+
+    this.inspectorEl.appendChild(
+      this.createInspectorHeader('🏝', data.title, sub, { x: data.centerX, y: data.centerY }),
+    );
+
+    const status = document.createElement('div');
+    if (data.ownerKind === 'unclaimed') {
+      status.className = 'insp-status-banner ok';
+      status.textContent = '⛵ Unbesiedelte Insel — steuere ein Schiff an die Küste und baue ein Kontor.';
+    } else if (data.ownerKind === 'player') {
+      status.className = 'insp-status-banner ok';
+      status.textContent = '🏛 Deine Siedlung — diese Kulturen und Vorkommen stehen dir hier zur Verfügung.';
+    } else {
+      status.className = `insp-status-banner ${data.ownerKind === 'pirate' ? 'danger' : 'warn'}`;
+      status.textContent = `⚑ Besiedelt von ${data.ownerName ?? 'fremder Partei'}`;
+    }
+    this.inspectorEl.appendChild(status);
+
+    // Fertility section
+    const fertHead = document.createElement('div');
+    fertHead.className = 'insp-section-label';
+    fertHead.textContent = `🌱 Anbaubare Kulturen (${data.fertilities.length})`;
+    this.inspectorEl.appendChild(fertHead);
+
+    const fertWrap = document.createElement('div');
+    fertWrap.className = 'insp-fert-chips';
+    if (data.fertilities.length === 0) {
+      const none = document.createElement('span');
+      none.className = 'diplo-meta';
+      none.textContent = 'Keine besonderen Fruchtbarkeiten bekannt.';
+      fertWrap.appendChild(none);
+    } else {
+      for (const key of data.fertilities) {
+        const chip = document.createElement('span');
+        chip.className = 'insp-fert-chip';
+        chip.textContent = `${FERTILITY_ICONS[key] ?? '🌱'} ${FERTILITY_LABELS_DE[key] ?? key}`;
+        fertWrap.appendChild(chip);
+      }
+    }
+    this.inspectorEl.appendChild(fertWrap);
+
+    // Deposits & natural resources section
+    const depHead = document.createElement('div');
+    depHead.className = 'insp-section-label';
+    depHead.textContent = '⛏ Rohstoffvorkommen & Natur';
+    this.inspectorEl.appendChild(depHead);
+
+    const depWrap = document.createElement('div');
+    depWrap.className = 'insp-fert-chips';
+    const depItems: Array<{ icon: string; label: string; count: number; highlight?: boolean }> = [
+      { icon: '🧱', label: 'Lehm', count: data.deposits.clay, highlight: data.deposits.clay > 0 },
+      { icon: '⛏', label: 'Eisen/Berg', count: data.deposits.iron, highlight: data.deposits.iron > 0 },
+      { icon: '🪨', label: 'Stein', count: data.deposits.stone, highlight: data.deposits.stone > 0 },
+      { icon: '🐟', label: 'Fischgründe', count: data.deposits.fish, highlight: data.deposits.fish > 0 },
+      { icon: '🌲', label: 'Bäume', count: data.deposits.trees, highlight: data.deposits.trees >= 8 },
+    ];
+    for (const item of depItems) {
+      const chip = document.createElement('span');
+      chip.className = `insp-fert-chip deposit${item.count === 0 ? ' empty' : ''}`;
+      chip.textContent = item.label === 'Bäume' ? `${item.icon} ${item.count} ${item.label}` : `${item.icon} ${item.count}× ${item.label}`;
+      depWrap.appendChild(chip);
+    }
+    this.inspectorEl.appendChild(depWrap);
   }
 
   private buildInspectorSignature(info: BuildingInspectorInfo): string {

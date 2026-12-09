@@ -75,8 +75,9 @@ import {
 } from './ui/SaveStorage';
 import { ScenarioPanel } from './ui/ScenarioPanel';
 import { ShipPanel } from './ui/ShipPanel';
-import { RANDOM_MAP_ID, StartOverlay } from './ui/StartOverlay';
-import { StatsPanel } from './ui/StatsPanel';
+import type { FertilityKey } from './shared/progression';
+import { pickDefaultMapEntry, RANDOM_MAP_ID, sortMapsForMenu, StartOverlay } from './ui/StartOverlay';
+import { StatsPanel, type IslandInspectorData } from './ui/StatsPanel';
 import { VictoryOverlay } from './ui/VictoryOverlay';
 import {
   detectTouchDevice,
@@ -275,6 +276,8 @@ async function bootstrap(): Promise<void> {
   let lastUnitSlots: readonly import('./render/ViewSync').InterpolatedUnitSlot[] = [];
   let activeIslandId = 0;
   let inspectedBuildingId: number | null = null;
+  let inspectedIslandId: number | null = null;
+  let warehouseHoverIslandId: number | null = null;
   let selectedShipInspectorId: number | null = null;
   let activeScenario: ScenarioDef | null = null;
   let activeScenarioId = 'freeplay';
@@ -675,6 +678,74 @@ async function bootstrap(): Promise<void> {
     buildPreview.clearRangeOverlays();
   };
 
+  const buildIslandInspectorData = (
+    islandId: number,
+    isPreview = false,
+  ): IslandInspectorData | null => {
+    if (!worldMirror || !currentMap || islandId < 0) return null;
+    const island = currentMap.islands.find((isl) => isl.id === islandId);
+    if (!island) return null;
+
+    const wh = currentWarehouses.find((w) => w.islandId === islandId);
+    let ownerKind: IslandInspectorData['ownerKind'] = 'unclaimed';
+    let ownerName: string | undefined;
+    if (wh) {
+      if (wh.ownerId === FACTIONS.PLAYER) {
+        ownerKind = 'player';
+      } else if (wh.ownerId === FACTIONS.PIRATES) {
+        ownerKind = 'pirate';
+        ownerName = 'Piraten';
+      } else if (wh.ownerId === FACTIONS.FREE_TRADER) {
+        ownerKind = 'trader';
+        ownerName = 'Freihändler';
+      } else {
+        ownerKind = 'ai';
+        ownerName = currentDiplomacy.find((d) => d.factionId === wh.ownerId)?.name ?? 'KI-Rivale';
+      }
+    }
+
+    let trees = 0;
+    let clay = 0;
+    let iron = 0;
+    let stone = 0;
+    let fish = 0;
+    const pad = 7;
+    for (const b of worldMirror.buildings.values()) {
+      if (b.buildingId === BUILDINGS.FISH_DEPOSIT) {
+        if (
+          b.x >= island.minX - pad &&
+          b.x <= island.maxX + pad &&
+          b.y >= island.minY - pad &&
+          b.y <= island.maxY + pad
+        ) {
+          fish++;
+        }
+        continue;
+      }
+      if (worldMirror.grid.getIslandId(b.x, b.y) !== islandId) continue;
+      if (b.buildingId === BUILDINGS.TREE) trees++;
+      else if (b.buildingId === BUILDINGS.CLAY_DEPOSIT || b.buildingId === BUILDINGS.CLAY_PIT) clay++;
+      else if (b.buildingId === BUILDINGS.MOUNTAIN || b.buildingId === BUILDINGS.MINE) iron++;
+      else if (b.buildingId === BUILDINGS.STONE_DEPOSIT || b.buildingId === BUILDINGS.STONE_PIT) stone++;
+    }
+
+    const fertRaw = currentIslandFertilities[islandId] ?? [];
+    const fertilities = fertRaw as FertilityKey[];
+    const title = wh ? wh.name : `Insel #${islandId + 1}`;
+    return {
+      islandId,
+      title,
+      ownerKind,
+      ...(ownerName ? { ownerName } : {}),
+      fertilities,
+      deposits: { trees, clay, iron, stone, fish },
+      tileCount: island.tileCount,
+      centerX: Math.round((island.minX + island.maxX) / 2),
+      centerY: Math.round((island.minY + island.maxY) / 2),
+      isPreview,
+    };
+  };
+
   const refreshUnitInspector = (): void => {
     if (inspectedBuildingId !== null) return;
     const landSoldiers = currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER);
@@ -706,6 +777,31 @@ async function bootstrap(): Promise<void> {
         selectedShipInspectorId = null;
         statsPanel.showInspector(null);
       }
+      return;
+    }
+    if (inspectedIslandId !== null) {
+      const islData = buildIslandInspectorData(inspectedIslandId, false);
+      if (islData) {
+        statsPanel.showIslandInspector(islData);
+      } else {
+        inspectedIslandId = null;
+        statsPanel.showInspector(null);
+      }
+    }
+  };
+
+  const clearWarehouseIslandPreview = (): void => {
+    if (warehouseHoverIslandId !== null) {
+      warehouseHoverIslandId = null;
+      if (
+        inspectedBuildingId === null &&
+        inspectedIslandId === null &&
+        selectedShipInspectorId === null &&
+        selectedGroundUnitId === null &&
+        !armyCommandMode
+      ) {
+        statsPanel.showInspector(null);
+      }
     }
   };
 
@@ -714,8 +810,12 @@ async function bootstrap(): Promise<void> {
     const tool = buildMenu.getActiveTool();
     if (!worldMirror || !hoverGrid || tool.kind === 'none') {
       buildPreview.clearHover();
+      clearWarehouseIslandPreview();
       syncTouchActionBar();
       return;
+    }
+    if (tool.kind !== 'build' || tool.buildingId !== BUILDINGS.WAREHOUSE) {
+      clearWarehouseIslandPreview();
     }
     const camRot = camera.getRotation();
     if (tool.kind === 'demolish') {
@@ -766,6 +866,18 @@ async function bootstrap(): Promise<void> {
       },
       camRot,
     );
+    if (tool.buildingId === BUILDINGS.WAREHOUSE) {
+      const hoverIsland = check.islandId >= 0 ? check.islandId : worldMirror.grid.getIslandId(hoverGrid.x, hoverGrid.y);
+      if (hoverIsland >= 0) {
+        const islData = buildIslandInspectorData(hoverIsland, true);
+        if (islData) {
+          warehouseHoverIslandId = hoverIsland;
+          statsPanel.showIslandInspector(islData);
+        }
+      } else {
+        clearWarehouseIslandPreview();
+      }
+    }
     syncTouchActionBar();
   };
 
@@ -892,6 +1004,8 @@ async function bootstrap(): Promise<void> {
     minimap.setMap(mapData);
     startOverlay.syncSelections(mapData.id, activeScenarioId, activeDifficulty, activeMatchSettings);
     inspectedBuildingId = null;
+    inspectedIslandId = null;
+    warehouseHoverIslandId = null;
     statsPanel.showInspector(null);
     buildPreview.clearRangeOverlays();
     if (!initialBootCompleted) {
@@ -937,7 +1051,8 @@ async function bootstrap(): Promise<void> {
     resourceBar.showMessage(`🎲 ${mapData.name} (${mapData.islands.length} Inseln) erzeugt!`);
   };
 
-  const initialEntry = rawMapIndex.find((m) => m.id === 'development') ?? rawMapIndex[0];
+  const sortedMaps = sortMapsForMenu(rawMapIndex);
+  const initialEntry = pickDefaultMapEntry(rawMapIndex);
   if (!initialEntry) throw new Error('No converted maps found in maps/index.json');
 
   const refreshSaveSlotsUI = async (): Promise<void> => {
@@ -1105,7 +1220,7 @@ async function bootstrap(): Promise<void> {
   });
   startOverlay.renderSaveSlots(initialSlots);
 
-  hud.bind(rawMapIndex, initialEntry.id, {
+  hud.bind(sortedMaps, initialEntry.id, {
     onSelectMap: (mapId) => {
       const target = rawMapIndex.find((m) => m.id === mapId);
       if (target) openMap(target).catch((err: unknown) => console.error(err));
@@ -1387,6 +1502,8 @@ async function bootstrap(): Promise<void> {
       },
       onCloseInspector: () => {
         inspectedBuildingId = null;
+        inspectedIslandId = null;
+        warehouseHoverIslandId = null;
         selectedShipInspectorId = null;
         selectedGroundUnitId = null;
         armyCommandMode = false;
@@ -1699,6 +1816,7 @@ async function bootstrap(): Promise<void> {
         touchShipCommandId = null;
         shipPanel.setSelectedShipId(null);
         inspectedBuildingId = null;
+        inspectedIslandId = null;
         audio.playUiSfx('click');
         refreshRangeOverlays();
         refreshUnitInspector();
@@ -1721,6 +1839,7 @@ async function bootstrap(): Promise<void> {
         shipPanel.setSelectedShipId(clickedShip.id);
         touchShipCommandId = isTouchInteraction ? clickedShip.id : null;
         inspectedBuildingId = null;
+        inspectedIslandId = null;
         audio.playUiSfx('ships_bell');
         refreshRangeOverlays();
         refreshUnitInspector();
@@ -1783,6 +1902,7 @@ async function bootstrap(): Promise<void> {
 
       if (b && (!isRoadBuildingId(b.buildingId) || (b.buildingId === BUILDINGS.TRAIL && b.ownerId === FACTIONS.PLAYER))) {
         inspectedBuildingId = b.id;
+        inspectedIslandId = null;
         selectedShipInspectorId = null;
         selectedGroundUnitId = null;
         armyCommandMode = false;
@@ -1797,7 +1917,16 @@ async function bootstrap(): Promise<void> {
         selectedShipInspectorId = null;
         selectedGroundUnitId = null;
         armyCommandMode = false;
-        statsPanel.showInspector(null);
+        const clickedIslandId = worldMirror.grid.getIslandId(gx, gy);
+        const islData = clickedIslandId >= 0 ? buildIslandInspectorData(clickedIslandId, false) : null;
+        if (islData) {
+          inspectedIslandId = clickedIslandId;
+          statsPanel.showIslandInspector(islData);
+          audio.playUiSfx('click');
+        } else {
+          inspectedIslandId = null;
+          statsPanel.showInspector(null);
+        }
         refreshRangeOverlays();
       }
       return;
@@ -2037,6 +2166,8 @@ async function bootstrap(): Promise<void> {
       closeAllLeftPanels();
       if (isTouchUiActive || window.innerWidth <= 1180) shipPanel.setVisible(false);
       inspectedBuildingId = null;
+      inspectedIslandId = null;
+      warehouseHoverIslandId = null;
       statsPanel.showInspector(null);
       refreshRangeOverlays();
       syncTouchActionBar();
