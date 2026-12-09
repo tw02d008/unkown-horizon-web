@@ -558,5 +558,137 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       }
       break;
     }
+    case 'INIT_MULTIPLAYER': {
+      if (timerId !== null) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+      world = new SimWorld(
+        msg.seed,
+        msg.mapData,
+        msg.gameData,
+        false,
+        null,
+        msg.enforceTierUnlocks ?? true,
+        {
+          difficulty: msg.difficulty ?? 'normal',
+          enableConstructionSites: msg.enableConstructionSites ?? true,
+          enforceStorageLimits: msg.enforceStorageLimits ?? true,
+          enforceFertilities: msg.enforceFertilities ?? true,
+          enableFiniteDeposits: msg.enableFiniteDeposits ?? true,
+          enableTreeRegrowth: msg.enableTreeRegrowth ?? true,
+          ...(msg.matchSettings ? { matchSettings: msg.matchSettings } : {}),
+          humanPlayers: msg.humanPlayers,
+          localPlayerId: msg.localPlayerId,
+        },
+      );
+      hadUnitsLastTick = false;
+      emitReady(world);
+      break;
+    }
+    case 'STEP_LOCKSTEP_TURN': {
+      if (!world) return;
+      if (timerId !== null) {
+        clearInterval(timerId);
+        timerId = null;
+      }
+      const mergedDiff: MutationDiff = {
+        addedBuildings: [],
+        updatedBuildings: [],
+        removedBuildingIds: [],
+        claimedTiles: [],
+      };
+      let anyChanged = false;
+
+      // 1. Execute all synchronized commands in canonical batch order
+      for (const batch of msg.batches) {
+        for (const cmd of batch.commands) {
+          const res = world.executeMultiplayerCommand(batch.factionId, cmd);
+          if (res.ok) {
+            anyChanged = true;
+            for (const a of res.diff.addedBuildings) mergedDiff.addedBuildings.push(a);
+            for (const u of res.diff.updatedBuildings) mergedDiff.updatedBuildings.push(u);
+            for (const r of res.diff.removedBuildingIds) mergedDiff.removedBuildingIds.push(r);
+            for (const c of res.diff.claimedTiles) mergedDiff.claimedTiles.push(c);
+          }
+          if (batch.factionId === world.localPlayerId) {
+            if (res.rejected) {
+              post({
+                type: 'BUILD_REJECTED',
+                buildingId: res.rejected.buildingId,
+                reason: res.rejected.reason,
+              });
+            } else if (res.notice) {
+              post({
+                type: 'ACTION_NOTICE',
+                text: res.notice,
+                ...(res.isError ? { isError: true } : {}),
+              });
+            }
+          }
+        }
+      }
+
+      // 2. Step exact lockstep ticks
+      const ticks = Math.max(1, msg.ticksPerTurn);
+      let lastUnitSnapshot: Float32Array | null = null;
+      let lastTick = world.loop.getTick();
+      for (let i = 0; i < ticks; i++) {
+        const step = world.stepTick();
+        lastTick = step.tick;
+        lastUnitSnapshot = step.unitSnapshot;
+        if (step.stateChanged) anyChanged = true;
+        for (const a of step.addedBuildings) mergedDiff.addedBuildings.push(a);
+        for (const u of step.updatedBuildings) mergedDiff.updatedBuildings.push(u);
+        for (const r of step.removedBuildingIds) mergedDiff.removedBuildingIds.push(r);
+        for (const c of step.claimedTiles) mergedDiff.claimedTiles.push(c);
+      }
+
+      if (lastUnitSnapshot && (lastUnitSnapshot.length > 0 || hadUnitsLastTick)) {
+        hadUnitsLastTick = lastUnitSnapshot.length > 0;
+        post(
+          { type: 'UNIT_SNAPSHOT', tick: lastTick, units: lastUnitSnapshot },
+          [lastUnitSnapshot.buffer],
+        );
+      }
+
+      const fires = world.getActiveFires();
+      const plagues = world.getActivePlagues();
+      if (anyChanged || fires.length > 0 || plagues.length > 0 || msg.turn % 2 === 0) {
+        emitDiff(world, mergedDiff);
+      }
+      post({ type: 'TICK_ACK', tick: lastTick });
+      post({
+        type: 'TURN_DONE',
+        turn: msg.turn,
+        tick: lastTick,
+        stateHash: world.computeStateHash(),
+      });
+      break;
+    }
+    case 'REQUEST_MP_SNAPSHOT': {
+      if (!world) return;
+      post({
+        type: 'MP_SNAPSHOT_READY',
+        targetPeerId: msg.targetPeerId,
+        turn: msg.turn,
+        snapshot: world.exportSnapshot(msg.mapId),
+      });
+      break;
+    }
+    case 'APPLY_MP_SNAPSHOT': {
+      try {
+        if (timerId !== null) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+        world = SimWorld.fromSnapshot(msg.snapshot, msg.mapData, msg.gameData, msg.localPlayerId);
+        hadUnitsLastTick = false;
+        emitReady(world);
+      } catch (err) {
+        post({ type: 'LOAD_FAILED', reason: err instanceof Error ? err.message : String(err) });
+      }
+      break;
+    }
   }
 };

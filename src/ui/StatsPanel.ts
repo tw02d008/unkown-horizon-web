@@ -1221,7 +1221,7 @@ export class StatsPanel {
     const actions = document.createElement('div');
     actions.className = 'insp-actions';
 
-    if (info.upgradeInfo && info.ownerId === FACTIONS.PLAYER && !info.underConstruction) {
+    if (info.upgradeInfo && !isForeign && !info.underConstruction) {
       const up = info.upgradeInfo;
       const costText = Object.entries(up.costs)
         .filter(([, amt]) => amt > 0)
@@ -1256,7 +1256,7 @@ export class StatsPanel {
       actions.appendChild(copyBtn);
     }
 
-    if (info.ownerId === FACTIONS.PLAYER && info.canPause && !info.underConstruction) {
+    if (!isForeign && info.canPause && !info.underConstruction) {
       const pauseBtn = document.createElement('button');
       pauseBtn.type = 'button';
       pauseBtn.className = info.paused ? 'insp-btn success' : 'insp-btn';
@@ -1271,7 +1271,7 @@ export class StatsPanel {
     if (
       !info.repairing &&
       !info.underConstruction &&
-      info.ownerId === FACTIONS.PLAYER &&
+      !isForeign &&
       info.maxHp > 0 &&
       info.hp < info.maxHp &&
       !info.onFire
@@ -1287,7 +1287,7 @@ export class StatsPanel {
       actions.appendChild(repairBtn);
     }
 
-    if (!info.underConstruction && info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.RESIDENTIAL) {
+    if (!info.underConstruction && !isForeign && info.buildingId === BUILDINGS.RESIDENTIAL) {
       const massUpBtn = document.createElement('button');
       massUpBtn.type = 'button';
       massUpBtn.id = 'btn-upgrade-all-houses';
@@ -1298,7 +1298,7 @@ export class StatsPanel {
       actions.appendChild(massUpBtn);
     }
 
-    if (!info.underConstruction && info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.BARRACKS) {
+    if (!info.underConstruction && !isForeign && info.buildingId === BUILDINGS.BARRACKS) {
       const recruitBtn = document.createElement('button');
       recruitBtn.type = 'button';
       recruitBtn.id = 'btn-recruit-soldier';

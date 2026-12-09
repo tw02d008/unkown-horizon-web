@@ -255,6 +255,7 @@ export interface DiplomaticProposal {
   readonly id: number;
   readonly fromFactionId: number;
   readonly fromFactionName: string;
+  readonly toFactionId?: number;
   readonly kind: DiplomaticProposalKind;
   readonly goldAmount: number;
   readonly message: string;
@@ -979,6 +980,7 @@ export interface SaveGameSnapshot {
   fogOfWar?: import('./fogOfWar').FogOfWarSnapshot;
   statsHistory?: StatsHistoryPoint[];
   islandNames?: Record<number, string>;
+  humanPlayers?: import('../sim/world/PlayerState').SavedHumanPlayerState[];
   upkeepTickCounter?: number;
 }
 
@@ -1103,6 +1105,41 @@ export type MainToSimMessage =
       type: 'RESPOND_DIPLOMACY_PROPOSAL';
       proposalId: number;
       accept: boolean;
+    }
+  | {
+      type: 'INIT_MULTIPLAYER';
+      seed: number;
+      mapData: MapData;
+      gameData: GameData;
+      humanPlayers: import('../sim/world/PlayerState').HumanPlayerInit[];
+      localPlayerId: number;
+      enforceTierUnlocks?: boolean;
+      difficulty?: DifficultyLevel;
+      enableConstructionSites?: boolean;
+      enforceStorageLimits?: boolean;
+      enforceFertilities?: boolean;
+      enableFiniteDeposits?: boolean;
+      enableTreeRegrowth?: boolean;
+      matchSettings?: MatchSettings;
+    }
+  | {
+      type: 'STEP_LOCKSTEP_TURN';
+      turn: number;
+      batches: import('./multiplayer').LockstepTurnBatch[];
+      ticksPerTurn: number;
+    }
+  | {
+      type: 'REQUEST_MP_SNAPSHOT';
+      targetPeerId: string;
+      turn: number;
+      mapId: string;
+    }
+  | {
+      type: 'APPLY_MP_SNAPSHOT';
+      snapshot: SaveGameSnapshot;
+      mapData: MapData;
+      gameData: GameData;
+      localPlayerId: number;
     };
 
 export type SimToMainMessage =
@@ -1185,4 +1222,6 @@ export type SimToMainMessage =
   | { type: 'BUILDING_INSPECTED'; building: BuildingInspectorInfo | null }
   | { type: 'ACTION_NOTICE'; text: string; isError?: boolean }
   | { type: 'SAVE_EXPORTED'; requestId: number; snapshot: SaveGameSnapshot }
-  | { type: 'LOAD_FAILED'; reason: string };
+  | { type: 'LOAD_FAILED'; reason: string }
+  | { type: 'TURN_DONE'; turn: number; tick: number; stateHash: number }
+  | { type: 'MP_SNAPSHOT_READY'; targetPeerId: string; turn: number; snapshot: SaveGameSnapshot };

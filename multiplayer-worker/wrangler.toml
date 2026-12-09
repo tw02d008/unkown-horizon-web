@@ -1,0 +1,12 @@
+name = "uh-web-multiplayer"
+main = "src/index.ts"
+compatibility_date = "2025-02-01"
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "GAME_ROOMS"
+class_name = "GameRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["GameRoom"]

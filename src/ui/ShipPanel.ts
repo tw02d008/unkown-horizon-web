@@ -420,6 +420,12 @@ export class ShipPanel {
     return this.selectedShipId;
   }
 
+  private localPlayerId: number = FACTIONS.PLAYER;
+
+  setLocalPlayerId(ownerId: number): void {
+    this.localPlayerId = ownerId;
+  }
+
   update(
     allShips: ShipSummary[],
     allWarehouses: WarehouseInfo[],
@@ -430,15 +436,16 @@ export class ShipPanel {
     diplomacy: readonly DiplomacyEntry[] = [],
     islandFertilities?: Record<number, string[]>,
   ): void {
-    const ships = allShips.filter((s) => s.ownerId === FACTIONS.PLAYER);
-    const warehouses = allWarehouses.filter((w) => w.ownerId === FACTIONS.PLAYER);
+    const pid = this.localPlayerId;
+    const ships = allShips.filter((s) => s.ownerId === pid);
+    const warehouses = allWarehouses.filter((w) => w.ownerId === pid);
     const tradeablePartnerIds = new Set<number>(
       diplomacy
         .filter((d) => d.stanceWithPlayer === 'trade' || d.stanceWithPlayer === 'alliance')
         .map((d) => d.factionId),
     );
     const foreignPartnerWarehouses = allWarehouses.filter(
-      (w) => w.ownerId !== FACTIONS.PLAYER && tradeablePartnerIds.has(w.ownerId),
+      (w) => w.ownerId !== pid && tradeablePartnerIds.has(w.ownerId),
     );
     const routeCandidates = [...warehouses, ...foreignPartnerWarehouses];
 
@@ -447,7 +454,7 @@ export class ShipPanel {
     this.routeCandidateWarehouses = routeCandidates;
     this.activeIslandId = activeIslandId;
     if (islandFertilities) this.islandFertilities = islandFertilities;
-    this.playerSoldiersOnLand = allGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
+    this.playerSoldiersOnLand = allGroundUnits.filter((u) => u.ownerId === pid).length;
     this.armyStance = armyStance;
 
     if (this.selectedShipId === null && ships[0]) {
@@ -517,7 +524,7 @@ export class ShipPanel {
         for (const w of routeCandidates) {
           const opt = document.createElement('option');
           opt.value = String(w.id);
-          opt.textContent = w.ownerId === FACTIONS.PLAYER ? w.name : `🤝 ${w.name}`;
+          opt.textContent = w.ownerId === this.localPlayerId ? w.name : `🤝 ${w.name}`;
           sel.appendChild(opt);
         }
         if (prev && routeCandidates.some((w) => String(w.id) === prev)) {

@@ -74,6 +74,8 @@ export class BuildPreview {
   private readonly p1: IsoPoint = { x: 0, y: 0 };
   private readonly p2: IsoPoint = { x: 0, y: 0 };
   private readonly p3: IsoPoint = { x: 0, y: 0 };
+  private localPlayerId: number = FACTIONS.PLAYER;
+  private readonly activeMapPings: Array<{ x: number; y: number; tint: number; createdAt: number }> = [];
 
   constructor(overlayLayer: Container, assets: AssetLoader, gameData: GameData) {
     this.container = overlayLayer;
@@ -90,6 +92,16 @@ export class BuildPreview {
       this.combatGfx,
       this.ghostSprite,
     );
+  }
+
+  setLocalPlayerId(ownerId: number): void {
+    this.localPlayerId = ownerId;
+  }
+
+  addMapPing(x: number, y: number, hexColor: string): void {
+    const parsed = Number.parseInt(hexColor.replace(/^#/, ''), 16);
+    const tint = Number.isFinite(parsed) ? parsed : 0xf4d35e;
+    this.activeMapPings.push({ x, y, tint, createdAt: Date.now() });
   }
 
   updateCombatVisuals(
@@ -136,7 +148,7 @@ export class BuildPreview {
 
     for (let i = 0; i < ships.length; i++) {
       const s = ships[i];
-      if (!s || (s.hp >= s.maxHp && s.ownerId === FACTIONS.PLAYER)) continue;
+      if (!s || (s.hp >= s.maxHp && s.ownerId === this.localPlayerId)) continue;
       if (s.ownerId === FACTIONS.FREE_TRADER && s.hp >= s.maxHp) continue;
       let sx = s.x;
       let sy = s.y;
@@ -157,7 +169,15 @@ export class BuildPreview {
             ? 0xc084fc
             : s.ownerId === FACTIONS.AI_OPPONENT_2
               ? 0xfb923c
-              : 0x22c55e;
+              : s.ownerId === this.localPlayerId
+                ? 0x22c55e
+                : s.ownerId === FACTIONS.PLAYER_2
+                  ? 0xe63946
+                  : s.ownerId === FACTIONS.PLAYER_3
+                    ? 0x2a9d8f
+                    : s.ownerId === FACTIONS.PLAYER_4
+                      ? 0xa855f7
+                      : 0x3a86ff;
       this.drawHpBar(this.tempPt.x, this.tempPt.y - 44 * ASSET_SCALE, 32 * ASSET_SCALE, ratio, fillCol);
       const embarked = s.embarkedCount ?? 0;
       if (embarked > 0) {
@@ -189,7 +209,7 @@ export class BuildPreview {
             ? 0xc084fc
             : b.ownerId === FACTIONS.AI_OPPONENT_2
               ? 0xfb923c
-              : b.ownerId === FACTIONS.PLAYER
+              : b.ownerId === this.localPlayerId
                 ? 0x22c55e
                 : 0xf59e0b;
         this.drawHpBar(this.tempPt.x, this.tempPt.y - 38 * ASSET_SCALE, 36 * ASSET_SCALE, ratio, fillCol);
@@ -211,8 +231,30 @@ export class BuildPreview {
       }
       gridToScreen(gx, gy, camRotation, this.tempPt);
       const ratio = gu.maxHp > 0 ? Math.max(0, Math.min(1, gu.hp / gu.maxHp)) : 0;
-      const fillCol = gu.ownerId === FACTIONS.PLAYER ? 0x38bdf8 : 0xef4444;
+      const fillCol = gu.ownerId === this.localPlayerId ? 0x38bdf8 : 0xef4444;
       this.drawHpBar(this.tempPt.x, this.tempPt.y - 34 * ASSET_SCALE, 24 * ASSET_SCALE, ratio, fillCol);
+    }
+
+    // Pulsing multiplayer map ping rings
+    if (this.activeMapPings.length > 0) {
+      const now = Date.now();
+      for (let i = this.activeMapPings.length - 1; i >= 0; i--) {
+        const ping = this.activeMapPings[i]!;
+        const age = now - ping.createdAt;
+        if (age > 6500) {
+          this.activeMapPings.splice(i, 1);
+          continue;
+        }
+        const phase = (age % 1300) / 1300;
+        const r = (10 + phase * 36) * ASSET_SCALE;
+        const alpha = (1 - phase) * 0.9;
+        gridToScreen(ping.x, ping.y, camRotation, this.tempPt);
+        this.combatGfx
+          .ellipse(this.tempPt.x, this.tempPt.y, r, r * 0.5)
+          .stroke({ width: 2.5 * ASSET_SCALE, color: ping.tint, alpha })
+          .circle(this.tempPt.x, this.tempPt.y, 4 * ASSET_SCALE)
+          .fill({ color: ping.tint, alpha: 0.95 });
+      }
     }
   }
 

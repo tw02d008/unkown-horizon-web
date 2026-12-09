@@ -25,10 +25,40 @@ export const FACTIONS = {
   FREE_TRADER: 3,
   PIRATES: 4,
   AI_OPPONENT_2: 5,
+  PLAYER_2: 6,
+  PLAYER_3: 7,
+  PLAYER_4: 8,
 } as const;
+
+export const HUMAN_PLAYER_SLOTS: readonly number[] = [
+  FACTIONS.PLAYER,
+  FACTIONS.PLAYER_2,
+  FACTIONS.PLAYER_3,
+  FACTIONS.PLAYER_4,
+];
+
+export const FACTION_COLORS: Record<number, { hex: string; tint: number; labelDe: string }> = {
+  [FACTIONS.PLAYER]: { hex: '#60a5fa', tint: 0xffffff, labelDe: 'Blau' },
+  [FACTIONS.PLAYER_2]: { hex: '#34d399', tint: 0xa7f3d0, labelDe: 'Smaragd' },
+  [FACTIONS.PLAYER_3]: { hex: '#fbbf24', tint: 0xfde68a, labelDe: 'Gold' },
+  [FACTIONS.PLAYER_4]: { hex: '#fb7185', tint: 0xfecdd3, labelDe: 'Koralle' },
+  [FACTIONS.AI_OPPONENT]: { hex: '#c084fc', tint: 0xd8b4fe, labelDe: 'Violett' },
+  [FACTIONS.AI_OPPONENT_2]: { hex: '#fb923c', tint: 0xfdba74, labelDe: 'Orange' },
+  [FACTIONS.FREE_TRADER]: { hex: '#facc15', tint: 0xffffff, labelDe: 'Gelb' },
+  [FACTIONS.PIRATES]: { hex: '#ef4444', tint: 0xfca5a5, labelDe: 'Rot' },
+};
 
 export function isAiFaction(ownerId: number): boolean {
   return ownerId === FACTIONS.AI_OPPONENT || ownerId === FACTIONS.AI_OPPONENT_2;
+}
+
+export function isHumanFaction(ownerId: number): boolean {
+  return (
+    ownerId === FACTIONS.PLAYER ||
+    ownerId === FACTIONS.PLAYER_2 ||
+    ownerId === FACTIONS.PLAYER_3 ||
+    ownerId === FACTIONS.PLAYER_4
+  );
 }
 
 export const TIER = {

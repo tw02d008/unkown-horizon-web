@@ -442,10 +442,12 @@ export interface InspectorOptions {
   readonly enforceTierUnlocks?: boolean;
   readonly ownerName?: string;
   readonly diplomaticStance?: DiplomaticStance;
+  readonly viewerOwnerId?: number;
 }
 
 function resolveInspectorOwnerMeta(
   ownerId: number,
+  viewerOwnerId: number,
   customName?: string,
   diplomaticStance?: DiplomaticStance,
 ): {
@@ -454,7 +456,7 @@ function resolveInspectorOwnerMeta(
   diplomaticStance?: DiplomaticStance;
   isForeign: boolean;
 } {
-  if (ownerId === FACTIONS.PLAYER) {
+  if (ownerId === viewerOwnerId) {
     return { ownerName: customName ?? 'Dein Reich', ownerKind: 'player', isForeign: false };
   }
   if (ownerId === FACTIONS.NATURE) {
@@ -493,7 +495,7 @@ function resolveInspectorOwnerMeta(
     };
   }
   return {
-    ownerName: customName ?? `Fraktion #${ownerId}`,
+    ownerName: customName ?? `Mitspieler #${ownerId}`,
     ownerKind: 'ai',
     ...(diplomaticStance ? { diplomaticStance } : {}),
     isForeign: true,
@@ -521,8 +523,10 @@ export function buildInspectorInfo(
   const inst = buildings.get(id);
   if (!inst) return null;
   const eb = econBuildings.get(id);
+  const viewerOwnerId = inspectorOptions?.viewerOwnerId ?? FACTIONS.PLAYER;
   const ownerMeta = resolveInspectorOwnerMeta(
     inst.ownerId,
+    viewerOwnerId,
     inspectorOptions?.ownerName,
     inspectorOptions?.diplomaticStance,
   );
@@ -1040,7 +1044,7 @@ export function buildInspectorInfo(
       radius: rawRadius.radius,
       note: `Beschießt feindliche Schiffe im Radius ${rawRadius.radius} Felder.`,
     };
-  } else if (inst.buildingId === BUILDINGS.WAREHOUSE && inst.ownerId !== FACTIONS.PLAYER && inst.ownerId > 0) {
+  } else if (inst.buildingId === BUILDINGS.WAREHOUSE && inst.ownerId !== viewerOwnerId && inst.ownerId > 0) {
     serviceDetails = {
       coveredHouses: 0,
       radius: rawRadius?.radius ?? 10,
@@ -1049,7 +1053,7 @@ export function buildInspectorInfo(
   }
 
   let upgradeInfo: BuildingUpgradeInfo | undefined;
-  if (inst.ownerId === FACTIONS.PLAYER && !eb?.underConstruction) {
+  if (inst.ownerId === viewerOwnerId && !eb?.underConstruction) {
     const spec = getBuildingUpgradeSpec(inst.buildingId, inst.level);
     if (spec) {
       const unlockedTier = inspectorOptions?.unlockedTier ?? TIER.ARISTOCRATS;
@@ -1072,7 +1076,7 @@ export function buildInspectorInfo(
       : undefined;
 
   const canPause =
-    inst.ownerId === FACTIONS.PLAYER &&
+    inst.ownerId === viewerOwnerId &&
     !eb?.underConstruction &&
     canPauseBuilding(inst.buildingId);
 

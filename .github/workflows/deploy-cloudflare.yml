@@ -47,6 +47,22 @@ jobs:
       - name: Run unit & ETL tests
         run: npm test
 
+      - name: Deploy Multiplayer Cloudflare Worker
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        id: deploy-mp-worker
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          OUT=$(npx --yes wrangler deploy --config multiplayer-worker/wrangler.toml 2>&1) || true
+          echo "$OUT"
+          WORKER_URL=$(echo "$OUT" | grep -Eo 'https://uh-web-multiplayer\.[a-zA-Z0-9-]+\.workers\.dev' | head -n 1 || true)
+          if [ -n "$WORKER_URL" ]; then
+            echo "VITE_MP_SERVER_URL=$WORKER_URL" >> "$GITHUB_ENV"
+            echo "Configured VITE_MP_SERVER_URL=$WORKER_URL"
+          fi
+
       - name: Build production bundle
         run: npm run build
 

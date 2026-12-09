@@ -1,4 +1,4 @@
-import { FACTIONS, RES, UNITS } from '../../shared/constants';
+import { FACTIONS, isHumanFaction, RES, UNITS } from '../../shared/constants';
 import { getGermanResourceName } from '../../shared/deNames';
 import type { BuildingInstanceData, GameData, MapData, WarehouseInfo } from '../../shared/types';
 import type { SeededPRNG } from '../core/SeededPRNG';
@@ -227,7 +227,7 @@ function executeTraderDockDeal(
 
   if (summaries.length > 0) {
     ctx.diplomacy.adjustReputation(wh.ownerId, FACTIONS.FREE_TRADER, 1);
-    if (wh.ownerId === FACTIONS.PLAYER) {
+    if (isHumanFaction(wh.ownerId)) {
       ctx.diplomacy.pushEvent(ctx.tick, `Freihändler an ${wh.name}: ${summaries.join(', ')}`);
     }
     return true;

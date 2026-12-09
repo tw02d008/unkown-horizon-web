@@ -1,4 +1,4 @@
-import { BUILDINGS, FACTIONS, GROUND_ID } from '../shared/constants';
+import { BUILDINGS, FACTIONS, FACTION_COLORS, GROUND_ID, isHumanFaction } from '../shared/constants';
 import { FOG_CELL_SIZE, type FogOfWarGrid } from '../shared/fogOfWar';
 import type { ActiveFireInfo, BuildingInstanceData, MapData, ShipSummary } from '../shared/types';
 
@@ -22,6 +22,8 @@ export class Minimap {
   private buildings: ReadonlyMap<number, BuildingInstanceData> | null = null;
   private ships: readonly ShipSummary[] = [];
   private activeFires: readonly ActiveFireInfo[] = [];
+  private localPlayerId: number = FACTIONS.PLAYER;
+  private readonly mapPings: Array<{ x: number; y: number; color: string; expiresAt: number }> = [];
   private camCenterX = 0;
   private camCenterY = 0;
   private callbacks: MinimapCallbacks | null = null;
@@ -40,6 +42,16 @@ export class Minimap {
       this.baseCanvas = null;
       this.baseCtx = null;
     }
+  }
+
+  setLocalPlayerId(ownerId: number): void {
+    this.localPlayerId = ownerId;
+    this.render();
+  }
+
+  addMapPing(x: number, y: number, color: string): void {
+    this.mapPings.push({ x, y, color, expiresAt: Date.now() + 6500 });
+    this.render();
   }
 
   setFogGrid(fog: FogOfWarGrid | null): void {
@@ -177,8 +189,10 @@ export class Minimap {
         const bw = Math.max(2, Math.ceil(b.sizeX * scaleX));
         const bh = Math.max(2, Math.ceil(b.sizeY * scaleY));
 
-        if (b.ownerId === FACTIONS.PLAYER) {
+        if (b.ownerId === this.localPlayerId) {
           this.ctx.fillStyle = b.buildingId === BUILDINGS.WAREHOUSE ? '#f4d35e' : '#60a5fa';
+        } else if (isHumanFaction(b.ownerId)) {
+          this.ctx.fillStyle = FACTION_COLORS[b.ownerId]?.hex ?? '#e63946';
         } else if (b.ownerId === FACTIONS.AI_OPPONENT) {
           this.ctx.fillStyle = '#c084fc';
         } else if (b.ownerId === FACTIONS.AI_OPPONENT_2) {
@@ -217,7 +231,9 @@ export class Minimap {
               ? '#c084fc'
               : s.ownerId === FACTIONS.AI_OPPONENT_2
                 ? '#fb923c'
-                : '#ffffff';
+                : s.ownerId === this.localPlayerId
+                  ? '#ffffff'
+                  : (FACTION_COLORS[s.ownerId]?.hex ?? '#e63946');
       this.ctx.fillRect(px - 2, py - 2, 4, 4);
     }
 
@@ -235,6 +251,25 @@ export class Minimap {
           const px = Math.floor((g.minX + cx * FOG_CELL_SIZE - this.map.bounds.minX) * scaleX);
           this.ctx.fillRect(px, py, cellPxW, cellPxH);
         }
+      }
+    }
+
+    // Active multiplayer map pings (visible even over Fog of War for allied/lobby coordination)
+    if (this.mapPings.length > 0) {
+      const now = Date.now();
+      for (let i = this.mapPings.length - 1; i >= 0; i--) {
+        const p = this.mapPings[i]!;
+        if (now > p.expiresAt) {
+          this.mapPings.splice(i, 1);
+          continue;
+        }
+        const px = Math.floor((p.x - this.map.bounds.minX) * scaleX);
+        const py = Math.floor((p.y - this.map.bounds.minY) * scaleY);
+        this.ctx.strokeStyle = p.color;
+        this.ctx.lineWidth = 2;
+        this.ctx.beginPath();
+        this.ctx.arc(px, py, 7, 0, Math.PI * 2);
+        this.ctx.stroke();
       }
     }
 

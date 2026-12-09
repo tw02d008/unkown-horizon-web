@@ -1,4 +1,4 @@
-import { FACTIONS, isAiFaction } from '../../shared/constants';
+import { isAiFaction, isHumanFaction } from '../../shared/constants';
 import type { BuildingInstanceData, GameData, TradeRouteResourceOrder, TradeRouteStop } from '../../shared/types';
 import type { ShipEntity } from '../entities/ShipEntity';
 import type { WaterPathfinder } from '../pathfinding/WaterPathfinder';
@@ -152,7 +152,7 @@ export function stepShips(
       continue;
     }
 
-    if (ship.ownerId !== FACTIONS.PLAYER && !isAiFaction(ship.ownerId)) {
+    if (!isHumanFaction(ship.ownerId) && !isAiFaction(ship.ownerId)) {
       continue;
     }
 

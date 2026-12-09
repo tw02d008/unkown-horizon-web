@@ -2731,6 +2731,222 @@
         #ship-panel { right: max(4px, var(--sar)); width: min(290px, calc(100vw - 12px)); padding: 8px; }
         #inspector-box { right: max(4px, var(--sar)); bottom: calc(max(6px, var(--sab)) + 54px); width: min(300px, calc(100vw - 12px)); padding: 8px; }
       }
+      /* === Multiplayer Lobby & In-Game HUD === */
+      .mp-join-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .mp-join-row input {
+        flex: 1;
+        min-width: 0;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        font-weight: 700;
+      }
+      .mp-room-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(15, 29, 48, 0.9);
+        border: 1px solid rgba(244, 211, 94, 0.35);
+      }
+      .mp-room-code {
+        font-size: 16px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: #f4d35e;
+      }
+      .mp-player-list {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .mp-player-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 9px;
+        border-radius: 7px;
+        background: rgba(20, 34, 54, 0.85);
+        border: 1px solid rgba(224, 225, 221, 0.14);
+        font-size: 12px;
+      }
+      .mp-player-left {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+      }
+      .mp-color-dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        border: 1px solid rgba(255, 255, 255, 0.45);
+      }
+      .mp-badge {
+        font-size: 11px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: rgba(27, 38, 59, 0.95);
+        border: 1px solid rgba(224, 225, 221, 0.22);
+      }
+      .mp-badge.ready {
+        color: #4ade80;
+        border-color: rgba(74, 222, 128, 0.45);
+      }
+      .mp-badge.ai {
+        color: #fbbf24;
+        border-color: rgba(251, 191, 36, 0.5);
+      }
+      .mp-chat-log {
+        max-height: 110px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        background: rgba(9, 18, 30, 0.85);
+        border: 1px solid rgba(224, 225, 221, 0.12);
+        font-size: 11px;
+        line-height: 1.35;
+      }
+      .mp-chat-msg {
+        word-break: break-word;
+      }
+      .mp-chat-msg.system {
+        color: #c9a96e;
+        font-style: italic;
+      }
+      .mp-chat-form {
+        display: flex;
+        gap: 5px;
+      }
+      .mp-chat-form input {
+        flex: 1;
+        min-width: 0;
+        background: rgba(15, 29, 48, 0.95);
+        color: #f8fafc;
+        border: 1px solid rgba(224, 225, 221, 0.24);
+        border-radius: 6px;
+        padding: 5px 8px;
+        font-size: 12px;
+      }
+      .mp-status-line {
+        font-size: 12px;
+        color: #cbd5e1;
+        min-height: 16px;
+      }
+      .mp-status-line.error {
+        color: #f87171;
+      }
+      #mp-disconnect-banner {
+        position: fixed;
+        top: calc(var(--hud-bottom, 126px) + 6px);
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 45;
+        display: none;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 14px;
+        border-radius: 10px;
+        background: rgba(58, 22, 18, 0.96);
+        border: 1px solid rgba(251, 191, 36, 0.7);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+        color: #fef3c7;
+        font-size: 13px;
+        max-width: min(560px, calc(100vw - 24px));
+      }
+      #mp-disconnect-banner button {
+        background: #b45309;
+        color: #fff;
+        border: 1px solid rgba(251, 191, 36, 0.7);
+        border-radius: 6px;
+        padding: 5px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      #mp-hud-dock {
+        position: fixed;
+        left: max(10px, var(--sal));
+        bottom: max(12px, var(--sab));
+        z-index: 28;
+        width: min(295px, calc(100vw - 24px));
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: rgba(11, 22, 36, 0.92);
+        border: 1px solid rgba(244, 211, 94, 0.35);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(8px);
+        color: #e2e8f0;
+      }
+      #mp-hud-dock.collapsed .mp-hud-body {
+        display: none;
+      }
+      .mp-hud-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #f4d35e;
+      }
+      .mp-hud-head-actions {
+        display: flex;
+        gap: 4px;
+      }
+      .mp-hud-head button,
+      .mp-hud-body button {
+        background: #1b263b;
+        color: #e0e1dd;
+        border: 1px solid rgba(224, 225, 221, 0.28);
+        border-radius: 5px;
+        padding: 3px 7px;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .mp-hud-head button.active {
+        background: #2c4b6e;
+        border-color: #f4d35e;
+      }
+      .mp-hud-body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .mp-hud-players {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .mp-hud-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 11px;
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: rgba(24, 38, 58, 0.92);
+        border: 1px solid rgba(224, 225, 221, 0.16);
+      }
+      .mp-hud-pill.offline {
+        opacity: 0.65;
+        border-color: rgba(248, 113, 113, 0.5);
+      }
     </style>
   </head>
   <body>
@@ -3267,6 +3483,7 @@
 
         <div class="start-tabs" role="tablist">
           <button id="start-tab-play" type="button" class="start-tab-btn active" role="tab">⛵ Spielen</button>
+          <button id="start-tab-mp" type="button" class="start-tab-btn" role="tab">🌐 Multiplayer</button>
           <button id="start-tab-saves" type="button" class="start-tab-btn" role="tab">💾 Spielstände</button>
           <button id="start-tab-settings" type="button" class="start-tab-btn" role="tab">⚙ Einstellungen</button>
         </div>
@@ -3371,6 +3588,100 @@
           </div>
         </div>
 
+        <div id="start-pane-mp" class="start-pane" style="display: none">
+          <div id="mp-connect-view" class="start-section">
+            <div class="start-section-title">Online-Multiplayer (2–4 Spieler · Jeder gegen Jeden + Bündnisse)</div>
+            <div class="start-field">
+              <label for="mp-player-name">Dein Kapitänsname</label>
+              <input id="mp-player-name" type="text" maxlength="24" placeholder="z. B. Kapitän Anna" />
+            </div>
+            <div class="start-actions" style="margin-top: 4px">
+              <button id="btn-mp-create" type="button" class="start-primary">⚓ Neuen Raum erstellen</button>
+            </div>
+            <div class="start-field" style="margin-top: 8px">
+              <label for="mp-room-code-input">Oder Raum-Code beitreten</label>
+              <div class="mp-join-row">
+                <input id="mp-room-code-input" type="text" maxlength="8" placeholder="ABCD" />
+                <button id="btn-mp-join" type="button" class="start-secondary">🚪 Beitreten</button>
+              </div>
+            </div>
+            <details class="start-advanced" style="margin-top: 6px">
+              <summary>
+                <span>Multiplayer-Server (Cloudflare Worker)</span>
+                <span id="mp-server-summary" class="start-advanced-summary">Automatisch</span>
+              </summary>
+              <div class="start-advanced-body">
+                <div class="start-field">
+                  <label for="mp-server-url">Server-URL (https://…workers.dev)</label>
+                  <input id="mp-server-url" type="url" placeholder="https://uh-web-multiplayer.<account>.workers.dev" />
+                </div>
+              </div>
+            </details>
+            <div id="mp-status-line" class="mp-status-line"></div>
+          </div>
+
+          <div id="mp-lobby-view" class="start-section" style="display: none">
+            <div class="mp-room-header">
+              <div>
+                <div style="font-size: 11px; color: #94a3b8">Raum-Code</div>
+                <div id="mp-lobby-room-code" class="mp-room-code">----</div>
+              </div>
+              <div style="display: flex; gap: 6px">
+                <button id="btn-mp-copy-link" type="button" class="start-secondary">🔗 Link kopieren</button>
+                <button id="btn-mp-leave" type="button" class="start-secondary">🚪 Verlassen</button>
+              </div>
+            </div>
+
+            <div class="start-section-title" style="margin-top: 4px">Spieler in der Lobby (2–4)</div>
+            <div id="mp-player-list" class="mp-player-list"></div>
+
+            <div id="mp-host-settings" class="start-opt-grid" style="margin-top: 6px">
+              <div class="start-field">
+                <label for="mp-map-select">Inselwelt</label>
+                <select id="mp-map-select"></select>
+              </div>
+              <div class="start-field">
+                <label for="mp-difficulty-select">Schwierigkeit</label>
+                <select id="mp-difficulty-select">
+                  <option value="relaxed">Entspannt</option>
+                  <option value="normal" selected>Normal</option>
+                  <option value="hard">Anspruchsvoll</option>
+                </select>
+              </div>
+              <div class="start-field">
+                <label for="mp-ai-count">Zusätzliche KI-Gegner</label>
+                <select id="mp-ai-count">
+                  <option value="0" selected>0 (Nur Spieler)</option>
+                  <option value="1">1 (Vasco da Gama)</option>
+                  <option value="2">2 (Vasco &amp; Barbarossa)</option>
+                </select>
+              </div>
+              <div class="start-field" style="justify-content: flex-end; gap: 6px">
+                <label class="start-check-row">
+                  <input id="mp-pirates-chk" type="checkbox" checked />
+                  <span>🏴‍☠️ Piraten</span>
+                </label>
+                <label class="start-check-row">
+                  <input id="mp-fog-chk" type="checkbox" checked />
+                  <span>🌫 Nebel des Krieges</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="mp-lobby-chat-log" class="mp-chat-log"></div>
+            <form id="mp-lobby-chat-form" class="mp-chat-form">
+              <input id="mp-lobby-chat-input" type="text" maxlength="240" placeholder="Nachricht an Lobby…" />
+              <button type="submit" class="start-secondary">Senden</button>
+            </form>
+
+            <div id="mp-lobby-status" class="mp-status-line"></div>
+            <div class="start-actions">
+              <button id="btn-mp-ready" type="button" class="start-secondary" style="display: none">✓ Bereit</button>
+              <button id="btn-mp-start" type="button" class="start-primary" style="display: none">⛵ Partie starten</button>
+            </div>
+          </div>
+        </div>
+
         <div id="start-pane-saves" class="start-pane" style="display: none">
           <div id="start-saves-box" class="start-section">
             <div class="start-section-title">Spielstände &amp; Auto-Save (alle 3 Min.)</div>
@@ -3428,6 +3739,27 @@
             <strong>Desktop:</strong> Linksklick wählt/baut, Rechtsklick befiehlt Schiffe, <strong>WASD</strong> Kamera, <strong>Q/E</strong> Drehen, <strong>F1</strong> Hilfe.
           </div>
         </div>
+      </div>
+    </div>
+    <div id="mp-disconnect-banner">
+      <span id="mp-disconnect-text">⚠ Warte auf Mitspieler…</span>
+      <button id="btn-mp-force-ai" type="button" style="display: none">🤖 Jetzt KI übernehmen</button>
+    </div>
+    <div id="mp-hud-dock">
+      <div class="mp-hud-head">
+        <span id="mp-hud-title">🌐 Multiplayer</span>
+        <div class="mp-hud-head-actions">
+          <button id="btn-mp-ping" type="button" title="Karten-Ping senden (Klick auf Karte)">📍 Ping</button>
+          <button id="btn-mp-hud-toggle" type="button" title="Multiplayer-Chat ein-/ausklappen">▾</button>
+        </div>
+      </div>
+      <div class="mp-hud-body">
+        <div id="mp-hud-players" class="mp-hud-players"></div>
+        <div id="mp-hud-chat-log" class="mp-chat-log"></div>
+        <form id="mp-hud-chat-form" class="mp-chat-form">
+          <input id="mp-hud-chat-input" type="text" maxlength="240" placeholder="Chat (Enter)…" />
+          <button type="submit">➤</button>
+        </form>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

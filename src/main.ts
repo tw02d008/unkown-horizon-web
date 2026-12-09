@@ -90,6 +90,10 @@ import type { FertilityKey } from './shared/progression';
 import { pickDefaultMapEntry, RANDOM_MAP_ID, sortMapsForMenu, StartOverlay } from './ui/StartOverlay';
 import { StatsPanel, type IslandInspectorData } from './ui/StatsPanel';
 import { VictoryOverlay } from './ui/VictoryOverlay';
+import { LockstepController } from './net/LockstepController';
+import { MultiplayerClient } from './net/MultiplayerClient';
+import type { MultiplayerCommand, MultiplayerRoomState } from './shared/multiplayer';
+import { MultiplayerOverlay, parseInviteRoomCodeFromHash } from './ui/MultiplayerOverlay';
 import {
   detectTouchDevice,
   TOUCH_LONG_PRESS_MS,
@@ -262,11 +266,188 @@ async function bootstrap(): Promise<void> {
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
   const fogOverlay = new FogOfWarLayer(layers.overlay);
   const viewSync = new ViewSync();
-  const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
+  const rawWorker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
+  const multiplayerOverlay = new MultiplayerOverlay();
+
+  let localPlayerId: number = FACTIONS.PLAYER;
+  let multiplayerActive = false;
+  let mpPingMode = false;
+  let mpClient: MultiplayerClient | null = null;
+  let mpLockstep: LockstepController | null = null;
+
+  const toMultiplayerCommand = (msg: MainToSimMessage): MultiplayerCommand | null => {
+    switch (msg.type) {
+      case 'PLACE_BUILDING':
+        return { type: 'PLACE_BUILDING', buildingId: msg.buildingId, x: msg.x, y: msg.y, rotation: msg.rotation };
+      case 'MOVE_BUILDING':
+        return {
+          type: 'MOVE_BUILDING',
+          buildingInstanceId: msg.buildingInstanceId,
+          targetX: msg.targetX,
+          targetY: msg.targetY,
+          rotation: msg.rotation,
+        };
+      case 'PLACE_ROAD_LINE':
+        return {
+          type: 'PLACE_ROAD_LINE',
+          startX: msg.startX,
+          startY: msg.startY,
+          endX: msg.endX,
+          endY: msg.endY,
+          clockwise: msg.clockwise,
+          ...(msg.roadBuildingId !== undefined ? { roadBuildingId: msg.roadBuildingId } : {}),
+        };
+      case 'DEMOLISH':
+        return { type: 'DEMOLISH', x: msg.x, y: msg.y };
+      case 'UPGRADE_BUILDING':
+        return { type: 'UPGRADE_BUILDING', buildingInstanceId: msg.buildingInstanceId };
+      case 'UPGRADE_ALL_HOUSES':
+        return { type: 'UPGRADE_ALL_HOUSES', ...(msg.islandId !== undefined ? { islandId: msg.islandId } : {}) };
+      case 'REPAIR_BUILDING':
+        return { type: 'REPAIR_BUILDING', buildingInstanceId: msg.buildingInstanceId };
+      case 'TOGGLE_BUILDING_PAUSE':
+        return { type: 'TOGGLE_PAUSE_BUILDING', buildingInstanceId: msg.buildingInstanceId };
+      case 'SET_TAX_RATE':
+        return { type: 'SET_TAX_RATE', taxRate: msg.taxRate };
+      case 'SET_UPGRADE_LOCK':
+        return { type: 'SET_UPGRADE_LOCK', locked: msg.locked };
+      case 'SET_ARMY_STANCE':
+        return { type: 'SET_ARMY_STANCE', stance: msg.stance };
+      case 'RECRUIT_SOLDIER':
+        return {
+          type: 'RECRUIT_SOLDIER',
+          barracksId: msg.barracksId,
+          ...(msg.unitTypeId !== undefined ? { unitTypeId: msg.unitTypeId } : {}),
+        };
+      case 'MOVE_GROUND_UNIT':
+        return { type: 'MOVE_GROUND_UNIT', unitId: msg.unitId, targetX: msg.targetX, targetY: msg.targetY };
+      case 'ATTACK_GROUND_TARGET':
+        return {
+          type: 'ATTACK_WITH_GROUND_UNIT',
+          unitId: msg.attackerUnitId,
+          ...(msg.targetUnitId !== undefined ? { targetUnitId: msg.targetUnitId } : {}),
+          ...(msg.targetBuildingId !== undefined ? { targetBuildingId: msg.targetBuildingId } : {}),
+        };
+      case 'COMMAND_ALL_SOLDIERS':
+        return {
+          type: 'COMMAND_ALL_SOLDIERS',
+          targetX: msg.targetX,
+          targetY: msg.targetY,
+          ...(msg.targetUnitId !== undefined ? { targetUnitId: msg.targetUnitId } : {}),
+          ...(msg.targetBuildingId !== undefined ? { targetBuildingId: msg.targetBuildingId } : {}),
+        };
+      case 'EMBARK_SOLDIERS':
+        return { type: 'EMBARK_SOLDIERS', shipId: msg.shipId };
+      case 'DISEMBARK_SOLDIERS':
+        return { type: 'DISEMBARK_SOLDIERS', shipId: msg.shipId };
+      case 'BUILD_SHIP':
+        return {
+          type: 'BUILD_SHIP',
+          boatBuilderId: msg.boatBuilderId,
+          ...(msg.unitTypeId !== undefined ? { unitTypeId: msg.unitTypeId } : {}),
+        };
+      case 'MOVE_SHIP':
+        return { type: 'MOVE_SHIP', shipId: msg.shipId, targetX: msg.targetX, targetY: msg.targetY };
+      case 'ATTACK_SHIP':
+        return { type: 'ATTACK_SHIP', attackerShipId: msg.attackerShipId, targetShipId: msg.targetShipId };
+      case 'ATTACK_BUILDING':
+        return { type: 'ATTACK_BUILDING', attackerShipId: msg.attackerShipId, targetBuildingId: msg.targetBuildingId };
+      case 'SET_SHIP_ESCORT':
+        return { type: 'SET_SHIP_ESCORT', shipId: msg.shipId, targetShipId: msg.targetShipId };
+      case 'SET_SHIP_PATROL':
+        return msg.targetX === undefined || msg.targetY === undefined
+          ? { type: 'SET_SHIP_PATROL', shipId: msg.shipId, cancel: true }
+          : { type: 'SET_SHIP_PATROL', shipId: msg.shipId, targetX: msg.targetX, targetY: msg.targetY };
+      case 'REPAIR_SHIP':
+        return { type: 'REPAIR_SHIP', shipId: msg.shipId };
+      case 'SET_TRADE_ROUTE':
+        return { type: 'SET_TRADE_ROUTE', shipId: msg.shipId, route: msg.route };
+      case 'TRANSFER_SHIP_CARGO':
+        return {
+          type: 'TRANSFER_SHIP_CARGO',
+          shipId: msg.shipId,
+          warehouseId: msg.warehouseId,
+          resourceId: msg.resourceId,
+          amount: msg.amount,
+        };
+      case 'TRADE_SHIP_WITH_PARTNER':
+        return {
+          type: 'TRADE_SHIP_WITH_PARTNER',
+          shipId: msg.shipId,
+          partnerKind: msg.partnerKind,
+          partnerId: msg.partnerId,
+          resourceId: msg.resourceId,
+          amount: msg.amount,
+        };
+      case 'SET_WAREHOUSE_TRADE':
+        return {
+          type: 'SET_WAREHOUSE_TRADE',
+          warehouseId: msg.warehouseId,
+          resourceId: msg.resourceId,
+          mode: msg.mode,
+          limit: msg.limit,
+        };
+      case 'SET_DIPLOMACY':
+        return {
+          type: 'SET_DIPLOMACY',
+          factionId: msg.factionId,
+          action: msg.action === 'neutral' ? 'peace' : msg.action,
+        };
+      case 'RESPOND_DIPLOMACY_PROPOSAL':
+        return { type: 'RESPOND_DIPLOMACY_PROPOSAL', proposalId: msg.proposalId, accept: msg.accept };
+      case 'RENAME_ISLAND':
+        return { type: 'RENAME_ISLAND', islandId: msg.islandId, name: msg.name };
+      case 'RENAME_WAREHOUSE':
+        return { type: 'RENAME_WAREHOUSE', warehouseId: msg.warehouseId, name: msg.name };
+      default:
+        return null;
+    }
+  };
+
+  const dispatchToSim = (msg: MainToSimMessage): void => {
+    if (!multiplayerActive) {
+      rawWorker.postMessage(msg);
+      return;
+    }
+    if (msg.type === 'PAUSE') {
+      mpClient?.setPause(msg.paused);
+      return;
+    }
+    if (msg.type === 'SET_SPEED') {
+      const mult: 1 | 2 | 4 = msg.multiplier >= 4 ? 4 : msg.multiplier >= 2 ? 2 : 1;
+      mpClient?.setSpeed(mult);
+      return;
+    }
+    const mpCmd = toMultiplayerCommand(msg);
+    if (mpCmd) {
+      mpLockstep?.enqueueCommand(mpCmd);
+      return;
+    }
+    rawWorker.postMessage(msg);
+  };
+
+  const worker = {
+    postMessage: (msg: MainToSimMessage): void => dispatchToSim(msg),
+    get onmessage(): ((this: Worker, ev: MessageEvent) => unknown) | null {
+      return rawWorker.onmessage;
+    },
+    set onmessage(fn: ((this: Worker, ev: MessageEvent) => unknown) | null) {
+      rawWorker.onmessage = fn;
+    },
+  };
 
   let initialBootCompleted = false;
   let currentMap: MapData | null = null;
   let worldMirror: WorldMirror | null = null;
+
+  const setLocalPlayerFaction = (ownerId: number): void => {
+    localPlayerId = ownerId;
+    mapRenderer.setLocalPlayerId(ownerId);
+    buildPreview.setLocalPlayerId(ownerId);
+    minimap.setLocalPlayerId(ownerId);
+    shipPanel.setLocalPlayerId(ownerId);
+    worldMirror?.setLocalPlayerId(ownerId);
+  };
   let clientFog: FogOfWarGrid | null = null;
   let buildRotation: CameraRotation = 45;
   let hoverGrid: IsoPoint | null = null;
@@ -519,7 +700,7 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (armyCommandMode) {
-      const count = currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
+      const count = currentGroundUnits.filter((u) => u.ownerId === localPlayerId).length;
       if (count > 0) {
         touchActionBar.render({
           kind: 'unit',
@@ -545,7 +726,7 @@ async function bootstrap(): Promise<void> {
       selectedGroundUnitId = null;
     }
     if (touchShipCommandId !== null) {
-      const ship = currentShips.find((s) => s.id === touchShipCommandId && s.ownerId === FACTIONS.PLAYER);
+      const ship = currentShips.find((s) => s.id === touchShipCommandId && s.ownerId === localPlayerId);
       if (ship) {
         touchActionBar.render({
           kind: 'unit',
@@ -663,7 +844,7 @@ async function bootstrap(): Promise<void> {
         const siblings = collectSameTypeRangeCircles(
           worldMirror.buildings,
           tool.buildingId,
-          FACTIONS.PLAYER,
+          localPlayerId,
           null,
           rInfo.radius,
           rInfo.color,
@@ -677,7 +858,7 @@ async function bootstrap(): Promise<void> {
     if (inspectedBuildingId !== null) {
       const sel = worldMirror.buildings.get(inspectedBuildingId);
       if (sel) {
-        const isForeign = sel.ownerId !== FACTIONS.PLAYER;
+        const isForeign = sel.ownerId !== localPlayerId;
         const rInfo = getBuildingRadiusInfo(sel.buildingId, rawGameData);
         const showRadius = !isForeign || sel.buildingId === BUILDINGS.WOODEN_TOWER;
         const siblings =
@@ -715,7 +896,7 @@ async function bootstrap(): Promise<void> {
     let ownerKind: IslandInspectorData['ownerKind'] = 'unclaimed';
     let ownerName: string | undefined;
     if (wh) {
-      if (wh.ownerId === FACTIONS.PLAYER) {
+      if (wh.ownerId === localPlayerId) {
         ownerKind = 'player';
       } else if (wh.ownerId === FACTIONS.PIRATES) {
         ownerKind = 'pirate';
@@ -773,7 +954,7 @@ async function bootstrap(): Promise<void> {
 
   const refreshUnitInspector = (): void => {
     if (inspectedBuildingId !== null) return;
-    const landSoldiers = currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER);
+    const landSoldiers = currentGroundUnits.filter((u) => u.ownerId === localPlayerId);
     const stance = lastEconomyStats?.armyStance ?? 'defend';
     if (armyCommandMode) {
       if (landSoldiers.length > 0) {
@@ -795,12 +976,12 @@ async function bootstrap(): Promise<void> {
       return;
     }
     if (selectedShipInspectorId !== null) {
-      const ship = currentShips.find((s) => s.id === selectedShipInspectorId && s.ownerId === FACTIONS.PLAYER);
+      const ship = currentShips.find((s) => s.id === selectedShipInspectorId && s.ownerId === localPlayerId);
       if (ship) {
         const nearWh = ship.nearWarehouseId
           ? currentWarehouses.find((w) => w.id === ship.nearWarehouseId)
           : undefined;
-        const friendlyShips = currentShips.filter((s) => s.ownerId === FACTIONS.PLAYER);
+        const friendlyShips = currentShips.filter((s) => s.ownerId === localPlayerId);
         statsPanel.showShipInspector(ship, landSoldiers.length, nearWh?.resources, friendlyShips);
       } else {
         selectedShipInspectorId = null;
@@ -887,7 +1068,7 @@ async function bootstrap(): Promise<void> {
   };
 
   const isBuildingMovable = (b: BuildingInstanceData | undefined): boolean => {
-    if (!b || b.ownerId !== FACTIONS.PLAYER) return false;
+    if (!b || b.ownerId !== localPlayerId) return false;
     if (b.underConstruction || activeFires.some((f) => f.buildingId === b.id)) return false;
     return (
       b.buildingId !== BUILDINGS.WAREHOUSE &&
@@ -908,13 +1089,13 @@ async function bootstrap(): Promise<void> {
     completedQuestsCount: number,
     stats: EconomyStats,
   ): void => {
-    const playerWarehouses = currentWarehouses.filter((w) => w.ownerId === FACTIONS.PLAYER);
+    const playerWarehouses = currentWarehouses.filter((w) => w.ownerId === localPlayerId);
     const islandsOwned = new Set(playerWarehouses.map((w) => w.islandId)).size;
     let hasCompletedMonument = false;
     let wallCount = 0;
     if (worldMirror) {
       for (const b of worldMirror.buildings.values()) {
-        if (b.ownerId !== FACTIONS.PLAYER || b.underConstruction) continue;
+        if (b.ownerId !== localPlayerId || b.underConstruction) continue;
         if (b.buildingId === BUILDINGS.MONUMENT && b.level >= 3) hasCompletedMonument = true;
         if (b.buildingId === BUILDINGS.BARRIER) wallCount++;
       }
@@ -922,7 +1103,7 @@ async function bootstrap(): Promise<void> {
     let hasShipOfTheLine = false;
     let warshipCount = 0;
     for (const s of currentShips) {
-      if (s.ownerId !== FACTIONS.PLAYER) continue;
+      if (s.ownerId !== localPlayerId) continue;
       if (s.unitTypeId === UNITS.SHIP_OF_THE_LINE) {
         hasShipOfTheLine = true;
         warshipCount++;
@@ -931,7 +1112,7 @@ async function bootstrap(): Promise<void> {
       }
     }
     const hasAlliance = currentDiplomacy.some(
-      (d) => d.factionId !== FACTIONS.PLAYER && d.stanceWithPlayer === 'alliance',
+      (d) => d.factionId !== localPlayerId && d.stanceWithPlayer === 'alliance',
     );
     const newly = evaluateAchievements(
       {
@@ -1260,7 +1441,17 @@ async function bootstrap(): Promise<void> {
       loadingOverlay.setProgress(95, 'Starte Simulations-Worker…', 'Erzeuge Welt, Natur & Startflotte');
       loadingOverlay.pushLog(`✓ Karte "${displayMap}" geladen (${mapData.tiles.length} Kacheln)`);
     }
-    worker.postMessage({
+    if (multiplayerActive) {
+      multiplayerActive = false;
+      mpPingMode = false;
+      mpLockstep?.stop();
+      mpLockstep = null;
+      mpClient?.disconnect();
+      mpClient = null;
+      multiplayerOverlay.showConnectView();
+      setLocalPlayerFaction(FACTIONS.PLAYER);
+    }
+    rawWorker.postMessage({
       type: 'INIT',
       seed,
       mapData,
@@ -1276,6 +1467,248 @@ async function bootstrap(): Promise<void> {
       matchSettings: activeMatchSettings,
     } satisfies MainToSimMessage);
   };
+
+  const exitMultiplayerSession = (): void => {
+    multiplayerActive = false;
+    mpPingMode = false;
+    multiplayerOverlay.setPingModeActive(false);
+    mpLockstep?.stop();
+    mpLockstep = null;
+    mpClient?.disconnect();
+    mpClient = null;
+    multiplayerOverlay.showConnectView();
+    setLocalPlayerFaction(FACTIONS.PLAYER);
+  };
+
+  const startMultiplayerMatch = async (room: MultiplayerRoomState, startTurn: number): Promise<void> => {
+    activeScenario = null;
+    activeScenarioId = 'freeplay';
+    activeDifficulty = room.settings.difficulty;
+    activeMatchSettings = { ...room.settings.matchSettings };
+
+    let mapData: MapData;
+    if (room.settings.mapId === 'random' || room.settings.mapId === RANDOM_MAP_ID) {
+      const cfg = room.settings.randomMap ?? {
+        seed: room.settings.seed,
+        size: 'medium' as const,
+        islandCount: 4,
+        richness: 'normal' as const,
+      };
+      mapData = generateRandomMap(cfg);
+    } else {
+      const entry = rawMapIndex.find((m) => m.id === room.settings.mapId) ?? rawMapIndex[0]!;
+      mapData = await loadMapByEntry(entry);
+    }
+
+    const myFactionId = mpClient?.getFactionId() ?? FACTIONS.PLAYER;
+    setLocalPlayerFaction(myFactionId);
+    multiplayerActive = true;
+    mpPingMode = false;
+    multiplayerOverlay.setPingModeActive(false);
+
+    currentMap = mapData;
+    lastAutoSaveTick = 0;
+    worldMirror = new WorldMirror(mapData, rawGameData, myFactionId);
+    territoryOverlay.clear();
+    fogOverlay.clear();
+    clientFog = null;
+    mapRenderer.setFogGrid(null);
+    minimap.setFogGrid(null);
+    statusBadgeOverlay.clear();
+    eventLogPanel.reset();
+    viewSync.clear();
+    unitsDirty = false;
+    selectedGroundUnitId = null;
+    selectedShipInspectorId = null;
+    armyCommandMode = false;
+    touchShipCommandId = null;
+    shipPanel.setSelectedShipId(null);
+    setTool({ kind: 'none' });
+
+    const myIdx = Math.max(
+      0,
+      room.players.findIndex((p) => p.factionId === myFactionId),
+    );
+    const focusBounds = mapData.islands[myIdx % Math.max(1, mapData.islands.length)] ?? mapData.bounds;
+    camera.centerOnGrid((focusBounds.minX + focusBounds.maxX) * 0.5, (focusBounds.minY + focusBounds.maxY) * 0.5);
+    waterLayer.setMap(mapData);
+    atmosphereLayer.setMapBounds(mapData, camera.getRotation());
+    minimap.setMap(mapData);
+    inspectedBuildingId = null;
+    inspectedIslandId = null;
+    warehouseHoverIslandId = null;
+    statsPanel.showInspector(null);
+    buildPreview.clearRangeOverlays();
+
+    mpLockstep?.stop();
+    mpLockstep = new LockstepController({
+      submitTurn: (turn, commands, stateHash) => {
+        mpClient?.submitTurn(turn, commands, stateHash);
+      },
+      executeTurn: (turn, batches, ticksPerTurn) => {
+        rawWorker.postMessage({
+          type: 'STEP_LOCKSTEP_TURN',
+          turn,
+          batches,
+          ticksPerTurn,
+        } satisfies MainToSimMessage);
+      },
+    });
+    mpLockstep.setSpeedMultiplier(room.speedMultiplier);
+    mpLockstep.setPaused(room.paused);
+
+    rawWorker.postMessage({
+      type: 'INIT_MULTIPLAYER',
+      seed: room.settings.seed,
+      mapData,
+      gameData: rawGameData,
+      humanPlayers: room.players.map((p) => ({
+        factionId: p.factionId,
+        name: p.name,
+        color: p.color,
+        aiTakeover: p.aiTakeover,
+      })),
+      localPlayerId: myFactionId,
+      enforceTierUnlocks: true,
+      difficulty: room.settings.difficulty,
+      enableConstructionSites: true,
+      enforceStorageLimits: true,
+      enforceFertilities: true,
+      enableFiniteDeposits: true,
+      enableTreeRegrowth: true,
+      matchSettings: room.settings.matchSettings,
+    } satisfies MainToSimMessage);
+
+    startOverlay.hide();
+    multiplayerOverlay.updateRoomState(room);
+    mpLockstep.start(startTurn);
+    resourceBar.showMessage(`🌐 Multiplayer-Partie in Raum ${room.roomCode} gestartet!`);
+  };
+
+  const ensureMultiplayerClient = (): MultiplayerClient => {
+    if (mpClient) return mpClient;
+    mpClient = new MultiplayerClient({
+      onConnected: (factionId, room) => {
+            setLocalPlayerFaction(factionId);
+        multiplayerOverlay.updateRoomState(room);
+        if (room.phase === 'playing' && !multiplayerActive) {
+          void startMultiplayerMatch(room, 0);
+        }
+      },
+      onRoomState: (room) => {
+            multiplayerOverlay.updateRoomState(room);
+        if (multiplayerActive && mpLockstep) {
+          mpLockstep.setPaused(room.paused);
+          mpLockstep.setSpeedMultiplier(room.speedMultiplier);
+          hud.setActiveSpeedButton(room.paused ? 0 : room.speedMultiplier);
+          viewSync.setSpeedMultiplier(room.speedMultiplier);
+        }
+      },
+      onMatchStarted: (room, startTurn) => {
+        void startMultiplayerMatch(room, startTurn);
+      },
+      onCommitTurn: (turn, batches) => {
+        mpLockstep?.onCommitTurn(turn, batches);
+      },
+      onChatEvent: (entry) => {
+        multiplayerOverlay.appendChatMessage(entry);
+        if (!entry.isSystem) audio.playUiSfx('events_click');
+      },
+      onMapPing: (ping) => {
+        buildPreview.addMapPing(ping.x, ping.y, ping.color);
+        minimap.addMapPing(ping.x, ping.y, ping.color);
+        audio.playUiSfx('ships_bell');
+        resourceBar.showMessage(`📍 ${ping.senderName} markiert (${ping.x}, ${ping.y})`);
+      },
+      onRequestSnapshot: (targetPeerId) => {
+        if (!multiplayerActive || !currentMap) return;
+        rawWorker.postMessage({
+          type: 'REQUEST_MP_SNAPSHOT',
+          targetPeerId,
+          turn: mpLockstep?.getNextExecuteTurn() ?? 0,
+          mapId: currentMap.id,
+        } satisfies MainToSimMessage);
+      },
+      onSyncSnapshot: (turn, snapshot) => {
+        if (!currentMap) return;
+        rawWorker.postMessage({
+          type: 'APPLY_MP_SNAPSHOT',
+          snapshot,
+          mapData: currentMap,
+          gameData: rawGameData,
+          localPlayerId,
+        } satisfies MainToSimMessage);
+        mpLockstep?.resetToTurn(turn);
+        resourceBar.showMessage('🔄 Spielstand mit dem Host synchronisiert!');
+      },
+      onError: (message) => {
+        multiplayerOverlay.setStatus(message, true);
+        resourceBar.showMessage(message, true);
+      },
+      onDisconnected: (reason, willRetry) => {
+        if (willRetry) {
+          resourceBar.showMessage(`⚠ Verbindung verloren (${reason}) — verbinde erneut…`, true);
+        } else if (multiplayerActive) {
+          resourceBar.showMessage(`⚠ Multiplayer-Verbindung getrennt (${reason}).`, true);
+        } else {
+          multiplayerOverlay.setStatus(`Verbindung getrennt: ${reason}`, true);
+        }
+      },
+      onPingUpdate: (rttMs) => {
+        multiplayerOverlay.setRtt(rttMs);
+      },
+    });
+    return mpClient;
+  };
+
+  const initialMpClient = ensureMultiplayerClient();
+  multiplayerOverlay.bind(rawMapIndex, initialMpClient.peerId, {
+    onCreateRoom: async (serverUrl, playerName) => {
+      try {
+        const roomCode = await MultiplayerClient.createRoom(serverUrl);
+        const client = ensureMultiplayerClient();
+        client.connect(serverUrl, roomCode, playerName);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Raum konnte nicht erstellt werden.';
+        multiplayerOverlay.setStatus(msg, true);
+      }
+    },
+    onJoinRoom: (serverUrl, roomCode, playerName) => {
+      const client = ensureMultiplayerClient();
+      client.connect(serverUrl, roomCode, playerName);
+    },
+    onLeaveRoom: () => {
+      exitMultiplayerSession();
+    },
+    onToggleReady: (ready) => {
+      mpClient?.setReady(ready);
+    },
+    onUpdateSettings: (settings) => {
+      mpClient?.updateSettings(settings);
+    },
+    onStartMatch: () => {
+      mpClient?.startMatch();
+    },
+    onSendChat: (text) => {
+      mpClient?.sendChat(text);
+    },
+    onForceAiTakeover: (targetPeerId) => {
+      mpClient?.forceAiTakeover(targetPeerId);
+    },
+    onTogglePingMode: () => {
+      mpPingMode = !mpPingMode;
+      multiplayerOverlay.setPingModeActive(mpPingMode);
+      if (mpPingMode) {
+        resourceBar.showMessage('📍 Klicke auf die Karte, um einen Ping für alle Mitspieler zu setzen.');
+      }
+    },
+  });
+
+  const inviteCode = parseInviteRoomCodeFromHash();
+  if (inviteCode) {
+    multiplayerOverlay.prefillRoomCode(inviteCode);
+    startOverlay.show('mp');
+  }
 
   const openMap = async (entry: MapIndexEntry): Promise<void> => {
     const displayMap = getGermanMapName(entry.id, entry.name);
@@ -1566,7 +1999,7 @@ async function bootstrap(): Promise<void> {
     },
     onFocusSelectedUnit: () => {
       if (armyCommandMode) {
-        const soldier = currentGroundUnits.find((u) => u.ownerId === FACTIONS.PLAYER);
+        const soldier = currentGroundUnits.find((u) => u.ownerId === localPlayerId);
         if (soldier) camera.centerOnGrid(soldier.x, soldier.y);
         return;
       }
@@ -1660,7 +2093,7 @@ async function bootstrap(): Promise<void> {
   const startArmyCommand = (): void => {
     audio.unlock();
     audio.playUiSfx('click');
-    const count = currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER).length;
+    const count = currentGroundUnits.filter((u) => u.ownerId === localPlayerId).length;
     if (count <= 0) {
       resourceBar.showMessage('Keine Soldaten an Land verfügbar.', true);
       return;
@@ -2070,7 +2503,7 @@ async function bootstrap(): Promise<void> {
     }
     if (armyCommandMode) {
       const enemyUnit = currentGroundUnits.find(
-        (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.3,
+        (u) => u.ownerId !== localPlayerId && Math.hypot(u.x - gx, u.y - gy) <= 2.3,
       );
       if (enemyUnit) {
         worker.postMessage({
@@ -2085,7 +2518,7 @@ async function bootstrap(): Promise<void> {
         const hostileBuilding =
           b &&
           b.ownerId > 0 &&
-          b.ownerId !== FACTIONS.PLAYER &&
+          b.ownerId !== localPlayerId &&
           (b.maxHp ?? 0) > 0 &&
           (b.ownerId === FACTIONS.PIRATES ||
             currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
@@ -2109,7 +2542,7 @@ async function bootstrap(): Promise<void> {
     }
     if (selectedGroundUnitId !== null) {
       const enemyUnit = currentGroundUnits.find(
-        (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.1,
+        (u) => u.ownerId !== localPlayerId && Math.hypot(u.x - gx, u.y - gy) <= 2.1,
       );
       if (enemyUnit) {
         worker.postMessage({
@@ -2125,7 +2558,7 @@ async function bootstrap(): Promise<void> {
       const hostileBuilding =
         b &&
         b.ownerId > 0 &&
-        b.ownerId !== FACTIONS.PLAYER &&
+        b.ownerId !== localPlayerId &&
         (b.maxHp ?? 0) > 0 &&
         currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war');
       if (hostileBuilding && b) {
@@ -2148,7 +2581,7 @@ async function bootstrap(): Promise<void> {
     const shipId = touchShipCommandId ?? shipPanel.getSelectedShipId();
     if (shipId !== null) {
       const enemyTarget = currentShips.find(
-        (s) => s.ownerId !== FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.8,
+        (s) => s.ownerId !== localPlayerId && Math.hypot(s.x - gx, s.y - gy) <= 2.8,
       );
       if (enemyTarget) {
         worker.postMessage({ type: 'ATTACK_SHIP', attackerShipId: shipId, targetShipId: enemyTarget.id } satisfies MainToSimMessage);
@@ -2158,7 +2591,7 @@ async function bootstrap(): Promise<void> {
         const isHostile =
           b &&
           b.ownerId > 0 &&
-          b.ownerId !== FACTIONS.PLAYER &&
+          b.ownerId !== localPlayerId &&
           (b.maxHp ?? 0) > 0 &&
           (b.ownerId === FACTIONS.PIRATES ||
             currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
@@ -2180,6 +2613,13 @@ async function bootstrap(): Promise<void> {
     isTouchInteraction: boolean,
   ): void => {
     if (!worldMirror) return;
+    if (mpPingMode && multiplayerActive) {
+      mpPingMode = false;
+      multiplayerOverlay.setPingModeActive(false);
+      mpClient?.sendMapPing(gx, gy);
+      touchActionBar.showRipple(clientX, clientY, 'command');
+      return;
+    }
     if (patrolCommandShipId !== null) {
       const shipId = patrolCommandShipId;
       patrolCommandShipId = null;
@@ -2200,7 +2640,7 @@ async function bootstrap(): Promise<void> {
       const shipHitRadius = isTouchInteraction ? 2.8 : 2.2;
 
       const clickedSoldier = currentGroundUnits.find(
-        (u) => u.ownerId === FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= soldierHitRadius,
+        (u) => u.ownerId === localPlayerId && Math.hypot(u.x - gx, u.y - gy) <= soldierHitRadius,
       );
       if (clickedSoldier) {
         selectedGroundUnitId = clickedSoldier.id;
@@ -2223,7 +2663,7 @@ async function bootstrap(): Promise<void> {
       }
 
       const clickedShip = currentShips.find(
-        (s) => s.ownerId === FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= shipHitRadius,
+        (s) => s.ownerId === localPlayerId && Math.hypot(s.x - gx, s.y - gy) <= shipHitRadius,
       );
       if (clickedShip) {
         selectedGroundUnitId = null;
@@ -2250,14 +2690,14 @@ async function bootstrap(): Promise<void> {
       const isHostileBuilding =
         b &&
         b.ownerId > 0 &&
-        b.ownerId !== FACTIONS.PLAYER &&
+        b.ownerId !== localPlayerId &&
         (b.maxHp ?? 0) > 0 &&
         (b.ownerId === FACTIONS.PIRATES ||
           currentDiplomacy.some((d) => d.factionId === b.ownerId && d.stanceWithPlayer === 'war'));
 
       if (armyCommandMode) {
         const enemyUnit = currentGroundUnits.find(
-          (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.3,
+          (u) => u.ownerId !== localPlayerId && Math.hypot(u.x - gx, u.y - gy) <= 2.3,
         );
         if (enemyUnit || isHostileBuilding || !b || b.buildingId === BUILDINGS.TRAIL) {
           executeSecondaryCommandAt(gx, gy, clientX, clientY, isTouchInteraction);
@@ -2270,7 +2710,7 @@ async function bootstrap(): Promise<void> {
       // On touch, tapping a valid target while a soldier or ship is actively selected issues a direct command
       if (isTouchInteraction && selectedGroundUnitId !== null) {
         const enemyUnit = currentGroundUnits.find(
-          (u) => u.ownerId !== FACTIONS.PLAYER && Math.hypot(u.x - gx, u.y - gy) <= 2.2,
+          (u) => u.ownerId !== localPlayerId && Math.hypot(u.x - gx, u.y - gy) <= 2.2,
         );
         if (enemyUnit || isHostileBuilding || !b || b.buildingId === BUILDINGS.TRAIL) {
           executeSecondaryCommandAt(gx, gy, clientX, clientY, true);
@@ -2282,7 +2722,7 @@ async function bootstrap(): Promise<void> {
 
       if (isTouchInteraction && touchShipCommandId !== null) {
         const enemyShip = currentShips.find(
-          (s) => s.ownerId !== FACTIONS.PLAYER && Math.hypot(s.x - gx, s.y - gy) <= 2.8,
+          (s) => s.ownerId !== localPlayerId && Math.hypot(s.x - gx, s.y - gy) <= 2.8,
         );
         const isWaterTile = !worldMirror.grid.isConstructible(gx, gy) || worldMirror.grid.isCoastline(gx, gy);
         if (enemyShip || isHostileBuilding || (isWaterTile && !b)) {
@@ -2306,7 +2746,7 @@ async function bootstrap(): Promise<void> {
         return;
       }
 
-      if (b && (!isRoadBuildingId(b.buildingId) || (b.buildingId === BUILDINGS.TRAIL && b.ownerId === FACTIONS.PLAYER))) {
+      if (b && (!isRoadBuildingId(b.buildingId) || (b.buildingId === BUILDINGS.TRAIL && b.ownerId === localPlayerId))) {
         inspectedBuildingId = b.id;
         inspectedIslandId = null;
         selectedShipInspectorId = null;
@@ -2314,7 +2754,7 @@ async function bootstrap(): Promise<void> {
         armyCommandMode = false;
         refreshRangeOverlays();
         worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: b.id } satisfies MainToSimMessage);
-        if (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId === FACTIONS.PLAYER) {
+        if (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId === localPlayerId) {
           const iid = worldMirror.grid.getIslandId(b.x, b.y);
           if (iid >= 0) worker.postMessage({ type: 'SELECT_SETTLEMENT', islandId: iid } satisfies MainToSimMessage);
         }
@@ -2810,7 +3250,7 @@ async function bootstrap(): Promise<void> {
         !isPausedState &&
         currentMap &&
         msg.tick - lastAutoSaveTick >= AUTO_SAVE_INTERVAL_TICKS &&
-        currentWarehouses.some((w) => w.ownerId === FACTIONS.PLAYER)
+        currentWarehouses.some((w) => w.ownerId === localPlayerId)
       ) {
         lastAutoSaveTick = msg.tick;
         const requestId = nextSaveReqId++;
@@ -3025,6 +3465,10 @@ async function bootstrap(): Promise<void> {
       }
     } else if (msg.type === 'LOAD_FAILED') {
       resourceBar.showMessage(`Laden fehlgeschlagen: ${msg.reason}`, true);
+    } else if (msg.type === 'TURN_DONE') {
+      mpLockstep?.onTurnExecuted(msg.turn, msg.stateHash);
+    } else if (msg.type === 'MP_SNAPSHOT_READY') {
+      mpClient?.provideSnapshot(msg.targetPeerId, msg.turn, msg.snapshot);
     }
   };
 
@@ -3082,10 +3526,10 @@ async function bootstrap(): Promise<void> {
       ? currentFlotsam.filter((f) => clientFog!.isExplored(Math.round(f.x), Math.round(f.y)))
       : currentFlotsam;
     const visibleShips = fogActive
-      ? currentShips.filter((s) => s.ownerId === FACTIONS.PLAYER || clientFog!.isExplored(Math.round(s.x), Math.round(s.y)))
+      ? currentShips.filter((s) => s.ownerId === localPlayerId || clientFog!.isExplored(Math.round(s.x), Math.round(s.y)))
       : currentShips;
     const visibleGroundUnits = fogActive
-      ? currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER || clientFog!.isExplored(Math.round(u.x), Math.round(u.y)))
+      ? currentGroundUnits.filter((u) => u.ownerId === localPlayerId || clientFog!.isExplored(Math.round(u.x), Math.round(u.y)))
       : currentGroundUnits;
     buildPreview.updateCombatVisuals(
       visibleProjectiles,

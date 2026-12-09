@@ -1,4 +1,4 @@
-import { BUILDINGS, FACTIONS, isAiFaction, RES, UNIT_ACTION_CODE, UNITS } from '../../shared/constants';
+import { BUILDINGS, isAiFaction, isHumanFaction, RES, UNIT_ACTION_CODE, UNITS } from '../../shared/constants';
 import type {
   BuildingInstanceData,
   FlotsamView,
@@ -93,6 +93,7 @@ export interface CombatContext {
   diplomacy: DiplomacyManager;
   prng: SeededPRNG;
   armyStance?: import('../../shared/types').ArmyStance;
+  getArmyStance?: (ownerId: number) => import('../../shared/types').ArmyStance;
   getWallet: (ownerId: number) => PlayerWallet | undefined;
   onBuildingDamaged?: (building: BuildingInstanceData) => void;
   onBuildingDestroyed?: (building: BuildingInstanceData) => void;
@@ -272,7 +273,7 @@ export class CombatManager {
 
       let collected = false;
       for (const ship of ctx.ships.values()) {
-        if (ship.ownerId !== FACTIONS.PLAYER && !isAiFaction(ship.ownerId)) continue;
+        if (!isHumanFaction(ship.ownerId) && !isAiFaction(ship.ownerId)) continue;
         if (Math.hypot(ship.x - f.x, ship.y - f.y) <= 2.2) {
           this.collectFlotsam(ship, f, ctx);
           this.flotsam.splice(i, 1);
@@ -548,7 +549,7 @@ export class CombatManager {
         totalGoods += ship.addCargo(resId, amt);
       }
     }
-    if (ship.ownerId === FACTIONS.PLAYER) {
+    if (isHumanFaction(ship.ownerId)) {
       ctx.diplomacy.pushEvent(
         ctx.tick,
         `${ship.name} birgt Treibgut (+${crate.gold} G, +${totalGoods}t Fracht)`,
@@ -560,7 +561,7 @@ export class CombatManager {
     let changed = false;
     for (const ship of ctx.ships.values()) {
       if (ship.hp >= ship.maxHp || ship.state === 'SAILING') continue;
-      if (ship.ownerId !== FACTIONS.PLAYER && !isAiFaction(ship.ownerId)) continue;
+      if (!isHumanFaction(ship.ownerId) && !isAiFaction(ship.ownerId)) continue;
       for (const b of ctx.buildings.values()) {
         if (b.buildingId !== BUILDINGS.BOAT_BUILDER || b.ownerId !== ship.ownerId) continue;
         const bx = b.x + b.sizeX * 0.5 - 0.5;
@@ -719,7 +720,9 @@ export class CombatManager {
         ctx.onGroundAutoAdvance &&
         ctx.tick % 16 === 0
       ) {
-        const stance = unit.ownerId === FACTIONS.PLAYER ? (ctx.armyStance ?? 'defend') : 'defend';
+        const stance = isHumanFaction(unit.ownerId)
+          ? (ctx.getArmyStance ? ctx.getArmyStance(unit.ownerId) : (ctx.armyStance ?? 'defend'))
+          : 'defend';
         if (stance === 'hold') continue;
 
         const searchRadius = stance === 'attack' ? 38 : 10;

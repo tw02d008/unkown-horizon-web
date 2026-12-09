@@ -49,7 +49,7 @@ export function sortMapsForMenu(maps: readonly MapIndexEntry[]): MapIndexEntry[]
   return [...maps].sort((a, b) => rank(a) - rank(b) || b.islandCount - a.islandCount);
 }
 
-export type StartMenuTab = 'play' | 'saves' | 'settings';
+export type StartMenuTab = 'play' | 'mp' | 'saves' | 'settings';
 
 export interface StartOverlayCallbacks {
   onStartOrResume: (
@@ -95,15 +95,18 @@ function formatSavedTime(iso: string): string {
 /**
  * Clean, tabbed start & pause modal overlay keeping the initial play screen uncluttered:
  * - Tab 1 ("Spielen"): Map, Difficulty, collapsible advanced options, Start & Quick-Resume.
- * - Tab 2 ("Spielstände"): Named saves, auto-saves, quick save/load, JSON import/export.
- * - Tab 3 ("Einstellungen"): Touch/Desktop mode, graphics quality, audio & controls reference.
+ * - Tab 2 ("Multiplayer"): Online 2-4 player lobby, room code & invite link.
+ * - Tab 3 ("Spielstände"): Named saves, auto-saves, quick save/load, JSON import/export.
+ * - Tab 4 ("Einstellungen"): Touch/Desktop mode, graphics quality, audio & controls reference.
  */
 export class StartOverlay {
   private readonly root = document.getElementById('start-overlay');
   private readonly tabPlayBtn = document.getElementById('start-tab-play') as HTMLButtonElement | null;
+  private readonly tabMpBtn = document.getElementById('start-tab-mp') as HTMLButtonElement | null;
   private readonly tabSavesBtn = document.getElementById('start-tab-saves') as HTMLButtonElement | null;
   private readonly tabSettingsBtn = document.getElementById('start-tab-settings') as HTMLButtonElement | null;
   private readonly panePlay = document.getElementById('start-pane-play');
+  private readonly paneMp = document.getElementById('start-pane-mp');
   private readonly paneSaves = document.getElementById('start-pane-saves');
   private readonly paneSettings = document.getElementById('start-pane-settings');
   private readonly advSummaryEl = document.getElementById('start-advanced-summary');
@@ -147,6 +150,7 @@ export class StartOverlay {
     const sortedMaps = sortMapsForMenu(maps);
 
     if (this.tabPlayBtn) this.tabPlayBtn.onclick = () => this.setActiveTab('play');
+    if (this.tabMpBtn) this.tabMpBtn.onclick = () => this.setActiveTab('mp');
     if (this.tabSavesBtn) this.tabSavesBtn.onclick = () => this.setActiveTab('saves');
     if (this.tabSettingsBtn) this.tabSettingsBtn.onclick = () => this.setActiveTab('settings');
 
@@ -259,9 +263,11 @@ export class StartOverlay {
 
   setActiveTab(tab: StartMenuTab): void {
     this.tabPlayBtn?.classList.toggle('active', tab === 'play');
+    this.tabMpBtn?.classList.toggle('active', tab === 'mp');
     this.tabSavesBtn?.classList.toggle('active', tab === 'saves');
     this.tabSettingsBtn?.classList.toggle('active', tab === 'settings');
     if (this.panePlay) this.panePlay.style.display = tab === 'play' ? 'flex' : 'none';
+    if (this.paneMp) this.paneMp.style.display = tab === 'mp' ? 'flex' : 'none';
     if (this.paneSaves) this.paneSaves.style.display = tab === 'saves' ? 'flex' : 'none';
     if (this.paneSettings) this.paneSettings.style.display = tab === 'settings' ? 'flex' : 'none';
   }

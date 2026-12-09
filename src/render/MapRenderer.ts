@@ -381,6 +381,13 @@ export class MapRenderer {
     this.refreshFogVisibility();
   }
 
+  private localPlayerId: number = FACTIONS.PLAYER;
+
+  setLocalPlayerId(ownerId: number): void {
+    this.localPlayerId = ownerId;
+    this.refreshFogVisibility();
+  }
+
   refreshFogVisibility(): void {
     for (const road of this.roadSprites.values()) {
       road.sprite.visible = Boolean(road.sprite.texture) && this.isBuildingExplored(road.data);
@@ -394,7 +401,7 @@ export class MapRenderer {
 
   private isBuildingExplored(b: BuildingInstanceData): boolean {
     const f = this.fog;
-    if (!f || !f.enabled || b.ownerId === FACTIONS.PLAYER) return true;
+    if (!f || !f.enabled || b.ownerId === this.localPlayerId) return true;
     const x1 = b.x + Math.max(0, b.sizeX - 1);
     const y1 = b.y + Math.max(0, b.sizeY - 1);
     const cx = b.x + Math.floor(b.sizeX * 0.5);

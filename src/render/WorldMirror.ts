@@ -31,12 +31,18 @@ export class WorldMirror {
   readonly islandFertilities = new Map<number, Set<FertilityKey>>();
   ships: ShipSummary[] = [];
   resources: Record<number, number> = {};
+  localPlayerId: number = HUMAN_PLAYER_ID;
   private readonly pathfinder = new RoadPathfinder();
 
-  constructor(mapData: MapData, gameData: GameData) {
+  constructor(mapData: MapData, gameData: GameData, localPlayerId: number = HUMAN_PLAYER_ID) {
     const normalized = ensureSyntheticBuildingDefs(gameData);
     this.grid = new WorldGrid(mapData, normalized);
     this.gameData = normalized;
+    this.localPlayerId = localPlayerId;
+  }
+
+  setLocalPlayerId(ownerId: number): void {
+    this.localPlayerId = ownerId;
   }
 
   setIslandFertilities(fertMap?: Record<number, string[]>): void {
@@ -219,7 +225,7 @@ export class WorldMirror {
       this.buildings,
       this.resources,
       this.settledIslands,
-      HUMAN_PLAYER_ID,
+      this.localPlayerId,
       buildingId,
       gx,
       gy,
@@ -228,7 +234,7 @@ export class WorldMirror {
       (x, y, sx, sy) => {
         const cx = x + sx * 0.5 - 0.5;
         const cy = y + sy * 0.5 - 0.5;
-        return this.ships.some((s) => s.ownerId === HUMAN_PLAYER_ID && Math.hypot(s.x - cx, s.y - cy) <= 8);
+        return this.ships.some((s) => s.ownerId === this.localPlayerId && Math.hypot(s.x - cx, s.y - cy) <= 8);
       },
       this.islandFertilities.size > 0 ? this.islandFertilities : undefined,
     );
@@ -262,7 +268,7 @@ export class WorldMirror {
           this.buildings,
           this.resources,
           this.settledIslands,
-          HUMAN_PLAYER_ID,
+          this.localPlayerId,
           chosenRoadId,
           x,
           y,

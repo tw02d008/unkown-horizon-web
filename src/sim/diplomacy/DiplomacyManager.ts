@@ -44,10 +44,41 @@ export class DiplomacyManager {
   private readonly relations = new Map<string, DiplomaticRelationRecord>();
   private readonly eventLog: DiplomaticEvent[] = [];
   private readonly proposals: DiplomaticProposal[] = [];
+  private readonly customNames = new Map<number, string>();
   private nextProposalId = 1;
 
   constructor() {
     this.resetDefaults();
+  }
+
+  registerHumanFaction(factionId: number, name: string, existingHumanIds: readonly number[] = []): void {
+    this.customNames.set(factionId, name);
+    if (!this.relations.has(makePairKey(factionId, FACTIONS.AI_OPPONENT))) {
+      this.setRelation(factionId, FACTIONS.AI_OPPONENT, 'neutral', 50);
+    }
+    if (!this.relations.has(makePairKey(factionId, FACTIONS.AI_OPPONENT_2))) {
+      this.setRelation(factionId, FACTIONS.AI_OPPONENT_2, 'neutral', 40);
+    }
+    if (!this.relations.has(makePairKey(factionId, FACTIONS.FREE_TRADER))) {
+      this.setRelation(factionId, FACTIONS.FREE_TRADER, 'trade', 75);
+    }
+    if (!this.relations.has(makePairKey(factionId, FACTIONS.PIRATES))) {
+      this.setRelation(factionId, FACTIONS.PIRATES, 'war', 15);
+    }
+    for (const otherId of existingHumanIds) {
+      if (otherId === factionId) continue;
+      if (!this.relations.has(makePairKey(factionId, otherId))) {
+        this.setRelation(factionId, otherId, 'neutral', 50);
+      }
+    }
+  }
+
+  getFactionName(factionId: number): string {
+    return (
+      this.customNames.get(factionId) ??
+      WORLD_FACTIONS.find((f) => f.id === factionId)?.name ??
+      `Partei ${factionId}`
+    );
   }
 
   resetDefaults(): void {
@@ -131,8 +162,8 @@ export class DiplomacyManager {
     this.relations.set(makePairKey(a, b), rel);
 
     if (prev !== nextStance) {
-      const fA = WORLD_FACTIONS.find((f) => f.id === a)?.name ?? `Partei ${a}`;
-      const fB = WORLD_FACTIONS.find((f) => f.id === b)?.name ?? `Partei ${b}`;
+      const fA = this.getFactionName(a);
+      const fB = this.getFactionName(b);
       const suffix = reason ? ` (${reason})` : '';
       this.pushEvent(tick, `${fA} ↔ ${fB}: ${STANCE_LABELS[nextStance]}${suffix}`);
       return true;
@@ -140,8 +171,10 @@ export class DiplomacyManager {
     return false;
   }
 
-  hasPendingProposalFrom(factionId: number): boolean {
-    return this.proposals.some((p) => p.fromFactionId === factionId);
+  hasPendingProposalFrom(factionId: number, toFactionId?: number): boolean {
+    return this.proposals.some(
+      (p) => p.fromFactionId === factionId && (toFactionId === undefined || p.toFactionId === toFactionId),
+    );
   }
 
   pushProposal(
@@ -151,12 +184,14 @@ export class DiplomacyManager {
     message: string,
     createdTick: number,
     durationTicks = 16 * 120,
+    toFactionId?: number,
   ): DiplomaticProposal {
-    const name = WORLD_FACTIONS.find((f) => f.id === fromFactionId)?.name ?? `Partei ${fromFactionId}`;
+    const name = this.getFactionName(fromFactionId);
     const proposal: DiplomaticProposal = {
       id: this.nextProposalId++,
       fromFactionId,
       fromFactionName: name,
+      ...(toFactionId !== undefined ? { toFactionId } : {}),
       kind,
       goldAmount,
       message,
@@ -164,15 +199,20 @@ export class DiplomacyManager {
       expiresTick: createdTick + durationTicks,
     };
     this.proposals.push(proposal);
-    if (this.proposals.length > 6) {
+    if (this.proposals.length > 10) {
       this.proposals.shift();
     }
     this.pushEvent(createdTick, `📜 ${name}: ${message}`, { kind: kind === 'tribute_demand' ? 'warn' : 'info' });
     return proposal;
   }
 
-  getProposals(): DiplomaticProposal[] {
-    return this.proposals.map((p) => ({ ...p }));
+  getProposals(forFactionId?: number): DiplomaticProposal[] {
+    if (forFactionId === undefined) {
+      return this.proposals.map((p) => ({ ...p }));
+    }
+    return this.proposals
+      .filter((p) => (p.toFactionId ?? FACTIONS.PLAYER) === forFactionId)
+      .map((p) => ({ ...p }));
   }
 
   consumeProposal(proposalId: number): DiplomaticProposal | null {

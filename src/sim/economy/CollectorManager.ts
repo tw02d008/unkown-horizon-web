@@ -1,4 +1,4 @@
-import { BUILDINGS, FACTIONS, RES, TICK_RATE, UNITS } from '../../shared/constants';
+import { BUILDINGS, isHumanFaction, RES, TICK_RATE, UNITS } from '../../shared/constants';
 import { getGermanBuildingName, getGermanResourceName } from '../../shared/deNames';
 import { getHubExtraMarketCarts } from '../../shared/progression';
 import type { BuildingDef, BuildingInstanceData, GameData, SavedCollectorState } from '../../shared/types';
@@ -661,7 +661,7 @@ export class CollectorManager {
               ? waitTicks
               : target.avgPickupWaitTicks * 0.7 + waitTicks * 0.3;
           target.pickupSamples++;
-          if (home.instance.ownerId === FACTIONS.PLAYER) {
+          if (isHumanFaction(home.instance.ownerId)) {
             this.recentPickupWaitTicks.push(waitTicks);
             if (this.recentPickupWaitTicks.length > MAX_PICKUP_SAMPLES) {
               this.recentPickupWaitTicks.shift();
