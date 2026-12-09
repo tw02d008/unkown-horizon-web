@@ -83,7 +83,7 @@ const TAX_STEPS: ReadonlyArray<{ rate: number; label: string; happyHint: string 
   { rate: 1.5, label: '150%', happyHint: '-2 %/s Zufriedenheit (sehr hoch)' },
 ];
 
-type StatsTabId = 'overview' | 'flows' | 'chains';
+type StatsTabId = 'overview' | 'flows' | 'chains' | 'charts' | 'achievements';
 
 const REASON_TEXT: Record<string, string> = {
   NO_ROAD: 'Keine Straße',
@@ -107,6 +107,8 @@ export class StatsPanel {
   private readonly overviewEl = document.getElementById('stats-view-overview');
   private readonly flowsEl = document.getElementById('stats-view-flows');
   private readonly chainsEl = document.getElementById('stats-view-chains');
+  private readonly chartsViewEl = document.getElementById('stats-view-charts');
+  private readonly achievementsViewEl = document.getElementById('stats-view-achievements');
   private readonly balanceEl = document.getElementById('stats-balance');
   private readonly logisticsEl = document.getElementById('stats-logistics');
   private readonly populationEl = document.getElementById('stats-population');
@@ -140,7 +142,13 @@ export class StatsPanel {
       for (const btn of buttons) {
         btn.onclick = () => {
           const next = btn.dataset['statsTab'];
-          if (next === 'overview' || next === 'flows' || next === 'chains') {
+          if (
+            next === 'overview' ||
+            next === 'flows' ||
+            next === 'chains' ||
+            next === 'charts' ||
+            next === 'achievements'
+          ) {
             this.activeTab = next;
             this.lastStatsSig = '';
             this.syncTabButtons();
@@ -170,6 +178,10 @@ export class StatsPanel {
 
   setUnlockedAchievements(ids: ReadonlySet<string>): void {
     this.unlockedAchievements = new Set(ids);
+    const achBtn = this.tabsEl?.querySelector<HTMLButtonElement>('button[data-stats-tab="achievements"]');
+    if (achBtn) {
+      achBtn.textContent = `🏆 Erfolge (${this.unlockedAchievements.size}/${ACHIEVEMENTS.length})`;
+    }
     if (this.visible) {
       this.statsGuard.runOrDefer(() => {
         if (this.visible) this.render();
@@ -1455,6 +1467,10 @@ export class StatsPanel {
     if (this.overviewEl) this.overviewEl.style.display = this.activeTab === 'overview' ? 'flex' : 'none';
     if (this.flowsEl) this.flowsEl.style.display = this.activeTab === 'flows' ? 'flex' : 'none';
     if (this.chainsEl) this.chainsEl.style.display = this.activeTab === 'chains' ? 'flex' : 'none';
+    if (this.chartsViewEl) this.chartsViewEl.style.display = this.activeTab === 'charts' ? 'flex' : 'none';
+    if (this.achievementsViewEl) {
+      this.achievementsViewEl.style.display = this.activeTab === 'achievements' ? 'flex' : 'none';
+    }
   }
 
   private render(): void {
@@ -1470,8 +1486,12 @@ export class StatsPanel {
       this.renderOverview(s);
     } else if (this.activeTab === 'flows') {
       this.renderFlows(s);
-    } else {
+    } else if (this.activeTab === 'chains') {
       this.renderChains(s);
+    } else if (this.activeTab === 'charts') {
+      this.renderCharts(s.history ?? []);
+    } else {
+      this.renderAchievements();
     }
   }
 
@@ -1756,9 +1776,6 @@ export class StatsPanel {
         }
       }
     }
-
-    this.renderCharts(s.history ?? []);
-    this.renderAchievements();
   }
 
   private renderCharts(history: readonly StatsHistoryPoint[]): void {
@@ -1767,7 +1784,7 @@ export class StatsPanel {
     if (history.length < 2) {
       const hint = document.createElement('div');
       hint.className = 'diplo-meta';
-      hint.textContent = 'Verlaufsdaten werden alle 30 Sekunden automatisch aufgezeichnet…';
+      hint.textContent = 'Verlaufsdaten werden alle 30 Sekunden automatisch aufgezeichnet — spiele kurz weiter, dann erscheinen hier deine Kurven.';
       this.chartsEl.appendChild(hint);
       return;
     }
@@ -1787,6 +1804,13 @@ export class StatsPanel {
         unit: ' G',
       },
       {
+        label: '⚖ Netto-Bilanz / Min',
+        color: '#a78bfa',
+        fill: 'rgba(167, 139, 250, 0.16)',
+        values: history.map((h) => h.netBalance),
+        unit: ' G/m',
+      },
+      {
         label: '👥 Einwohner',
         color: '#4ade80',
         fill: 'rgba(74, 222, 128, 0.16)',
@@ -1803,10 +1827,10 @@ export class StatsPanel {
     ];
 
     const svgNs = 'http://www.w3.org/2000/svg';
-    const w = 220;
-    const h = 44;
-    const padX = 3;
-    const padY = 4;
+    const w = 260;
+    const h = 60;
+    const padX = 4;
+    const padY = 5;
 
     for (const spec of specs) {
       const card = document.createElement('div');
@@ -1851,7 +1875,7 @@ export class StatsPanel {
       line.setAttribute('points', pts.join(' '));
       line.setAttribute('fill', 'none');
       line.setAttribute('stroke', spec.color);
-      line.setAttribute('stroke-width', '2');
+      line.setAttribute('stroke-width', '2.2');
       line.setAttribute('stroke-linejoin', 'round');
       line.setAttribute('stroke-linecap', 'round');
       svg.appendChild(line);
@@ -1860,7 +1884,7 @@ export class StatsPanel {
       foot.className = 'diplo-meta';
       foot.style.display = 'flex';
       foot.style.justifyContent = 'space-between';
-      foot.textContent = `Min: ${minV}${spec.unit} · Max: ${maxV}${spec.unit}`;
+      foot.textContent = `Min: ${minV}${spec.unit} · Max: ${maxV}${spec.unit} (${n} Messpunkte)`;
 
       card.append(head, svg, foot);
       this.chartsEl.appendChild(card);
@@ -1871,10 +1895,26 @@ export class StatsPanel {
     if (!this.achievementsEl) return;
     this.achievementsEl.replaceChildren();
 
-    const summary = document.createElement('div');
-    summary.className = 'diplo-meta';
-    summary.textContent = `Freigeschaltet: ${this.unlockedAchievements.size} / ${ACHIEVEMENTS.length}`;
-    this.achievementsEl.appendChild(summary);
+    const ratio = ACHIEVEMENTS.length > 0 ? this.unlockedAchievements.size / ACHIEVEMENTS.length : 0;
+    const headerCard = document.createElement('div');
+    headerCard.className = 'diplo-card';
+    const topLine = document.createElement('div');
+    topLine.className = 'econ-kv';
+    const topLbl = document.createElement('strong');
+    topLbl.textContent = '🏆 Medaillen-Vitrine';
+    const topVal = document.createElement('strong');
+    topVal.style.color = '#f4d35e';
+    topVal.textContent = `${this.unlockedAchievements.size} / ${ACHIEVEMENTS.length}`;
+    topLine.append(topLbl, topVal);
+    const track = document.createElement('div');
+    track.className = 'mini-progress-track';
+    track.style.marginTop = '4px';
+    const fill = document.createElement('div');
+    fill.className = 'mini-progress-fill';
+    fill.style.width = `${Math.round(ratio * 100)}%`;
+    track.appendChild(fill);
+    headerCard.append(topLine, track);
+    this.achievementsEl.appendChild(headerCard);
 
     const grid = document.createElement('div');
     grid.className = 'stats-ach-grid';
