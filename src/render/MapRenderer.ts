@@ -9,6 +9,7 @@ import {
   UNITS,
   type CameraRotation,
 } from '../shared/constants';
+import type { FogOfWarGrid } from '../shared/fogOfWar';
 import type { AnimSequence, BuildingInstanceData, GameData, MapData, MapTileTuple } from '../shared/types';
 import type { AssetLoader } from './AssetLoader';
 import type { InterpolatedUnitSlot } from './ViewSync';
@@ -363,6 +364,7 @@ export class MapRenderer {
   private readonly tempScreen: IsoPoint = { x: 0, y: 0 };
   private readonly tempView: IsoPoint = { x: 0, y: 0 };
   private currentMap: MapData | null = null;
+  private fog: FogOfWarGrid | null = null;
   private rotation: CameraRotation = 45;
   private unitRenderStamp = 0;
   private lastElapsedMs = 0;
@@ -372,6 +374,38 @@ export class MapRenderer {
     this.assets = assets;
     this.gameData = gameData;
     this.layers.decal.sortableChildren = true;
+  }
+
+  setFogGrid(fog: FogOfWarGrid | null): void {
+    this.fog = fog;
+    this.refreshFogVisibility();
+  }
+
+  refreshFogVisibility(): void {
+    for (const road of this.roadSprites.values()) {
+      road.sprite.visible = Boolean(road.sprite.texture) && this.isBuildingExplored(road.data);
+    }
+    for (let i = 0; i < this.entities.length; i++) {
+      const ent = this.entities[i];
+      if (!ent) continue;
+      ent.sprite.visible = Boolean(ent.sprite.texture) && this.isBuildingExplored(ent.data);
+    }
+  }
+
+  private isBuildingExplored(b: BuildingInstanceData): boolean {
+    const f = this.fog;
+    if (!f || !f.enabled || b.ownerId === FACTIONS.PLAYER) return true;
+    const x1 = b.x + Math.max(0, b.sizeX - 1);
+    const y1 = b.y + Math.max(0, b.sizeY - 1);
+    const cx = b.x + Math.floor(b.sizeX * 0.5);
+    const cy = b.y + Math.floor(b.sizeY * 0.5);
+    return (
+      f.isExplored(cx, cy) ||
+      f.isExplored(b.x, b.y) ||
+      f.isExplored(x1, b.y) ||
+      f.isExplored(b.x, y1) ||
+      f.isExplored(x1, y1)
+    );
   }
 
   setMap(map: MapData, buildings: readonly BuildingInstanceData[], rotation: CameraRotation): void {
@@ -509,7 +543,8 @@ export class MapRenderer {
         viewRot,
         frameIndex,
       );
-      if (tex) {
+      const tileExplored = !this.fog || !this.fog.enabled || this.fog.isExplored(gx, gy);
+      if (tex && tileExplored) {
         rec.sprite.texture = tex;
         rec.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
         rec.sprite.tint =
@@ -635,7 +670,7 @@ export class MapRenderer {
 
     for (let i = 0; i < this.animatedEntities.length; i++) {
       const ent = this.animatedEntities[i];
-      if (!ent) continue;
+      if (!ent || !this.isBuildingExplored(ent.data)) continue;
       const seq = ent.animSeq;
       if (!seq || seq.frames.length <= 1) continue;
       const sx = ent.sprite.x;
@@ -742,7 +777,7 @@ export class MapRenderer {
       if (tex) {
         road.sprite.texture = tex;
         road.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
-        road.sprite.visible = true;
+        road.sprite.visible = this.isBuildingExplored(b);
       } else {
         road.sprite.visible = false;
       }
@@ -788,7 +823,7 @@ export class MapRenderer {
       if (tex) {
         ent.sprite.texture = tex;
         ent.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
-        ent.sprite.visible = true;
+        ent.sprite.visible = this.isBuildingExplored(b);
         ent.lastFrameIndex = frameIdx;
       } else {
         ent.sprite.visible = false;

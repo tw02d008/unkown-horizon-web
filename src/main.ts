@@ -254,13 +254,13 @@ async function bootstrap(): Promise<void> {
 
   const mapRenderer = new MapRenderer(layers, assets, rawGameData);
   const territoryOverlay = new TerritoryBorderOverlay(layers.territory);
-  const fogOverlay = new FogOfWarLayer(layers.overlay);
   const statusBadgeOverlay = new StatusBadgeOverlay(layers.overlay);
   const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
   const blueprintOverlay = new BlueprintOverlay(layers.overlay);
   blueprintOverlay.setGameData(rawGameData);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
+  const fogOverlay = new FogOfWarLayer(layers.overlay);
   const viewSync = new ViewSync();
   const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
 
@@ -1228,6 +1228,7 @@ async function bootstrap(): Promise<void> {
     territoryOverlay.clear();
     fogOverlay.clear();
     clientFog = null;
+    mapRenderer.setFogGrid(null);
     minimap.setFogGrid(null);
     statusBadgeOverlay.clear();
     eventLogPanel.reset();
@@ -1330,6 +1331,7 @@ async function bootstrap(): Promise<void> {
     territoryOverlay.clear();
     fogOverlay.clear();
     clientFog = null;
+    mapRenderer.setFogGrid(null);
     minimap.setFogGrid(null);
     statusBadgeOverlay.clear();
     viewSync.clear();
@@ -2697,6 +2699,7 @@ async function bootstrap(): Promise<void> {
         clientFog = new FogOfWarGrid(currentMap.bounds, msg.fogOfWar.enabled);
         clientFog.applyRevealedIndices(msg.fogOfWar.exploredCells);
         fogOverlay.setGrid(clientFog, camera.getRotation());
+        mapRenderer.setFogGrid(clientFog);
         minimap.setFogGrid(clientFog);
       }
       currentProjectiles = msg.projectiles;
@@ -2715,6 +2718,7 @@ async function bootstrap(): Promise<void> {
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships, msg.islandFertilities);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
+        mapRenderer.setFogGrid(clientFog);
         territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
         blueprintOverlay.setRotation(camera.getRotation());
         clearBlueprints();
@@ -2806,6 +2810,7 @@ async function bootstrap(): Promise<void> {
       if (msg.statusBadges) statusBadgeOverlay.setBadges(msg.statusBadges, camera.getRotation());
       if (msg.revealedFogCells && msg.revealedFogCells.length > 0 && clientFog) {
         fogOverlay.applyRevealed(msg.revealedFogCells);
+        mapRenderer.refreshFogVisibility();
         minimap.setFogGrid(clientFog);
       }
       currentProjectiles = msg.projectiles;
@@ -3031,17 +3036,41 @@ async function bootstrap(): Promise<void> {
       selSlot ? selSlot.interpY : null,
       camera.getRotation(),
     );
-    buildPreview.updateDisasterOverlays(activeFires, activePlagues, camera.getRotation(), elapsedMs);
+    const fogActive = Boolean(clientFog && clientFog.enabled);
+    const visibleFires = fogActive
+      ? activeFires.filter((f) => clientFog!.isExplored(Math.round(f.x), Math.round(f.y)))
+      : activeFires;
+    const visiblePlagues = fogActive
+      ? activePlagues.filter((p) => clientFog!.isExplored(Math.round(p.x), Math.round(p.y)))
+      : activePlagues;
+    buildPreview.updateDisasterOverlays(visibleFires, visiblePlagues, camera.getRotation(), elapsedMs);
     statusBadgeOverlay.animate(elapsedMs, camera.getZoom());
+    const rawProjectiles = interpolatedProjectiles.length > 0 ? interpolatedProjectiles : currentProjectiles;
+    const visibleProjectiles = fogActive
+      ? rawProjectiles.filter((p) => {
+          const px = 'interpX' in p ? p.interpX : p.x;
+          const py = 'interpY' in p ? p.interpY : p.y;
+          return clientFog!.isExplored(Math.round(px), Math.round(py));
+        })
+      : rawProjectiles;
+    const visibleFlotsam = fogActive
+      ? currentFlotsam.filter((f) => clientFog!.isExplored(Math.round(f.x), Math.round(f.y)))
+      : currentFlotsam;
+    const visibleShips = fogActive
+      ? currentShips.filter((s) => s.ownerId === FACTIONS.PLAYER || clientFog!.isExplored(Math.round(s.x), Math.round(s.y)))
+      : currentShips;
+    const visibleGroundUnits = fogActive
+      ? currentGroundUnits.filter((u) => u.ownerId === FACTIONS.PLAYER || clientFog!.isExplored(Math.round(u.x), Math.round(u.y)))
+      : currentGroundUnits;
     buildPreview.updateCombatVisuals(
-      interpolatedProjectiles.length > 0 ? interpolatedProjectiles : currentProjectiles,
-      currentFlotsam,
-      currentShips,
+      visibleProjectiles,
+      visibleFlotsam,
+      visibleShips,
       lastUnitSlots,
       worldMirror?.buildings ?? null,
       camera.getRotation(),
       elapsedMs,
-      currentGroundUnits,
+      visibleGroundUnits,
     );
 
     camera.getCenterGrid(camCenterGrid);
