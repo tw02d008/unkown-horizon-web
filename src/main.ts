@@ -312,6 +312,7 @@ async function bootstrap(): Promise<void> {
     startResources: 'standard',
   };
   let currentIslandFertilities: Record<number, string[]> = {};
+  let currentIslandNames: Record<number, string> = {};
   let lastAutoSaveTick = 0;
   let nextSaveReqId = 1;
   const pendingSaveModes = new Map<number, { kind: 'idb' | 'download' | 'named' | 'auto'; name?: string }>();
@@ -755,7 +756,7 @@ async function bootstrap(): Promise<void> {
 
     const fertRaw = currentIslandFertilities[islandId] ?? [];
     const fertilities = fertRaw as FertilityKey[];
-    const title = wh ? wh.name : `Insel #${islandId + 1}`;
+    const title = wh ? wh.name : currentIslandNames[islandId] ?? `Insel #${islandId + 1}`;
     return {
       islandId,
       title,
@@ -1778,6 +1779,11 @@ async function bootstrap(): Promise<void> {
         limit,
       } satisfies MainToSimMessage);
     },
+    onRenameWarehouse: (warehouseId, name) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'RENAME_WAREHOUSE', warehouseId, name } satisfies MainToSimMessage);
+    },
   });
 
   diplomacyPanel.bind({
@@ -1906,6 +1912,16 @@ async function bootstrap(): Promise<void> {
         audio.unlock();
         const inst = inspectedBuildingId !== null ? worldMirror?.buildings.get(inspectedBuildingId) : undefined;
         copyBuildingToTool(buildingId, inst?.rotation);
+      },
+      onRenameIsland: (islandId, name) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'RENAME_ISLAND', islandId, name } satisfies MainToSimMessage);
+      },
+      onRenameWarehouse: (warehouseId, name) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'RENAME_WAREHOUSE', warehouseId, name } satisfies MainToSimMessage);
       },
     },
     rawGameData,
@@ -2715,6 +2731,8 @@ async function bootstrap(): Promise<void> {
         void assets.ensureCategories(unlockedCats);
       }
       if (msg.islandFertilities) currentIslandFertilities = msg.islandFertilities;
+      if (msg.islandNames) currentIslandNames = msg.islandNames;
+      else currentIslandNames = {};
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships, msg.islandFertilities);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
@@ -2821,6 +2839,13 @@ async function bootstrap(): Promise<void> {
       if (msg.islandFertilities) {
         currentIslandFertilities = msg.islandFertilities;
         worldMirror?.setIslandFertilities(msg.islandFertilities);
+      }
+      if (msg.islandNames) {
+        currentIslandNames = msg.islandNames;
+        if (inspectedIslandId !== null) {
+          const islData = buildIslandInspectorData(inspectedIslandId, false);
+          if (islData) statsPanel.showIslandInspector(islData);
+        }
       }
       if (msg.economyStats.difficulty) activeDifficulty = msg.economyStats.difficulty;
       const nextUnlockedTier = msg.unlockedTier ?? unlockedTier;

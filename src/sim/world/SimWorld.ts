@@ -220,6 +220,7 @@ export class SimWorld {
   readonly aiWallet2: PlayerWallet = { gold: 0 };
   readonly resources: Record<number, number> = {};
   readonly islandFertilities = new Map<number, Set<FertilityKey>>();
+  readonly islandNames = new Map<number, string>();
 
   private readonly startGoods: Record<number, number> = {};
   private activeIslandId: number;
@@ -740,6 +741,56 @@ export class SimWorld {
           : {}),
       };
     });
+  }
+
+  getIslandNamesSnapshot(): Record<number, string> {
+    const out: Record<number, string> = {};
+    for (const [id, name] of this.islandNames) {
+      out[id] = name;
+    }
+    return out;
+  }
+
+  renameIsland(
+    islandId: number,
+    rawName: string,
+  ): { ok: true; name: string } | { ok: false; reason: string } {
+    const clean = rawName.trim().replace(/\s+/g, ' ').slice(0, 36);
+    if (clean.length === 0) {
+      return { ok: false, reason: 'Bitte gib einen gültigen Namen ein.' };
+    }
+    const exists = this.mapData.islands.some((isl) => isl.id === islandId);
+    if (!exists) {
+      return { ok: false, reason: 'Insel nicht gefunden.' };
+    }
+    const existingOwner = this.settlementOwners.get(islandId);
+    if (existingOwner !== undefined && existingOwner !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Fremde Inseln können nicht umbenannt werden.' };
+    }
+    this.islandNames.set(islandId, clean);
+    for (const [id, wh] of this.warehouses.entries()) {
+      if (wh.islandId === islandId && wh.ownerId === HUMAN_PLAYER_ID) {
+        this.warehouses.set(id, { ...wh, name: clean });
+      }
+    }
+    return { ok: true, name: clean };
+  }
+
+  renameWarehouse(
+    warehouseId: number,
+    rawName: string,
+  ): { ok: true; name: string } | { ok: false; reason: string } {
+    const wh = this.warehouses.get(warehouseId);
+    if (!wh || wh.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Nur eigene Kontore können umbenannt werden.' };
+    }
+    const clean = rawName.trim().replace(/\s+/g, ' ').slice(0, 36);
+    if (clean.length === 0) {
+      return { ok: false, reason: 'Bitte gib einen gültigen Namen ein.' };
+    }
+    this.warehouses.set(warehouseId, { ...wh, name: clean });
+    this.islandNames.set(wh.islandId, clean);
+    return { ok: true, name: clean };
   }
 
   setWarehouseTrade(
@@ -1493,6 +1544,7 @@ export class SimWorld {
       matchSettings: this.matchSettings,
       fogOfWar: this.fog.exportSnapshot(),
       statsHistory: this.statsHistory,
+      islandNames: this.islandNames,
       upkeepTickCounter: this.upkeepTickCounter,
     });
   }
@@ -1909,7 +1961,7 @@ export class SimWorld {
     const storageLimit = inv ? inv.getCapacity() : undefined;
     const profile = DIFFICULTY_PROFILES[this.difficulty];
     const fertSet = !isForeign && islandId >= 0 ? this.islandFertilities.get(islandId) : undefined;
-    return buildInspectorInfo(
+    const base = buildInspectorInfo(
       instanceId,
       this.buildings,
       this.econBuildings,
@@ -1930,6 +1982,12 @@ export class SimWorld {
         ...(diplomaticStance ? { diplomaticStance } : {}),
       },
     );
+    if (!base) return null;
+    const wh = inst.buildingId === BUILDINGS.WAREHOUSE ? this.warehouses.get(inst.id) : undefined;
+    if (wh) {
+      return { ...base, warehouseName: wh.name, islandId: wh.islandId };
+    }
+    return islandId >= 0 ? { ...base, islandId } : base;
   }
 
   drainSoundCues(): SoundEventCue[] {
@@ -2294,6 +2352,14 @@ export class SimWorld {
     }
     if (snapshot.statsHistory && snapshot.statsHistory.length > 0) {
       world.statsHistory.splice(0, world.statsHistory.length, ...snapshot.statsHistory.map((p) => ({ ...p })));
+    }
+    if (snapshot.islandNames) {
+      for (const [k, v] of Object.entries(snapshot.islandNames)) {
+        const iid = Number.parseInt(k, 10);
+        if (Number.isFinite(iid) && typeof v === 'string' && v.trim().length > 0) {
+          world.islandNames.set(iid, v.trim());
+        }
+      }
     }
     world.pendingFogReveals.length = 0;
     world.refreshEconomyStats();
@@ -3802,11 +3868,13 @@ export class SimWorld {
           : ownerId === FACTIONS.AI_OPPONENT_2
             ? 'Barbarossa-Kontor'
             : 'Kontor';
+      const customIslandName =
+        ownerId === HUMAN_PLAYER_ID ? this.islandNames.get(check.islandId) : undefined;
       this.warehouses.set(id, {
         id,
         ownerId,
         islandId: check.islandId,
-        name: `${prefix} ${whNum} (Insel ${check.islandId})`,
+        name: customIslandName ?? `${prefix} ${whNum} (Insel ${check.islandId + 1})`,
         x: gx,
         y: gy,
         level: inst.level,

@@ -704,6 +704,8 @@ export interface BuildingInspectorInfo {
   readonly serviceDetails?: ServiceInspectorDetails;
   readonly upgradeInfo?: BuildingUpgradeInfo;
   readonly islandFertilities?: string[];
+  readonly warehouseName?: string;
+  readonly islandId?: number;
 }
 
 export interface SoundEventCue {
@@ -976,6 +978,7 @@ export interface SaveGameSnapshot {
   matchSettings?: MatchSettings;
   fogOfWar?: import('./fogOfWar').FogOfWarSnapshot;
   statsHistory?: StatsHistoryPoint[];
+  islandNames?: Record<number, string>;
   upkeepTickCounter?: number;
 }
 
@@ -1019,6 +1022,8 @@ export type MainToSimMessage =
   | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
   | { type: 'PLACE_BUILDING'; buildingId: number; x: number; y: number; rotation: number }
   | { type: 'MOVE_BUILDING'; buildingInstanceId: number; targetX: number; targetY: number; rotation: number }
+  | { type: 'RENAME_ISLAND'; islandId: number; name: string }
+  | { type: 'RENAME_WAREHOUSE'; warehouseId: number; name: string }
   | {
       type: 'PLACE_ROAD_LINE';
       startX: number;
@@ -1123,6 +1128,7 @@ export type SimToMainMessage =
       diplomaticEvents: DiplomaticEvent[];
       diplomaticProposals?: DiplomaticProposal[];
       islandFertilities?: Record<number, string[]>;
+      islandNames?: Record<number, string>;
       projectiles: ProjectileView[];
       flotsam: FlotsamView[];
       economyStats: EconomyStats;
@@ -1159,6 +1165,7 @@ export type SimToMainMessage =
       diplomaticEvents: DiplomaticEvent[];
       diplomaticProposals?: DiplomaticProposal[];
       islandFertilities?: Record<number, string[]>;
+      islandNames?: Record<number, string>;
       projectiles: ProjectileView[];
       flotsam: FlotsamView[];
       economyStats: EconomyStats;

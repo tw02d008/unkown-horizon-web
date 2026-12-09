@@ -452,4 +452,35 @@ describe('Paket 4: Building Move, Economy History, Save Persistence & Achievemen
     expect(second.length).toBe(9);
     expect(unlocked.size).toBe(10);
   });
+
+  it('renames islands and player warehouses, syncs names, and persists through Save/Load', () => {
+    const { gameData, mapData } = createRoadmapFixtures();
+    const world = new SimWorld(505, mapData, gameData, true, null, false);
+    world.wallet.gold = 3000;
+
+    // Name island 0 before settling — new Kontor should automatically adopt the custom name
+    const r0 = world.renameIsland(0, '  Neuhafen   ');
+    expect(r0).toEqual({ ok: true, name: 'Neuhafen' });
+
+    const wh = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45);
+    expect(wh.ok).toBe(true);
+    const whInfo = world.getWarehouseSummaries()[0]!;
+    expect(whInfo.name).toBe('Neuhafen');
+
+    // Rename Kontor -> updates both warehouse and islandNames
+    const r1 = world.renameWarehouse(whInfo.id, 'Königshafen');
+    expect(r1).toEqual({ ok: true, name: 'Königshafen' });
+    expect(world.getWarehouseSummaries()[0]!.name).toBe('Königshafen');
+    expect(world.getIslandNamesSnapshot()[0]).toBe('Königshafen');
+    expect(world.inspectBuilding(whInfo.id)?.warehouseName).toBe('Königshafen');
+
+    // Reject empty names
+    expect(world.renameWarehouse(whInfo.id, '   ').ok).toBe(false);
+
+    // Save/Load preserves custom names
+    const snap = world.exportSnapshot('roadmap-two-island-test');
+    const restored = SimWorld.fromSnapshot(snap, mapData, gameData);
+    expect(restored.getWarehouseSummaries()[0]!.name).toBe('Königshafen');
+    expect(restored.getIslandNamesSnapshot()[0]).toBe('Königshafen');
+  });
 });

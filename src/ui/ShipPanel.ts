@@ -45,6 +45,7 @@ export interface ShipPanelCallbacks {
     mode: 'none' | 'buy' | 'sell',
     limit: number,
   ) => void;
+  onRenameWarehouse?: (warehouseId: number, name: string) => void;
 }
 
 const TRADE_RESOURCES: readonly { id: number; label: string }[] = [
@@ -72,6 +73,10 @@ export class ShipPanel {
   private readonly escortBtn = document.getElementById('btn-ship-escort') as HTMLButtonElement | null;
   private readonly patrolBtn = document.getElementById('btn-ship-patrol') as HTMLButtonElement | null;
   private readonly settlementSel = document.getElementById('settlement-select') as HTMLSelectElement | null;
+  private readonly renameSettlementBtn = document.getElementById('btn-rename-settlement') as HTMLButtonElement | null;
+  private readonly renameSettlementRow = document.getElementById('settlement-rename-row');
+  private readonly renameSettlementInput = document.getElementById('settlement-rename-input') as HTMLInputElement | null;
+  private readonly saveSettlementNameBtn = document.getElementById('btn-save-settlement-name') as HTMLButtonElement | null;
   private readonly settlementFertEl = document.getElementById('settlement-fertilities');
   private readonly shipSel = document.getElementById('ship-select') as HTMLSelectElement | null;
   private readonly shipHpEl = document.getElementById('ship-hp');
@@ -188,6 +193,47 @@ export class ShipPanel {
     this.callbacks = callbacks;
     if (this.closeBtn) {
       this.closeBtn.onclick = () => this.setVisible(false);
+    }
+    const commitRename = (): void => {
+      if (!this.renameSettlementInput || !this.renameSettlementRow) return;
+      const wh = this.warehouses.find((w) => w.islandId === this.activeIslandId) ?? this.warehouses[0];
+      const next = this.renameSettlementInput.value.trim().replace(/\s+/g, ' ');
+      if (wh && next.length > 0 && next !== wh.name) {
+        this.callbacks?.onRenameWarehouse?.(wh.id, next);
+      }
+      this.renameSettlementRow.style.display = 'none';
+      this.renameSettlementInput.blur();
+    };
+    if (this.renameSettlementBtn) {
+      this.renameSettlementBtn.onclick = () => {
+        if (!this.renameSettlementRow || !this.renameSettlementInput) return;
+        const wh = this.warehouses.find((w) => w.islandId === this.activeIslandId) ?? this.warehouses[0];
+        if (!wh) return;
+        const opening = this.renameSettlementRow.style.display === 'none';
+        this.renameSettlementRow.style.display = opening ? 'flex' : 'none';
+        if (opening) {
+          this.renameSettlementInput.value = wh.name;
+          this.renameSettlementInput.focus();
+          this.renameSettlementInput.select();
+        }
+      };
+    }
+    if (this.saveSettlementNameBtn) {
+      this.saveSettlementNameBtn.onclick = () => commitRename();
+    }
+    if (this.renameSettlementInput) {
+      this.renameSettlementInput.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitRename();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          if (this.renameSettlementRow) this.renameSettlementRow.style.display = 'none';
+          this.renameSettlementInput?.blur();
+        }
+      });
+      this.renameSettlementInput.addEventListener('keyup', (e) => e.stopPropagation());
     }
     if (this.commandBtn) {
       this.commandBtn.onclick = () => {

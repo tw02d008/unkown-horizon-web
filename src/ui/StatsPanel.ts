@@ -67,6 +67,8 @@ export interface StatsPanelCallbacks {
   ) => void;
   onCommandArmy?: () => void;
   onSetArmyStance?: (stance: ArmyStance) => void;
+  onRenameIsland?: (islandId: number, name: string) => void;
+  onRenameWarehouse?: (warehouseId: number, name: string) => void;
 }
 
 const DIFFICULTY_LABELS: Record<string, string> = {
@@ -258,6 +260,53 @@ export class StatsPanel {
 
     head.append(titleWrap, btns);
     return head;
+  }
+
+  private createRenameRow(
+    currentName: string,
+    placeholder: string,
+    onSave: (nextName: string) => void,
+  ): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = 'insp-rename-row';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'insp-rename-input';
+    input.maxLength = 36;
+    input.placeholder = placeholder;
+    input.value = currentName;
+
+    const commit = (): void => {
+      const next = input.value.trim().replace(/\s+/g, ' ');
+      if (next.length > 0 && next !== currentName) {
+        onSave(next);
+      }
+      input.blur();
+    };
+
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        input.value = currentName;
+        input.blur();
+      }
+    });
+    input.addEventListener('keyup', (e) => e.stopPropagation());
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'insp-icon-btn';
+    saveBtn.title = 'Namen speichern (Enter)';
+    saveBtn.textContent = '✓';
+    saveBtn.onclick = () => commit();
+
+    row.append(input, saveBtn);
+    return row;
   }
 
   private createKpiTile(label: string, value: string, sub?: string, valClass = ''): HTMLDivElement {
@@ -678,6 +727,18 @@ export class StatsPanel {
       this.createInspectorHeader('🏝', data.title, sub, { x: data.centerX, y: data.centerY }),
     );
 
+    if (
+      !data.isPreview &&
+      (data.ownerKind === 'player' || data.ownerKind === 'unclaimed') &&
+      this.callbacks?.onRenameIsland
+    ) {
+      this.inspectorEl.appendChild(
+        this.createRenameRow(data.title, 'Inselname eingeben…', (nextName) => {
+          this.callbacks?.onRenameIsland?.(data.islandId, nextName);
+        }),
+      );
+    }
+
     const status = document.createElement('div');
     if (data.ownerKind === 'unclaimed') {
       status.className = 'insp-status-banner ok';
@@ -831,9 +892,20 @@ export class StatsPanel {
     if (info.maxHp > 0 && info.hp < info.maxHp) {
       subtitleParts.push(`TP ${info.hp}/${info.maxHp}`);
     }
+    const headerTitle =
+      info.buildingId === BUILDINGS.WAREHOUSE && info.warehouseName ? info.warehouseName : info.name;
     this.inspectorEl.appendChild(
-      this.createInspectorHeader(icon, info.name, subtitleParts.join(' · '), { x: info.x, y: info.y }),
+      this.createInspectorHeader(icon, headerTitle, subtitleParts.join(' · '), { x: info.x, y: info.y }),
     );
+
+    if (info.buildingId === BUILDINGS.WAREHOUSE && this.callbacks?.onRenameWarehouse) {
+      const currentWhName = info.warehouseName ?? info.name;
+      this.inspectorEl.appendChild(
+        this.createRenameRow(currentWhName, 'Kontor- / Inselname…', (nextName) => {
+          this.callbacks?.onRenameWarehouse?.(info.id, nextName);
+        }),
+      );
+    }
 
     if (info.onFire || info.plagued) {
       const alertBanner = document.createElement('div');

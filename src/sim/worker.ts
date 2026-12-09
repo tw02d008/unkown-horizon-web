@@ -36,6 +36,7 @@ function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
     diplomaticEvents: currentWorld.getDiplomaticEvents(),
     diplomaticProposals: currentWorld.getDiplomaticProposals(),
     islandFertilities: currentWorld.getIslandFertilitiesSnapshot(),
+    islandNames: currentWorld.getIslandNamesSnapshot(),
     projectiles: currentWorld.getProjectileViews(),
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
@@ -75,6 +76,7 @@ function emitReady(currentWorld: SimWorld): void {
     diplomaticEvents: currentWorld.getDiplomaticEvents(),
     diplomaticProposals: currentWorld.getDiplomaticProposals(),
     islandFertilities: currentWorld.getIslandFertilitiesSnapshot(),
+    islandNames: currentWorld.getIslandNamesSnapshot(),
     projectiles: currentWorld.getProjectileViews(),
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
@@ -196,6 +198,29 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       if (res.ok) {
         emitDiff(world, res.diff);
         post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'RENAME_ISLAND': {
+      if (!world) return;
+      const res = world.renameIsland(msg.islandId, msg.name);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: `✏ Insel benannt: „${res.name}“` });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'RENAME_WAREHOUSE': {
+      if (!world) return;
+      const res = world.renameWarehouse(msg.warehouseId, msg.name);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'BUILDING_INSPECTED', building: world.inspectBuilding(msg.warehouseId) });
+        post({ type: 'ACTION_NOTICE', text: `✏ Kontor umbenannt: „${res.name}“` });
       } else {
         post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
       }

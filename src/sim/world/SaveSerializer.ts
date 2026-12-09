@@ -62,6 +62,7 @@ export interface SerializableWorldView {
   readonly matchSettings?: import('../../shared/types').MatchSettings;
   readonly fogOfWar?: import('../../shared/fogOfWar').FogOfWarSnapshot;
   readonly statsHistory?: readonly import('../../shared/types').StatsHistoryPoint[];
+  readonly islandNames?: ReadonlyMap<number, string>;
   readonly upkeepTickCounter?: number;
 }
 
@@ -203,6 +204,9 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
     ...(view.fogOfWar ? { fogOfWar: { enabled: view.fogOfWar.enabled, exploredCells: [...view.fogOfWar.exploredCells] } } : {}),
     ...(view.statsHistory && view.statsHistory.length > 0
       ? { statsHistory: view.statsHistory.map((p) => ({ ...p })) }
+      : {}),
+    ...(view.islandNames && view.islandNames.size > 0
+      ? { islandNames: Object.fromEntries(view.islandNames.entries()) }
       : {}),
     ...(view.upkeepTickCounter !== undefined ? { upkeepTickCounter: view.upkeepTickCounter } : {}),
   };

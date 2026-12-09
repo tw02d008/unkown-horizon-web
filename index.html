@@ -975,6 +975,28 @@
         flex-shrink: 0;
         line-height: 1.1;
       }
+      .insp-rename-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 2px;
+      }
+      .insp-rename-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        background: rgba(15, 23, 42, 0.85);
+        color: #f8fafc;
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        border-radius: 5px;
+        padding: 4px 7px;
+        font-size: 12px;
+        outline: none;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+      .insp-rename-input:focus {
+        border-color: #f4d35e;
+      }
       .econ-kv {
         display: flex;
         align-items: center;
@@ -2872,7 +2894,12 @@
       </div>
       <div class="ship-row">
         <strong>Siedlung:</strong>
-        <select id="settlement-select"></select>
+        <select id="settlement-select" style="flex: 1"></select>
+        <button id="btn-rename-settlement" type="button" title="Siedlung / Kontor umbenennen" style="padding: 3px 7px; min-width: 28px">✏</button>
+      </div>
+      <div id="settlement-rename-row" class="insp-rename-row" style="display: none">
+        <input id="settlement-rename-input" class="insp-rename-input" type="text" maxlength="36" placeholder="Neuer Siedlungsname…" />
+        <button id="btn-save-settlement-name" type="button" title="Namen speichern" style="padding: 4px 8px">✓</button>
       </div>
       <div id="settlement-fertilities"></div>
       <div id="kontor-trade-box" style="display: none; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid rgba(224, 225, 221, 0.16)">
