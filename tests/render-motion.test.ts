@@ -71,6 +71,29 @@ describe('Arbeitspaket 2: Smooth Motion & Dynamic Direction Resolution', () => {
     expect(projMid[0]!.interpArc).toBeCloseTo(4, 4);
   });
 
+  it('interpolates smoothly over multi-tick lockstep intervals with C0 continuity under jitter', () => {
+    const sync = new ViewSync();
+    sync.setSnapshotIntervalTicks(2); // 2 ticks = 125 ms per multiplayer turn
+
+    const s1 = new Float32Array([1, UNITS.SHIP_OF_THE_LINE, 10, 10, 45, 1, 0]);
+    const s2 = new Float32Array([1, UNITS.SHIP_OF_THE_LINE, 12, 10, 45, 1, 0]);
+    const s3 = new Float32Array([1, UNITS.SHIP_OF_THE_LINE, 14, 10, 45, 1, 0]);
+
+    sync.onUnitSnapshot(2, s1, 1000);
+    sync.onUnitSnapshot(4, s2, 1000 + TICK_DURATION_MS * 2);
+
+    // Halfway through the 2-tick interval (1 tick = 62.5 ms elapsed) -> must be at 50% (x=11), NOT snapped to 12!
+    const half = sync.updateAtTime(1000 + TICK_DURATION_MS * 3);
+    expect(half[0]!.interpX).toBeCloseTo(11, 4);
+
+    // Next snapshot arrives 25% early due to network jitter -> must hand off seamlessly from x=11.5 without teleporting
+    const at75 = sync.updateAtTime(1000 + TICK_DURATION_MS * 3.5);
+    expect(at75[0]!.interpX).toBeCloseTo(11.5, 4);
+    sync.onUnitSnapshot(6, s3, 1000 + TICK_DURATION_MS * 3.5);
+    const immediatelyAfter = sync.updateAtTime(1000 + TICK_DURATION_MS * 3.5);
+    expect(immediatelyAfter[0]!.interpX).toBeCloseTo(11.5, 4);
+  });
+
   it('resolves closest sprite angle dynamically for 8, 16, 32, and 64 direction sets', () => {
     for (const count of [8, 16, 32, 64]) {
       const step = 360 / count;

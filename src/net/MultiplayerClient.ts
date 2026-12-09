@@ -477,12 +477,18 @@ export class MultiplayerClient {
     this.send({ type: 'START_MATCH' });
   }
 
-  submitTurn(turn: number, commands: MultiplayerCommand[], stateHash?: number): void {
+  submitTurn(
+    turn: number,
+    commands: MultiplayerCommand[],
+    stateHash?: number,
+    stateHashTurn?: number,
+  ): void {
     this.send({
       type: 'SUBMIT_TURN',
       turn,
       commands,
       ...(stateHash !== undefined ? { stateHash } : {}),
+      ...(stateHashTurn !== undefined ? { stateHashTurn } : {}),
     });
   }
 

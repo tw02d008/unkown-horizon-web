@@ -8,8 +8,8 @@ import type {
   TradeRouteConfig,
 } from './types';
 
-export const MP_TURN_TICKS = 4; // 4 ticks @ 16 Hz = 250 ms per lockstep turn
-export const MP_HASH_INTERVAL_TURNS = 16; // Verify determinism every 64 ticks (~4 s)
+export const MP_TURN_TICKS = 2; // 2 ticks @ 16 Hz = 125 ms per lockstep turn (snappy input & smooth ship motion)
+export const MP_HASH_INTERVAL_TURNS = 32; // Verify determinism every 64 ticks (~4 s)
 export const MP_DISCONNECT_AI_TIMEOUT_MS = 60_000; // Auto AI takeover after 60 s disconnect
 export const MP_MAX_PLAYERS = 4;
 
@@ -148,7 +148,13 @@ export type ClientToRoomMessage =
   | { type: 'SET_READY'; ready: boolean }
   | { type: 'UPDATE_SETTINGS'; settings: MultiplayerRoomSettings }
   | { type: 'START_MATCH' }
-  | { type: 'SUBMIT_TURN'; turn: number; commands: MultiplayerCommand[]; stateHash?: number }
+  | {
+      type: 'SUBMIT_TURN';
+      turn: number;
+      commands: MultiplayerCommand[];
+      stateHash?: number;
+      stateHashTurn?: number;
+    }
   | { type: 'SET_PAUSE'; paused: boolean }
   | { type: 'SET_SPEED'; multiplier: 1 | 2 | 4 }
   | { type: 'FORCE_AI_TAKEOVER'; targetPeerId: string }

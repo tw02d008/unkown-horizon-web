@@ -294,6 +294,37 @@ export function generateRandomMap(config: RandomMapConfig): MapData {
     }
   }
 
+  const resolveTransition = (
+    gx: number,
+    gy: number,
+    isHigh: (x: number, y: number) => boolean,
+  ): { actionId: string; rot: number } => {
+    const n = isHigh(gx, gy - 1);
+    const s = isHigh(gx, gy + 1);
+    const e = isHigh(gx + 1, gy);
+    const w = isHigh(gx - 1, gy);
+
+    // Concave (inner) corners: two adjacent cardinal neighbors are high
+    if (s && e && !n && !w) return { actionId: 'curve_in', rot: 45 };
+    if (s && w && !n && !e) return { actionId: 'curve_in', rot: 315 };
+    if (n && w && !s && !e) return { actionId: 'curve_in', rot: 225 };
+    if (n && e && !s && !w) return { actionId: 'curve_in', rot: 135 };
+
+    // Straight edges: single cardinal high neighbor (matching quattro.json exactly)
+    if (s && !n) return { actionId: 'straight', rot: 315 };
+    if (n && !s) return { actionId: 'straight', rot: 135 };
+    if (e && !w) return { actionId: 'straight', rot: 45 };
+    if (w && !e) return { actionId: 'straight', rot: 225 };
+
+    // Convex (outer) corners: only a diagonal neighbor is high
+    if (isHigh(gx + 1, gy + 1)) return { actionId: 'curve_out', rot: 45 };
+    if (isHigh(gx - 1, gy + 1)) return { actionId: 'curve_out', rot: 315 };
+    if (isHigh(gx - 1, gy - 1)) return { actionId: 'curve_out', rot: 225 };
+    if (isHigh(gx + 1, gy - 1)) return { actionId: 'curve_out', rot: 135 };
+
+    return { actionId: 'straight', rot: 45 };
+  };
+
   // Emit tiles & compute IslandInfo bounds
   const tiles: MapTileTuple[] = [];
   const islandBounds = new Map<
@@ -301,29 +332,52 @@ export function generateRandomMap(config: RandomMapConfig): MapData {
     { minX: number; maxX: number; minY: number; maxY: number; tileCount: number }
   >();
 
+  const isInnerGrass = (x: number, y: number): boolean =>
+    inBounds(x, y) && tileGround[idxOf(x, y)] === GROUND_ID.GRASS;
+  const isLand = (x: number, y: number): boolean =>
+    inBounds(x, y) && smoothed[idxOf(x, y)]! >= 0;
+
   for (let gy = minY; gy <= maxY; gy++) {
     for (let gx = minX; gx <= maxX; gx++) {
       const idx = idxOf(gx, gy);
-      const groundId = tileGround[idx]!;
+      let groundId = tileGround[idx]!;
       if (groundId < 0) continue;
       const islId = tileIsland[idx]!;
 
+      let actionId = 'straight';
       let tileRot = 45;
-      if (groundId === GROUND_ID.BEACH_SHALLOW) {
-        // Face coast transition cleanly toward adjacent land
-        const nLand = inBounds(gx, gy - 1) && smoothed[idxOf(gx, gy - 1)]! >= 0;
-        const sLand = inBounds(gx, gy + 1) && smoothed[idxOf(gx, gy + 1)]! >= 0;
-        const eLand = inBounds(gx + 1, gy) && smoothed[idxOf(gx + 1, gy)]! >= 0;
-        const wLand = inBounds(gx - 1, gy) && smoothed[idxOf(gx - 1, gy)]! >= 0;
-        if (nLand) tileRot = 225;
-        else if (sLand) tileRot = 45;
-        else if (eLand) tileRot = 315;
-        else if (wLand) tileRot = 135;
+
+      if (groundId === GROUND_ID.BEACH) {
+        // Use smooth GRASS_BEACH transition where beach borders inner grass
+        const hasAdjGrass =
+          isInnerGrass(gx, gy - 1) ||
+          isInnerGrass(gx, gy + 1) ||
+          isInnerGrass(gx + 1, gy) ||
+          isInnerGrass(gx - 1, gy) ||
+          isInnerGrass(gx + 1, gy + 1) ||
+          isInnerGrass(gx - 1, gy + 1) ||
+          isInnerGrass(gx - 1, gy - 1) ||
+          isInnerGrass(gx + 1, gy - 1);
+        if (hasAdjGrass) {
+          groundId = GROUND_ID.GRASS_BEACH;
+          const tr = resolveTransition(gx, gy, isInnerGrass);
+          actionId = tr.actionId;
+          tileRot = tr.rot;
+        }
+      } else if (groundId === GROUND_ID.BEACH_SHALLOW) {
+        const tr = resolveTransition(gx, gy, isLand);
+        actionId = tr.actionId;
+        tileRot = tr.rot;
       }
 
-      tiles.push([gx, gy, groundId, 'straight', tileRot, islId]);
+      tiles.push([gx, gy, groundId, actionId, tileRot, islId]);
 
-      if (groundId === GROUND_ID.GRASS || groundId === GROUND_ID.BEACH || groundId === GROUND_ID.BEACH_SHALLOW) {
+      if (
+        groundId === GROUND_ID.GRASS ||
+        groundId === GROUND_ID.GRASS_BEACH ||
+        groundId === GROUND_ID.BEACH ||
+        groundId === GROUND_ID.BEACH_SHALLOW
+      ) {
         let info = islandBounds.get(islId);
         if (!info) {
           info = { minX: gx, maxX: gx, minY: gy, maxY: gy, tileCount: 0 };

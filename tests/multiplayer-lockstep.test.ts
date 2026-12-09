@@ -208,7 +208,8 @@ function createPeerHarness(
 
   const lockstep = new LockstepController(
     {
-      submitTurn: (turn, cmds, stateHash) => client.submitTurn(turn, cmds, stateHash),
+      submitTurn: (turn, cmds, stateHash, stateHashTurn) =>
+        client.submitTurn(turn, cmds, stateHash, stateHashTurn),
       executeTurn: (turn, batches, ticksPerTurn) => {
         if (!harness.world) return;
         for (const batch of batches) {
@@ -272,21 +273,71 @@ describe('Multiplayer Lockstep & Room Coordinator End-to-End (Etappe 2 & 3)', ()
     p1.client.sendChat('Ahoi Ben!');
     p2.client.sendMapPing(35, 40);
 
-    hub.advanceTime(800);
+    hub.advanceTime(3200);
 
-    expect(p1.executedTurns).toBeGreaterThanOrEqual(8);
+    expect(p1.executedTurns).toBeGreaterThanOrEqual(36);
     expect(p1.world!.computeStateHash()).toBe(p2.world!.computeStateHash());
+    expect(p2.resyncCount).toBe(0);
     expect(p1.world!.warehouses.size).toBe(2);
     expect(p2.world!.warehouses.size).toBe(2);
     expect(p2.chats.some((c) => c.text === 'Ahoi Ben!' && c.senderName === 'Anna')).toBe(true);
     expect(p1.pings.some((p) => p.x === 35 && p.y === 40 && p.senderName === 'Ben')).toBe(true);
 
-    // Simulate a state desync on peer 2 -> next hash interval triggers host snapshot resync!
+    // Simulate a real state desync on peer 2 -> next checkpoint triggers exactly one host snapshot resync
     p2.world!.getWallet(FACTIONS.PLAYER_2)!.gold += 9999;
     expect(p1.world!.computeStateHash()).not.toBe(p2.world!.computeStateHash());
 
-    hub.advanceTime(2500);
-    expect(p2.resyncCount).toBeGreaterThanOrEqual(1);
+    hub.advanceTime(4500);
+    expect(p2.resyncCount).toBe(1);
+    expect(p1.world!.computeStateHash()).toBe(p2.world!.computeStateHash());
+
+    // Continue running past multiple subsequent hash checkpoints -> zero repeat/false-positive desyncs!
+    hub.advanceTime(8000);
+    expect(p2.resyncCount).toBe(1);
+    expect(p1.world!.computeStateHash()).toBe(p2.world!.computeStateHash());
+  });
+
+  it('produces zero false-positive desyncs when peers report checkpoint hashes with staggered lookahead', () => {
+    const fixture = createFixture();
+    const hub = new InMemoryMultiplayerHub('SYNC', { latencyMs: 35 });
+
+    // Peer 1 uses lookahead=1, Peer 2 uses lookahead=2 (intentionally staggered turn submissions!)
+    const p1 = createPeerHarness('peer-1', fixture);
+    const p2 = createPeerHarness('peer-2', fixture);
+    p2.lockstep = new LockstepController(
+      {
+        submitTurn: (turn, cmds, stateHash, stateHashTurn) =>
+          p2.client.submitTurn(turn, cmds, stateHash, stateHashTurn),
+        executeTurn: (turn, batches, ticksPerTurn) => {
+          if (!p2.world) return;
+          for (const batch of batches) {
+            for (const cmd of batch.commands) {
+              p2.world.executeMultiplayerCommand(batch.factionId, cmd);
+            }
+          }
+          for (let i = 0; i < ticksPerTurn; i++) {
+            p2.world.stepTick();
+          }
+          p2.executedTurns++;
+          p2.lockstep.onTurnExecuted(turn, p2.world.computeStateHash());
+        },
+      },
+      { lookahead: 2, manualPacing: true },
+    );
+
+    p1.client.connectWithTransportFactory(() => hub.createTransport('peer-1'), 'Host');
+    p2.client.connectWithTransportFactory(() => hub.createTransport('peer-2'), 'Gast');
+    hub.flush();
+    p2.client.setReady(true);
+    hub.flush();
+    p1.client.startMatch();
+
+    // Advance across > 100 turns (3+ hash checkpoints)
+    hub.advanceTime(9000);
+    expect(p1.executedTurns).toBeGreaterThanOrEqual(96);
+    expect(p2.executedTurns).toBeGreaterThanOrEqual(96);
+    expect(p1.resyncCount).toBe(0);
+    expect(p2.resyncCount).toBe(0);
     expect(p1.world!.computeStateHash()).toBe(p2.world!.computeStateHash());
   });
 

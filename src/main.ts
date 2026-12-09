@@ -92,7 +92,11 @@ import { StatsPanel, type IslandInspectorData } from './ui/StatsPanel';
 import { VictoryOverlay } from './ui/VictoryOverlay';
 import { LockstepController } from './net/LockstepController';
 import { MultiplayerClient } from './net/MultiplayerClient';
-import type { MultiplayerCommand, MultiplayerRoomState } from './shared/multiplayer';
+import {
+  MP_TURN_TICKS,
+  type MultiplayerCommand,
+  type MultiplayerRoomState,
+} from './shared/multiplayer';
 import { MultiplayerOverlay, parseInviteRoomCodeFromHash } from './ui/MultiplayerOverlay';
 import {
   detectTouchDevice,
@@ -1415,6 +1419,7 @@ async function bootstrap(): Promise<void> {
     statusBadgeOverlay.clear();
     eventLogPanel.reset();
     viewSync.clear();
+    viewSync.setSnapshotIntervalTicks(1);
     unitsDirty = false;
     selectedGroundUnitId = null;
     selectedShipInspectorId = null;
@@ -1478,6 +1483,7 @@ async function bootstrap(): Promise<void> {
     mpClient = null;
     multiplayerOverlay.showConnectView();
     setLocalPlayerFaction(FACTIONS.PLAYER);
+    viewSync.setSnapshotIntervalTicks(1);
   };
 
   const startMultiplayerMatch = async (room: MultiplayerRoomState, startTurn: number): Promise<void> => {
@@ -1517,6 +1523,7 @@ async function bootstrap(): Promise<void> {
     statusBadgeOverlay.clear();
     eventLogPanel.reset();
     viewSync.clear();
+    viewSync.setSnapshotIntervalTicks(MP_TURN_TICKS);
     unitsDirty = false;
     selectedGroundUnitId = null;
     selectedShipInspectorId = null;
@@ -1542,8 +1549,8 @@ async function bootstrap(): Promise<void> {
 
     mpLockstep?.stop();
     mpLockstep = new LockstepController({
-      submitTurn: (turn, commands, stateHash) => {
-        mpClient?.submitTurn(turn, commands, stateHash);
+      submitTurn: (turn, commands, stateHash, stateHashTurn) => {
+        mpClient?.submitTurn(turn, commands, stateHash, stateHashTurn);
       },
       executeTurn: (turn, batches, ticksPerTurn) => {
         rawWorker.postMessage({
@@ -1637,6 +1644,7 @@ async function bootstrap(): Promise<void> {
           mapData: currentMap,
           gameData: rawGameData,
           localPlayerId,
+          turn,
         } satisfies MainToSimMessage);
         mpLockstep?.resetToTurn(turn);
         resourceBar.showMessage('🔄 Spielstand mit dem Host synchronisiert!');
@@ -1769,6 +1777,7 @@ async function bootstrap(): Promise<void> {
     minimap.setFogGrid(null);
     statusBadgeOverlay.clear();
     viewSync.clear();
+    viewSync.setSnapshotIntervalTicks(1);
     unitsDirty = false;
     selectedGroundUnitId = null;
     selectedShipInspectorId = null;

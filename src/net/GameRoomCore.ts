@@ -1,6 +1,7 @@
 import { FACTION_COLORS, HUMAN_PLAYER_SLOTS } from '../shared/constants';
 import {
   MP_DISCONNECT_AI_TIMEOUT_MS,
+  MP_HASH_INTERVAL_TURNS,
   MP_MAX_PLAYERS,
   type ChatMessageEntry,
   type ClientToRoomMessage,
@@ -36,6 +37,7 @@ interface PendingTurnSubmission {
   factionId: number;
   commands: MultiplayerCommand[];
   stateHash?: number;
+  stateHashTurn?: number;
 }
 
 const DEFAULT_SETTINGS: MultiplayerRoomSettings = {
@@ -68,9 +70,10 @@ export class GameRoomCore {
 
   private currentTurn = 0;
   private readonly turnBuffer = new Map<number, Map<string, PendingTurnSubmission>>();
+  private readonly hashConsensusByTurn = new Map<number, Map<string, number>>();
   private readonly pendingSystemCommands: MultiplayerCommand[] = [];
   private nextChatId = 1;
-  private lastDesyncRequestTurn = -100;
+  private lastDesyncRequestTurn = -MP_HASH_INTERVAL_TURNS;
   private resyncingTargetPeerId: string | null = null;
 
   constructor(roomCode: string, adapter: RoomHostAdapter, initialSettings?: Partial<MultiplayerRoomSettings>) {
@@ -135,7 +138,7 @@ export class GameRoomCore {
         this.handleStartMatch(peerId);
         break;
       case 'SUBMIT_TURN':
-        this.handleSubmitTurn(peerId, msg.turn, msg.commands, msg.stateHash);
+        this.handleSubmitTurn(peerId, msg.turn, msg.commands, msg.stateHash, msg.stateHashTurn);
         break;
       case 'SET_PAUSE':
         this.handleSetPause(peerId, msg.paused);
@@ -390,7 +393,9 @@ export class GameRoomCore {
     this.pauseReason = undefined;
     this.currentTurn = 0;
     this.resyncingTargetPeerId = null;
+    this.lastDesyncRequestTurn = -MP_HASH_INTERVAL_TURNS;
     this.turnBuffer.clear();
+    this.hashConsensusByTurn.clear();
     this.pendingSystemCommands.length = 0;
     const state = this.getRoomState();
     this.broadcast({ type: 'MATCH_STARTED', room: state, startTurn: 0 });
@@ -402,10 +407,20 @@ export class GameRoomCore {
     turn: number,
     commands: MultiplayerCommand[],
     stateHash?: number,
+    stateHashTurn?: number,
   ): void {
     if (this.phase !== 'playing') return;
     const slot = this.slots.find((s) => s.peerId === peerId);
     if (!slot || !slot.connected || slot.aiTakeover) return;
+
+    // Record checkpoint state hashes tagged with their exact executed turn number
+    if (stateHash !== undefined) {
+      const hashTurn = stateHashTurn !== undefined ? stateHashTurn : Math.max(0, turn - 1);
+      if (this.recordAndVerifyStateHash(peerId, hashTurn, stateHash)) {
+        // Desync detected and snapshot requested; still buffer this turn's commands if relevant
+      }
+    }
+
     if (turn < this.currentTurn) return;
 
     let turnMap = this.turnBuffer.get(turn);
@@ -418,6 +433,7 @@ export class GameRoomCore {
         factionId: slot.factionId,
         commands: Array.isArray(commands) ? commands : [],
         ...(stateHash !== undefined ? { stateHash } : {}),
+        ...(stateHashTurn !== undefined ? { stateHashTurn } : {}),
       });
     }
 
@@ -444,11 +460,6 @@ export class GameRoomCore {
         }
       }
       if (!allSubmitted) break;
-
-      // Verify state hash consensus when provided; pause turns if a desync requires host snapshot
-      if (this.checkHashConsensus(this.currentTurn, turnMap)) {
-        break;
-      }
 
       const batches: LockstepTurnBatch[] = [];
       for (const sub of turnMap.values()) {
@@ -481,17 +492,39 @@ export class GameRoomCore {
     }
   }
 
-  private checkHashConsensus(turn: number, turnMap: Map<string, PendingTurnSubmission>): boolean {
-    if (turn - this.lastDesyncRequestTurn < 16) return false;
-    const hostSub = turnMap.get(this.hostPeerId);
-    if (!hostSub || hostSub.stateHash === undefined) return false;
-    for (const [pid, sub] of turnMap) {
-      if (pid === this.hostPeerId || sub.stateHash === undefined) continue;
-      if (sub.stateHash !== hostSub.stateHash) {
-        this.lastDesyncRequestTurn = turn;
+  /**
+   * Stores a peer's state hash for an exact executed `hashTurn` and compares against the host's
+   * hash for that SAME `hashTurn`. Comparing strictly by `hashTurn` prevents false-positive
+   * desyncs caused by lockstep pipelining (`lookahead`) or network latency jitter.
+   */
+  private recordAndVerifyStateHash(peerId: string, hashTurn: number, stateHash: number): boolean {
+    if (this.resyncingTargetPeerId !== null) return false;
+    let peerHashes = this.hashConsensusByTurn.get(hashTurn);
+    if (!peerHashes) {
+      peerHashes = new Map<string, number>();
+      this.hashConsensusByTurn.set(hashTurn, peerHashes);
+    }
+    peerHashes.set(peerId, stateHash);
+
+    // Prune stale checkpoint buckets
+    if (this.hashConsensusByTurn.size > 12) {
+      const cutoff = hashTurn - MP_HASH_INTERVAL_TURNS * 4;
+      for (const k of this.hashConsensusByTurn.keys()) {
+        if (k < cutoff) this.hashConsensusByTurn.delete(k);
+      }
+    }
+
+    if (hashTurn - this.lastDesyncRequestTurn < MP_HASH_INTERVAL_TURNS) return false;
+    const hostHash = peerHashes.get(this.hostPeerId);
+    if (hostHash === undefined) return false;
+
+    for (const [pid, hash] of peerHashes) {
+      if (pid === this.hostPeerId) continue;
+      if (hash !== hostHash) {
+        this.lastDesyncRequestTurn = hashTurn;
         this.resyncingTargetPeerId = pid;
         this.broadcastSystemChat(
-          `🔄 Synchronisations-Abweichung bei Zug ${turn} erkannt — lade aktuellen Stand vom Host…`,
+          `🔄 Synchronisations-Abweichung bei Zug ${hashTurn} erkannt — lade aktuellen Stand vom Host…`,
         );
         this.adapter.send(this.hostPeerId, {
           type: 'REQUEST_SNAPSHOT',
@@ -614,12 +647,19 @@ export class GameRoomCore {
       this.tryCommitTurns();
       return;
     }
-    // Align target peer to the exact turn of the host snapshot and clear stale target submissions
+    // Align target peer to the exact turn of the host snapshot and clear stale target submissions & hashes
     for (const [bufferedTurn, turnMap] of this.turnBuffer) {
       if (bufferedTurn < turn) {
         this.turnBuffer.delete(bufferedTurn);
       } else {
         turnMap.delete(targetPeerId);
+      }
+    }
+    for (const [hTurn, peerHashes] of this.hashConsensusByTurn) {
+      if (hTurn <= turn) {
+        this.hashConsensusByTurn.delete(hTurn);
+      } else {
+        peerHashes.delete(targetPeerId);
       }
     }
     this.currentTurn = Math.max(this.currentTurn, turn);

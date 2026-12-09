@@ -1140,6 +1140,7 @@ export type MainToSimMessage =
       mapData: MapData;
       gameData: GameData;
       localPlayerId: number;
+      turn?: number;
     };
 
 export type SimToMainMessage =

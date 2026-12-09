@@ -7,17 +7,23 @@ import {
 } from '../shared/multiplayer';
 
 export interface LockstepControllerHooks {
-  submitTurn: (turn: number, commands: MultiplayerCommand[], stateHash?: number) => void;
+  submitTurn: (
+    turn: number,
+    commands: MultiplayerCommand[],
+    stateHash?: number,
+    stateHashTurn?: number,
+  ) => void;
   executeTurn: (turn: number, batches: LockstepTurnBatch[], ticksPerTurn: number) => void;
 }
 
 /**
  * Deterministic Lockstep Turn Coordinator.
  * - Buffers local gameplay commands and submits them at turn boundaries.
- * - Uses 1-turn pipelining (`lookahead = 1`) so normal internet RTT (~50–150 ms) is hidden
- *   smoothly behind each 250 ms turn (`MP_TURN_TICKS = 4` @ 16 Hz).
- * - Guarantees strict sequential execution (`turn 0, 1, 2, ...`) and attaches `stateHash`
- *   every `MP_HASH_INTERVAL_TURNS` turns for automatic desync detection.
+ * - Uses 1-turn pipelining (`lookahead = 1`) so normal internet RTT (~30–100 ms) is hidden
+ *   smoothly behind each 125 ms turn (`MP_TURN_TICKS = 2` @ 16 Hz).
+ * - Guarantees strict sequential execution (`turn 0, 1, 2, ...`) and attaches each
+ *   `MP_HASH_INTERVAL_TURNS` checkpoint hash tagged with its exact `stateHashTurn`,
+ *   preventing timing-induced false-positive desyncs across peers.
  */
 export class LockstepController {
   private readonly hooks: LockstepControllerHooks;
@@ -31,12 +37,13 @@ export class LockstepController {
   private nextExecuteTurn = 0;
   private nextSubmitTurn = 0;
   private executingTurn: number | null = null;
-  private lastKnownHash: number | undefined;
+  private lastReportedHashTurn = -1;
 
   private readonly outgoingQueue: MultiplayerCommand[] = [];
   private readonly committedQueue = new Map<number, LockstepTurnBatch[]>();
+  private readonly hashesByTurn = new Map<number, number>();
   private pacingTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastTurnStartedAtMs = 0;
+  private nextTurnDueAtMs = 0;
 
   constructor(hooks: LockstepControllerHooks, opts?: { lookahead?: number; manualPacing?: boolean }) {
     this.hooks = hooks;
@@ -52,8 +59,10 @@ export class LockstepController {
     this.nextSubmitTurn = startTurn;
     this.executingTurn = null;
     this.committedQueue.clear();
+    this.hashesByTurn.clear();
     this.outgoingQueue.length = 0;
-    this.lastKnownHash = undefined;
+    this.lastReportedHashTurn = startTurn - 1;
+    this.nextTurnDueAtMs = 0;
     this.submitUpToWindow();
   }
 
@@ -65,7 +74,9 @@ export class LockstepController {
       this.pacingTimer = null;
     }
     this.committedQueue.clear();
+    this.hashesByTurn.clear();
     this.outgoingQueue.length = 0;
+    this.nextTurnDueAtMs = 0;
   }
 
   resetToTurn(turn: number): void {
@@ -78,8 +89,10 @@ export class LockstepController {
     this.nextSubmitTurn = turn;
     this.executingTurn = null;
     this.committedQueue.clear();
+    this.hashesByTurn.clear();
     this.outgoingQueue.length = 0;
-    this.lastKnownHash = undefined;
+    this.lastReportedHashTurn = turn - 1;
+    this.nextTurnDueAtMs = 0;
     this.submitUpToWindow();
   }
 
@@ -94,14 +107,24 @@ export class LockstepController {
 
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (!paused && this.running) {
+    if (paused) {
+      this.nextTurnDueAtMs = 0;
+      if (this.pacingTimer !== null) {
+        clearTimeout(this.pacingTimer);
+        this.pacingTimer = null;
+      }
+    } else if (this.running) {
+      this.nextTurnDueAtMs = 0;
       this.submitUpToWindow();
       this.tryExecuteNextTurn();
     }
   }
 
   setSpeedMultiplier(mult: 1 | 2 | 4): void {
-    this.speedMultiplier = mult;
+    if (this.speedMultiplier !== mult) {
+      this.speedMultiplier = mult;
+      this.nextTurnDueAtMs = 0;
+    }
   }
 
   onCommitTurn(turn: number, batches: LockstepTurnBatch[]): void {
@@ -115,10 +138,27 @@ export class LockstepController {
     if (this.executingTurn === turn) {
       this.executingTurn = null;
     }
-    this.lastKnownHash = stateHash;
+    this.hashesByTurn.set(turn, stateHash);
+    if (this.hashesByTurn.size > 96) {
+      const cutoff = turn - 64;
+      for (const k of this.hashesByTurn.keys()) {
+        if (k < cutoff) this.hashesByTurn.delete(k);
+      }
+    }
     this.nextExecuteTurn = Math.max(this.nextExecuteTurn, turn + 1);
     this.submitUpToWindow();
     this.tryExecuteNextTurn();
+  }
+
+  private pickNextCheckpointHash(): { hash: number; hashTurn: number } | null {
+    const latestCompleted = this.nextExecuteTurn - 1;
+    if (latestCompleted < MP_HASH_INTERVAL_TURNS) return null;
+    const checkpointTurn = Math.floor(latestCompleted / MP_HASH_INTERVAL_TURNS) * MP_HASH_INTERVAL_TURNS;
+    if (checkpointTurn <= 0 || checkpointTurn <= this.lastReportedHashTurn) return null;
+    const hash = this.hashesByTurn.get(checkpointTurn);
+    if (hash === undefined) return null;
+    this.lastReportedHashTurn = checkpointTurn;
+    return { hash, hashTurn: checkpointTurn };
   }
 
   private submitUpToWindow(): void {
@@ -127,9 +167,8 @@ export class LockstepController {
     while (this.nextSubmitTurn <= maxSubmitTurn) {
       const turn = this.nextSubmitTurn++;
       const cmds = this.outgoingQueue.splice(0, this.outgoingQueue.length);
-      const includeHash =
-        turn > 0 && turn % MP_HASH_INTERVAL_TURNS === 0 ? this.lastKnownHash : undefined;
-      this.hooks.submitTurn(turn, cmds, includeHash);
+      const checkpoint = this.pickNextCheckpointHash();
+      this.hooks.submitTurn(turn, cmds, checkpoint?.hash, checkpoint?.hashTurn);
     }
   }
 
@@ -139,10 +178,10 @@ export class LockstepController {
     if (!batches) return;
 
     const turnDurationMs = (MP_TURN_TICKS * TICK_DURATION_MS) / this.speedMultiplier;
-    if (!this.manualPacing && this.lastTurnStartedAtMs > 0) {
-      const elapsed = Date.now() - this.lastTurnStartedAtMs;
-      const waitMs = turnDurationMs - elapsed;
-      if (waitMs > 4) {
+    const now = Date.now();
+    if (!this.manualPacing && this.nextTurnDueAtMs > 0) {
+      const waitMs = this.nextTurnDueAtMs - now;
+      if (waitMs > 3) {
         if (this.pacingTimer === null) {
           this.pacingTimer = setTimeout(() => {
             this.pacingTimer = null;
@@ -156,7 +195,13 @@ export class LockstepController {
     const turn = this.nextExecuteTurn;
     this.committedQueue.delete(turn);
     this.executingTurn = turn;
-    this.lastTurnStartedAtMs = Date.now();
+    if (!this.manualPacing) {
+      if (this.nextTurnDueAtMs === 0 || now - this.nextTurnDueAtMs > turnDurationMs * 2) {
+        this.nextTurnDueAtMs = now + turnDurationMs;
+      } else {
+        this.nextTurnDueAtMs += turnDurationMs;
+      }
+    }
     this.hooks.executeTurn(turn, batches, MP_TURN_TICKS);
   }
 }

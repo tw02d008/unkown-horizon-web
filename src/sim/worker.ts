@@ -5,6 +5,7 @@ import { SimWorld, type MutationDiff } from './world/SimWorld';
 let world: SimWorld | null = null;
 let timerId: ReturnType<typeof setInterval> | null = null;
 let hadUnitsLastTick = false;
+let lastCompletedLockstepTurn = -1;
 
 function post(msg: SimToMainMessage, transfer?: Transferable[]): void {
   if (transfer && transfer.length > 0) {
@@ -583,6 +584,7 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
         },
       );
       hadUnitsLastTick = false;
+      lastCompletedLockstepTurn = -1;
       emitReady(world);
       break;
     }
@@ -643,6 +645,7 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
         for (const r of step.removedBuildingIds) mergedDiff.removedBuildingIds.push(r);
         for (const c of step.claimedTiles) mergedDiff.claimedTiles.push(c);
       }
+      lastCompletedLockstepTurn = msg.turn;
 
       if (lastUnitSnapshot && (lastUnitSnapshot.length > 0 || hadUnitsLastTick)) {
         hadUnitsLastTick = lastUnitSnapshot.length > 0;
@@ -668,10 +671,11 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
     }
     case 'REQUEST_MP_SNAPSHOT': {
       if (!world) return;
+      const snapshotTurn = lastCompletedLockstepTurn >= 0 ? lastCompletedLockstepTurn + 1 : msg.turn;
       post({
         type: 'MP_SNAPSHOT_READY',
         targetPeerId: msg.targetPeerId,
-        turn: msg.turn,
+        turn: snapshotTurn,
         snapshot: world.exportSnapshot(msg.mapId),
       });
       break;
@@ -684,6 +688,7 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
         }
         world = SimWorld.fromSnapshot(msg.snapshot, msg.mapData, msg.gameData, msg.localPlayerId);
         hadUnitsLastTick = false;
+        lastCompletedLockstepTurn = msg.turn !== undefined ? msg.turn - 1 : -1;
         emitReady(world);
       } catch (err) {
         post({ type: 'LOAD_FAILED', reason: err instanceof Error ? err.message : String(err) });

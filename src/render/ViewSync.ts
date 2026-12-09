@@ -51,7 +51,8 @@ function isShipUnitType(unitTypeId: number): boolean {
     unitTypeId === UNITS.PIRATE_SHIP ||
     unitTypeId === UNITS.TRADER_SHIP ||
     unitTypeId === UNITS.USABLE_FISHER_BOAT ||
-    unitTypeId === UNITS.FRIGATE
+    unitTypeId === UNITS.FRIGATE ||
+    unitTypeId === UNITS.SHIP_OF_THE_LINE
   );
 }
 
@@ -65,6 +66,7 @@ export class ViewSync {
   private lastSnapshotTimeMs = 0;
   private lastUpdateTimeMs = 0;
   private speedMultiplier = 1;
+  private snapshotIntervalTicks = 1;
   private snapshotStamp = 0;
   private readonly slots = new Map<number, InterpolatedUnitSlot>();
   private readonly activeList: InterpolatedUnitSlot[] = [];
@@ -77,6 +79,11 @@ export class ViewSync {
 
   setSpeedMultiplier(multiplier: number): void {
     this.speedMultiplier = Math.max(0.25, multiplier);
+  }
+
+  /** Sets how many simulation ticks each snapshot covers (1 in singleplayer, MP_TURN_TICKS in multiplayer). */
+  setSnapshotIntervalTicks(ticks: number): void {
+    this.snapshotIntervalTicks = Math.max(1, Math.round(ticks));
   }
 
   onTickAck(tick: number): void {
@@ -151,7 +158,7 @@ export class ViewSync {
 
   updateProjectilesAtTime(nowMs: number): readonly InterpolatedProjectileSlot[] {
     if (this.activeProjList.length === 0) return this.activeProjList;
-    const tickMs = TICK_DURATION_MS / this.speedMultiplier;
+    const tickMs = (TICK_DURATION_MS * this.snapshotIntervalTicks) / this.speedMultiplier;
     const rawAlpha = this.lastProjSnapshotTimeMs > 0 ? (nowMs - this.lastProjSnapshotTimeMs) / tickMs : 1;
     const alpha = rawAlpha < 0 ? 0 : rawAlpha > 1 ? 1 : rawAlpha;
     for (let i = 0; i < this.activeProjList.length; i++) {
@@ -165,6 +172,7 @@ export class ViewSync {
   }
 
   onUnitSnapshot(tick: number, buffer: Float32Array, nowMs: number): void {
+    const hadRenderedFrame = this.lastUpdateTimeMs > this.lastSnapshotTimeMs && this.lastSnapshotTimeMs > 0;
     this.lastTick = tick;
     this.lastSnapshotTimeMs = nowMs;
     this.snapshotStamp++;
@@ -200,8 +208,10 @@ export class ViewSync {
         };
         this.slots.set(id, slot);
       } else {
-        slot.prevX = slot.currX;
-        slot.prevY = slot.currY;
+        // C0-continuous handoff from current rendered position prevents micro-jumps under network jitter
+        const useRenderedPos = hadRenderedFrame && this.snapshotIntervalTicks > 1;
+        slot.prevX = useRenderedPos ? slot.interpX : slot.currX;
+        slot.prevY = useRenderedPos ? slot.interpY : slot.currY;
         slot.currX = x;
         slot.currY = y;
         slot.unitTypeId = unitTypeId;
@@ -231,7 +241,7 @@ export class ViewSync {
 
   /** Computes `alpha` in `[0, 1]` and updates all positions and smooth `visualHeading` in place without allocating. */
   updateAtTime(nowMs: number): readonly InterpolatedUnitSlot[] {
-    const tickMs = TICK_DURATION_MS / this.speedMultiplier;
+    const tickMs = (TICK_DURATION_MS * this.snapshotIntervalTicks) / this.speedMultiplier;
     const rawAlpha = this.lastSnapshotTimeMs > 0 ? (nowMs - this.lastSnapshotTimeMs) / tickMs : 1;
     const alpha = rawAlpha < 0 ? 0 : rawAlpha > 1 ? 1 : rawAlpha;
     const dtSec =
