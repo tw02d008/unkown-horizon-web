@@ -419,6 +419,7 @@ export class CombatManager {
     sy: number,
     target: BuildingInstanceData,
     damage: number,
+    fromGroundUnit = false,
   ): void {
     const tx = target.x + target.sizeX * 0.5 - 0.5;
     const ty = target.y + target.sizeY * 0.5 - 0.5;
@@ -430,6 +431,7 @@ export class CombatManager {
       targetShipId: 0,
       targetKind: 'building',
       targetBuildingId: target.id,
+      ...(fromGroundUnit ? { fromGroundUnit: true } : {}),
       startX: sx,
       startY: sy,
       x: sx,
@@ -457,6 +459,7 @@ export class CombatManager {
       targetShipId: 0,
       targetKind: 'unit',
       targetUnitId: target.id,
+      fromGroundUnit: true,
       startX: sx,
       startY: sy,
       x: sx,
@@ -490,6 +493,7 @@ export class CombatManager {
       building.maxHp = maxHp;
       building.hp = Math.max(0, curHp - p.damage);
       if (
+        p.fromGroundUnit &&
         building.buildingId === BUILDINGS.WAREHOUSE &&
         ctx.onBuildingCaptured &&
         building.hp <= Math.ceil(maxHp * 0.2)
@@ -674,6 +678,7 @@ export class CombatManager {
             unit.y,
             targetBuilding,
             Math.max(10, unit.attackDamage - 4),
+            true,
           );
           unit.attackCooldown = unit.attackCooldownTicks + 2;
           unit.isAttackingTicks = 8;

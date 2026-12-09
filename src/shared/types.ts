@@ -420,6 +420,7 @@ export interface SavedProjectileState {
   targetKind?: 'ship' | 'building' | 'unit';
   targetBuildingId?: number;
   targetUnitId?: number;
+  fromGroundUnit?: boolean;
   startX: number;
   startY: number;
   x: number;
