@@ -1,3 +1,4 @@
+import { ACHIEVEMENTS } from '../shared/achievements';
 import { BUILDINGS, FACTIONS, RES, TIER, UNITS } from '../shared/constants';
 import { getGermanResourceName } from '../shared/deNames';
 import {
@@ -17,6 +18,7 @@ import type {
   GameData,
   GroundUnitSummary,
   ShipSummary,
+  StatsHistoryPoint,
 } from '../shared/types';
 
 export interface IslandInspectorData {
@@ -110,6 +112,8 @@ export class StatsPanel {
   private readonly populationEl = document.getElementById('stats-population');
   private readonly tiersEl = document.getElementById('stats-tiers');
   private readonly bottlenecksEl = document.getElementById('stats-bottlenecks');
+  private readonly chartsEl = document.getElementById('stats-charts');
+  private readonly achievementsEl = document.getElementById('stats-achievements');
   private readonly toggleBtn = document.getElementById('btn-stats') as HTMLButtonElement | null;
   private readonly inspectorEl = document.getElementById('inspector-box');
   private readonly statsGuard = new PanelRenderGuard(this.panelEl);
@@ -121,6 +125,7 @@ export class StatsPanel {
   private lastStats: EconomyStats | null = null;
   private lastTiers: Record<number, number> = {};
   private lastGameData: GameData | null = null;
+  private unlockedAchievements = new Set<string>();
   private lastInspectorSig = '';
   private lastStatsSig = '';
 
@@ -161,6 +166,15 @@ export class StatsPanel {
 
   isVisible(): boolean {
     return this.visible;
+  }
+
+  setUnlockedAchievements(ids: ReadonlySet<string>): void {
+    this.unlockedAchievements = new Set(ids);
+    if (this.visible) {
+      this.statsGuard.runOrDefer(() => {
+        if (this.visible) this.render();
+      });
+    }
   }
 
   update(stats: EconomyStats, tierCounts: Record<number, number>): void {
@@ -292,11 +306,16 @@ export class StatsPanel {
     this.inspectorEl.dataset['category'] = 'unit';
     this.inspectorEl.replaceChildren();
 
-    const isFrigate = ship.unitTypeId === UNITS.FRIGATE;
-    const kindLabel = isFrigate ? 'Kriegsschiff (Fregatte)' : 'Handelsschiff (Huker)';
+    const isLineShip = ship.unitTypeId === UNITS.SHIP_OF_THE_LINE;
+    const isFrigate = ship.unitTypeId === UNITS.FRIGATE || isLineShip;
+    const kindLabel = isLineShip
+      ? 'Flaggschiff (Linienschiff · 380 TP)'
+      : isFrigate
+        ? 'Kriegsschiff (Fregatte)'
+        : 'Handelsschiff (Huker)';
     this.inspectorEl.appendChild(
       this.createInspectorHeader(
-        isFrigate ? '⚓' : '⛵',
+        isLineShip ? '👑' : isFrigate ? '⚓' : '⛵',
         ship.name,
         `${kindLabel} · Pos (${Math.round(ship.x)}, ${Math.round(ship.y)})`,
         { x: ship.x, y: ship.y },
@@ -539,14 +558,15 @@ export class StatsPanel {
     this.inspectorEl.dataset['category'] = 'combat';
     this.inspectorEl.replaceChildren();
 
+    const isSiege = soldier?.unitTypeId === UNITS.SIEGE_CANNON;
     const isMusketeer = soldier?.unitTypeId === UNITS.MUSKETEER;
     const title = soldier ? soldier.name : `Insel-Armee (${totalLandSoldiers} Soldaten)`;
     const sub = soldier
-      ? `${isMusketeer ? 'Musketier · Fernkampf (6,5 Felder)' : 'Schwertkämpfer · Nahkampf'} · Pos (${Math.round(soldier.x)}, ${Math.round(soldier.y)}) · Sold: 10 G/Min`
+      ? `${isSiege ? 'Belagerungskanone · 7,5 Felder · 38 Gebäudeschaden' : isMusketeer ? 'Musketier · Fernkampf (6,5 Felder)' : 'Schwertkämpfer · Nahkampf'} · Pos (${Math.round(soldier.x)}, ${Math.round(soldier.y)}) · Sold: 10 G/Min`
       : `Gruppenbefehl aktiv · Sold gesamt: ${totalLandSoldiers * 10} G/Min`;
     this.inspectorEl.appendChild(
       this.createInspectorHeader(
-        isMusketeer ? '🔫' : '⚔',
+        isSiege ? '💣' : isMusketeer ? '🔫' : '⚔',
         title,
         sub,
         soldier ? { x: soldier.x, y: soldier.y } : undefined,
@@ -570,9 +590,11 @@ export class StatsPanel {
       statusBanner.className = `insp-status-banner ${soldier.state === 'FIGHTING' ? 'danger' : soldier.state === 'MARCHING' ? 'ok' : 'neutral'}`;
       statusBanner.textContent =
         soldier.state === 'FIGHTING'
-          ? isMusketeer
-            ? '🔫 Im Feuergefecht!'
-            : '⚔ Im Nahkampf!'
+          ? isSiege
+            ? '💣 Beschießt Befestigungen!'
+            : isMusketeer
+              ? '🔫 Im Feuergefecht!'
+              : '⚔ Im Nahkampf!'
           : soldier.state === 'MARCHING'
             ? '🥾 Marschiert zum Ziel'
             : '🛡 Bereit (Rechtsklick / Tippen für Ziel)';
@@ -1209,6 +1231,15 @@ export class StatsPanel {
       musketBtn.title = 'Fernkampf-Infanterie mit 6,5 Feldern Reichweite';
       musketBtn.onclick = () => this.callbacks?.onRecruitSoldier?.(info.id, UNITS.MUSKETEER);
       actions.appendChild(musketBtn);
+
+      const siegeBtn = document.createElement('button');
+      siegeBtn.type = 'button';
+      siegeBtn.id = 'btn-recruit-siege';
+      siegeBtn.className = 'insp-btn primary';
+      siegeBtn.textContent = '💣 Belagerungskanone (500 G · 2 Kan. · 1 Werkz.)';
+      siegeBtn.title = 'Schwere Belagerungsartillerie (7,5 Felder Reichweite · 38 Gebäudeschaden gegen Mauern & Kontore)';
+      siegeBtn.onclick = () => this.callbacks?.onRecruitSoldier?.(info.id, UNITS.SIEGE_CANNON);
+      actions.appendChild(siegeBtn);
     }
 
     if (actions.childElementCount > 0) {
@@ -1429,7 +1460,8 @@ export class StatsPanel {
   private render(): void {
     const s = this.lastStats;
     if (!s) return;
-    const sig = `${this.activeTab}:${JSON.stringify(s)}:${JSON.stringify(this.lastTiers)}`;
+    const achSig = [...this.unlockedAchievements].sort().join(',');
+    const sig = `${this.activeTab}:${JSON.stringify(s)}:${JSON.stringify(this.lastTiers)}:${achSig}`;
     if (sig === this.lastStatsSig) return;
     this.lastStatsSig = sig;
     this.syncTabButtons();
@@ -1724,6 +1756,152 @@ export class StatsPanel {
         }
       }
     }
+
+    this.renderCharts(s.history ?? []);
+    this.renderAchievements();
+  }
+
+  private renderCharts(history: readonly StatsHistoryPoint[]): void {
+    if (!this.chartsEl) return;
+    this.chartsEl.replaceChildren();
+    if (history.length < 2) {
+      const hint = document.createElement('div');
+      hint.className = 'diplo-meta';
+      hint.textContent = 'Verlaufsdaten werden alle 30 Sekunden automatisch aufgezeichnet…';
+      this.chartsEl.appendChild(hint);
+      return;
+    }
+
+    const specs: Array<{
+      label: string;
+      color: string;
+      fill: string;
+      values: number[];
+      unit: string;
+    }> = [
+      {
+        label: '💰 Goldverlauf',
+        color: '#f4d35e',
+        fill: 'rgba(244, 211, 94, 0.16)',
+        values: history.map((h) => h.gold),
+        unit: ' G',
+      },
+      {
+        label: '👥 Einwohner',
+        color: '#4ade80',
+        fill: 'rgba(74, 222, 128, 0.16)',
+        values: history.map((h) => h.inhabitants),
+        unit: '',
+      },
+      {
+        label: '⚔ Militärstärke',
+        color: '#38bdf8',
+        fill: 'rgba(56, 189, 248, 0.16)',
+        values: history.map((h) => h.militaryPower),
+        unit: '',
+      },
+    ];
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const w = 220;
+    const h = 44;
+    const padX = 3;
+    const padY = 4;
+
+    for (const spec of specs) {
+      const card = document.createElement('div');
+      card.className = 'stats-chart-card';
+
+      const minV = Math.min(...spec.values);
+      const maxV = Math.max(...spec.values);
+      const curV = spec.values[spec.values.length - 1] ?? 0;
+      const span = Math.max(1, maxV - minV);
+
+      const head = document.createElement('div');
+      head.className = 'econ-kv';
+      const lbl = document.createElement('span');
+      lbl.textContent = spec.label;
+      const val = document.createElement('strong');
+      val.style.color = spec.color;
+      val.textContent = `${curV}${spec.unit}`;
+      head.append(lbl, val);
+
+      const svg = document.createElementNS(svgNs, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      svg.setAttribute('class', 'stats-chart-svg');
+
+      const pts: string[] = [];
+      const n = spec.values.length;
+      for (let i = 0; i < n; i++) {
+        const x = padX + (i / Math.max(1, n - 1)) * (w - padX * 2);
+        const norm = (spec.values[i]! - minV) / span;
+        const y = h - padY - norm * (h - padY * 2);
+        pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+
+      const area = document.createElementNS(svgNs, 'polygon');
+      area.setAttribute(
+        'points',
+        `${padX},${h - padY} ${pts.join(' ')} ${(w - padX).toFixed(1)},${h - padY}`,
+      );
+      area.setAttribute('fill', spec.fill);
+      svg.appendChild(area);
+
+      const line = document.createElementNS(svgNs, 'polyline');
+      line.setAttribute('points', pts.join(' '));
+      line.setAttribute('fill', 'none');
+      line.setAttribute('stroke', spec.color);
+      line.setAttribute('stroke-width', '2');
+      line.setAttribute('stroke-linejoin', 'round');
+      line.setAttribute('stroke-linecap', 'round');
+      svg.appendChild(line);
+
+      const foot = document.createElement('div');
+      foot.className = 'diplo-meta';
+      foot.style.display = 'flex';
+      foot.style.justifyContent = 'space-between';
+      foot.textContent = `Min: ${minV}${spec.unit} · Max: ${maxV}${spec.unit}`;
+
+      card.append(head, svg, foot);
+      this.chartsEl.appendChild(card);
+    }
+  }
+
+  private renderAchievements(): void {
+    if (!this.achievementsEl) return;
+    this.achievementsEl.replaceChildren();
+
+    const summary = document.createElement('div');
+    summary.className = 'diplo-meta';
+    summary.textContent = `Freigeschaltet: ${this.unlockedAchievements.size} / ${ACHIEVEMENTS.length}`;
+    this.achievementsEl.appendChild(summary);
+
+    const grid = document.createElement('div');
+    grid.className = 'stats-ach-grid';
+    for (const ach of ACHIEVEMENTS) {
+      const done = this.unlockedAchievements.has(ach.id);
+      const badge = document.createElement('div');
+      badge.className = done ? 'stats-ach-badge unlocked' : 'stats-ach-badge';
+      badge.title = ach.description;
+
+      const icon = document.createElement('span');
+      icon.className = 'stats-ach-icon';
+      icon.textContent = done ? ach.icon : '🔒';
+
+      const body = document.createElement('div');
+      const title = document.createElement('strong');
+      title.style.display = 'block';
+      title.style.color = done ? '#f4d35e' : '#cbd5e1';
+      title.textContent = ach.title;
+      const desc = document.createElement('span');
+      desc.style.color = '#94a3b8';
+      desc.textContent = ach.description;
+      body.append(title, desc);
+
+      badge.append(icon, body);
+      grid.appendChild(badge);
+    }
+    this.achievementsEl.appendChild(grid);
   }
 
   private renderFlows(s: EconomyStats): void {

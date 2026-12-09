@@ -51,6 +51,12 @@ export interface AiWorldAccess {
   buildShipForOwner?: (ownerId: number, boatBuilderId: number, unitTypeId: number) => boolean;
   attackShip?: (attackerShipId: number, targetShipId: number) => boolean;
   attackBuilding?: (attackerShipId: number, targetBuildingId: number) => boolean;
+  groundUnits?: ReadonlyMap<number, import('../entities/GroundUnitEntity').GroundUnitEntity>;
+  recruitSoldierForOwner?: (ownerId: number, barracksId: number, unitTypeId?: number) => boolean;
+  embarkSoldiersForOwner?: (ownerId: number, shipId: number) => boolean;
+  disembarkSoldiersForOwner?: (ownerId: number, shipId: number) => boolean;
+  moveGroundUnit?: (unitId: number, targetX: number, targetY: number) => boolean;
+  attackWithGroundUnit?: (attackerUnitId: number, targetUnitId?: number, targetBuildingId?: number) => boolean;
 }
 
 const DECISION_INTERVAL_TICKS = 32; // every 2 seconds
@@ -195,6 +201,11 @@ export class AiOpponent {
       anyChanged = true;
     }
 
+    // 2b. Step ground troop recruitment, defense & amphibious landings
+    if (this.stepMilitaryAndAmphibious(ctx, ownedIslands)) {
+      anyChanged = true;
+    }
+
     // 3. Evaluate periodic diplomatic offers/demands toward player
     if (this.stepDiplomaticProposals(ctx, ownedIslands)) {
       anyChanged = true;
@@ -233,13 +244,130 @@ export class AiOpponent {
     return WORLD_FACTIONS.find((f) => f.id === this.factionId)?.name ?? `KI ${this.factionId}`;
   }
 
+  private stepMilitaryAndAmphibious(
+    ctx: AiWorldAccess,
+    ownedIslands: readonly number[],
+  ): boolean {
+    if (!ctx.groundUnits) return false;
+    let changed = false;
+
+    const myTroops: import('../entities/GroundUnitEntity').GroundUnitEntity[] = [];
+    for (const u of ctx.groundUnits.values()) {
+      if (u.ownerId === this.factionId) myTroops.push(u);
+    }
+
+    const atWarWithPlayer = ctx.diplomacy.areEnemies(this.factionId, FACTIONS.PLAYER);
+    const desiredTroops = atWarWithPlayer ? (this.personality === 'martial' ? 5 : 4) : this.personality === 'martial' ? 3 : 2;
+
+    // 1. Recruit troops at AI barracks (mix of Swordsmen, Musketeers & Siege Cannons in war)
+    if (
+      ctx.recruitSoldierForOwner &&
+      myTroops.length < desiredTroops &&
+      ctx.gold >= 500
+    ) {
+      for (const b of ctx.buildings.values()) {
+        if (b.ownerId !== this.factionId || b.buildingId !== BUILDINGS.BARRACKS || b.underConstruction) {
+          continue;
+        }
+        const roll = ctx.prng.nextInt(0, 99);
+        const unitType =
+          atWarWithPlayer && roll < 22
+            ? UNITS.SIEGE_CANNON
+            : roll < 60
+              ? UNITS.MUSKETEER
+              : UNITS.SWORDSMAN;
+        if (ctx.recruitSoldierForOwner(this.factionId, b.id, unitType)) {
+          changed = true;
+          break;
+        }
+      }
+    }
+
+    if (!atWarWithPlayer) return changed;
+
+    // 2. Amphibious invasion: embark AI troops on an AI warship/transport and land on a player island
+    const playerWarehouses = [...ctx.buildings.values()].filter(
+      (b) => b.ownerId === FACTIONS.PLAYER && b.buildingId === BUILDINGS.WAREHOUSE,
+    );
+    const targetWh = playerWarehouses[0];
+    if (!targetWh) return changed;
+    const targetIslandId = ctx.grid.getIslandId(targetWh.x, targetWh.y);
+
+    // 2a. Any AI troops already on the player's island advance to attack the player's warehouse/troops
+    for (const u of myTroops) {
+      if (u.state !== 'IDLE') continue;
+      if (ctx.grid.getIslandId(Math.round(u.x), Math.round(u.y)) === targetIslandId) {
+        if (ctx.attackWithGroundUnit?.(u.id, undefined, targetWh.id)) {
+          changed = true;
+        }
+      }
+    }
+
+    // 2b. Check ships carrying embarked AI troops -> sail to player coast & disembark
+    for (const ship of ctx.ships.values()) {
+      if (ship.ownerId !== this.factionId) continue;
+      if (ship.embarkedSoldiers.length > 0) {
+        const distToTarget = Math.hypot(ship.x - targetWh.x, ship.y - targetWh.y);
+        if (distToTarget <= 9) {
+          if (ctx.disembarkSoldiersForOwner?.(this.factionId, ship.id)) {
+            changed = true;
+          }
+        } else if (ship.state === 'IDLE') {
+          if (ctx.moveShip(ship.id, targetWh.x, targetWh.y)) {
+            changed = true;
+          }
+        }
+        continue;
+      }
+
+      // 2c. Embark troops from an owned AI island if we have >= 2 troops ready on land
+      if (
+        ship.troopCapacity > 0 &&
+        ship.state === 'IDLE' &&
+        ctx.embarkSoldiersForOwner
+      ) {
+        for (const iid of ownedIslands) {
+          const troopsOnIsland = myTroops.filter(
+            (u) => ctx.grid.getIslandId(Math.round(u.x), Math.round(u.y)) === iid,
+          );
+          if (troopsOnIsland.length < 2) continue;
+          const homeWh = [...ctx.buildings.values()].find(
+            (b) =>
+              b.ownerId === this.factionId &&
+              b.buildingId === BUILDINGS.WAREHOUSE &&
+              ctx.grid.getIslandId(b.x, b.y) === iid,
+          );
+          if (!homeWh) continue;
+          if (Math.hypot(ship.x - homeWh.x, ship.y - homeWh.y) <= 10) {
+            if (ctx.embarkSoldiersForOwner(this.factionId, ship.id)) {
+              ctx.moveShip(ship.id, targetWh.x, targetWh.y);
+              changed = true;
+              break;
+            }
+          } else {
+            ctx.moveShip(ship.id, homeWh.x, homeWh.y);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+
+    return changed;
+  }
+
   private stepFleetOrders(ctx: AiWorldAccess, ownedIslands: readonly number[]): boolean {
     if (!ctx.attackShip) return false;
     let changed = false;
 
     const myWarships: ShipEntity[] = [];
     for (const s of ctx.ships.values()) {
-      if (s.ownerId === this.factionId && (s.unitTypeId === UNITS.FRIGATE || s.unitTypeId === UNITS.HUKER_SHIP)) {
+      if (
+        s.ownerId === this.factionId &&
+        (s.unitTypeId === UNITS.SHIP_OF_THE_LINE ||
+          s.unitTypeId === UNITS.FRIGATE ||
+          s.unitTypeId === UNITS.HUKER_SHIP)
+      ) {
         myWarships.push(s);
       }
     }
@@ -255,9 +383,9 @@ export class AiOpponent {
     const alliedWithPlayer = ctx.diplomacy.areAllies(this.factionId, FACTIONS.PLAYER);
 
     for (const ship of myWarships) {
-      if (ship.attackTargetShipId > 0 || ship.attackTargetBuildingId > 0) continue;
-      // Only dispatch Frigates offensively; Hukers stay free for colonization unless actively defending close home waters
-      const isFrigate = ship.unitTypeId === UNITS.FRIGATE;
+      if (ship.attackTargetShipId > 0 || ship.attackTargetBuildingId > 0 || ship.embarkedSoldiers.length > 0) continue;
+      // Only dispatch Warships offensively; Hukers stay free for colonization unless actively defending close home waters
+      const isFrigate = ship.unitTypeId === UNITS.FRIGATE || ship.unitTypeId === UNITS.SHIP_OF_THE_LINE;
       if (!isFrigate && ownedIslands.length < 2) continue;
 
       let bestEnemyShip: ShipEntity | null = null;
@@ -484,6 +612,9 @@ export class AiOpponent {
     const smelteries = this.countsScratch[BUILDINGS.SMELTERY] ?? 0;
     const toolmakers = this.countsScratch[BUILDINGS.TOOLMAKER] ?? 0;
     const taverns = this.countsScratch[BUILDINGS.TAVERN] ?? 0;
+    const weaponsmiths = this.countsScratch[BUILDINGS.WEAPONSMITH] ?? 0;
+    const barracksCount = this.countsScratch[BUILDINGS.BARRACKS] ?? 0;
+    const walls = this.countsScratch[BUILDINGS.BARRIER] ?? 0;
 
     // Step A: Road connectivity has highest priority so collectors can flow
     const aiWh = [...ctx.buildings.values()].find(
@@ -594,6 +725,13 @@ export class AiOpponent {
     if (mines > 0 && charcoal > 0 && smelteries === 0) consider(BUILDINGS.SMELTERY, 60);
     if (smelteries > 0 && toolmakers === 0) consider(BUILDINGS.TOOLMAKER, 61);
     if (taverns === 0 && houses >= 5 && bricks >= 3) consider(BUILDINGS.TAVERN, 54);
+    if (smelteries > 0 && weaponsmiths === 0) consider(BUILDINGS.WEAPONSMITH, 55 + martialBonus);
+    if (barracksCount === 0 && houses >= 4 && bricks >= 6) {
+      consider(BUILDINGS.BARRACKS, 57 + martialBonus);
+    }
+    if (walls < (this.personality === 'martial' ? 4 : 2) && houses >= 4 && bricks >= 2) {
+      consider(BUILDINGS.BARRIER, 48 + martialBonus - walls * 4);
+    }
 
     if (bestId <= 0) return false;
 

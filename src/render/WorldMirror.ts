@@ -173,7 +173,13 @@ export class WorldMirror {
 
     for (let i = 0; i < updated.length; i++) {
       const b = updated[i];
-      if (!b || !this.buildings.has(b.id)) continue;
+      if (!b) continue;
+      const prev = this.buildings.get(b.id);
+      if (!prev) continue;
+      if (prev.x !== b.x || prev.y !== b.y || prev.sizeX !== b.sizeX || prev.sizeY !== b.sizeY) {
+        this.grid.setBuildingFootprint(prev.x, prev.y, prev.sizeX, prev.sizeY, 0, false);
+        this.grid.setBuildingFootprint(b.x, b.y, b.sizeX, b.sizeY, b.id, roadTierForBuilding(b.buildingId));
+      }
       this.buildings.set(b.id, b);
       if (b.buildingId === BUILDINGS.WAREHOUSE) {
         const islandId = this.grid.getIslandId(b.x, b.y);
@@ -199,8 +205,15 @@ export class WorldMirror {
     gx: number,
     gy: number,
     rotation: number,
+    skipResourceCheck = false,
+    ignoreBuildingId?: number,
   ): PlacementValidationResult {
-    return validateBuildingPlacement(
+    const ignored = ignoreBuildingId !== undefined ? this.buildings.get(ignoreBuildingId) : undefined;
+    const ignoredRoadTier = ignored ? roadTierForBuilding(ignored.buildingId) : 0;
+    if (ignored) {
+      this.grid.setBuildingFootprint(ignored.x, ignored.y, ignored.sizeX, ignored.sizeY, 0, false);
+    }
+    const result = validateBuildingPlacement(
       this.grid,
       this.gameData,
       this.buildings,
@@ -211,7 +224,7 @@ export class WorldMirror {
       gx,
       gy,
       rotation,
-      false,
+      skipResourceCheck,
       (x, y, sx, sy) => {
         const cx = x + sx * 0.5 - 0.5;
         const cy = y + sy * 0.5 - 0.5;
@@ -219,6 +232,10 @@ export class WorldMirror {
       },
       this.islandFertilities.size > 0 ? this.islandFertilities : undefined,
     );
+    if (ignored) {
+      this.grid.setBuildingFootprint(ignored.x, ignored.y, ignored.sizeX, ignored.sizeY, ignored.id, ignoredRoadTier);
+    }
+    return result;
   }
 
   previewRoadLine(

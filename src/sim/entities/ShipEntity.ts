@@ -5,6 +5,7 @@ import { deltaToWorldFacingDeg } from './UnitEntity';
 export type ShipState = 'IDLE' | 'SAILING' | 'TRADING';
 
 export function defaultMaxHpForShip(unitTypeId: number): number {
+  if (unitTypeId === UNITS.SHIP_OF_THE_LINE) return 380;
   if (unitTypeId === UNITS.FRIGATE) return 200;
   if (unitTypeId === UNITS.PIRATE_SHIP) return 250;
   if (unitTypeId === UNITS.TRADER_SHIP) return 100;
@@ -12,6 +13,7 @@ export function defaultMaxHpForShip(unitTypeId: number): number {
 }
 
 export function defaultTroopCapacityForShip(unitTypeId: number): number {
+  if (unitTypeId === UNITS.SHIP_OF_THE_LINE) return 8;
   if (unitTypeId === UNITS.FRIGATE) return 6;
   if (unitTypeId === UNITS.HUKER_SHIP) return 4;
   return 0;

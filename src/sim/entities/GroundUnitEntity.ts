@@ -12,6 +12,7 @@ export class GroundUnitEntity {
   readonly maxHp: number;
   readonly attackRange: number;
   readonly attackDamage: number;
+  readonly buildingDamage: number;
   readonly attackCooldownTicks: number;
   hp: number;
 
@@ -49,15 +50,23 @@ export class GroundUnitEntity {
     this.name = name;
     this.x = startX;
     this.y = startY;
-    if (unitTypeId === UNITS.MUSKETEER) {
+    if (unitTypeId === UNITS.SIEGE_CANNON) {
+      this.maxHp = 110;
+      this.attackRange = 7.5;
+      this.attackDamage = 14;
+      this.buildingDamage = 38;
+      this.attackCooldownTicks = 30;
+    } else if (unitTypeId === UNITS.MUSKETEER) {
       this.maxHp = 75;
       this.attackRange = 6.5;
       this.attackDamage = 16;
+      this.buildingDamage = 12;
       this.attackCooldownTicks = 22;
     } else {
       this.maxHp = 120;
       this.attackRange = 1.85;
       this.attackDamage = 18;
+      this.buildingDamage = 14;
       this.attackCooldownTicks = 18;
     }
     this.hp = this.maxHp;
@@ -202,7 +211,9 @@ export class GroundUnitEntity {
     const dx = this.stepToX - this.stepFromX;
     const dy = this.stepToY - this.stepFromY;
     this.facingDeg = deltaToWorldFacingDeg(dx, dy, this.facingDeg);
-    this.stepDuration = dx !== 0 && dy !== 0 ? 9 : 6;
+    const diag = dx !== 0 && dy !== 0;
+    this.stepDuration =
+      this.unitTypeId === UNITS.SIEGE_CANNON ? (diag ? 13 : 9) : diag ? 9 : 6;
     this.stepProgress = 0;
   }
 }

@@ -37,6 +37,7 @@ import type {
   ShipTradePartnerInfo,
   SideQuestView,
   SoundEventCue,
+  StatsHistoryPoint,
   TradeRouteConfig,
   VictoryGoalProgress,
   VictoryInfo,
@@ -160,6 +161,16 @@ const AI_FRIGATE_BUILD_COSTS: Record<number, number> = {
   [RES.GOLD]: 750,
   [RES.BOARDS]: 12,
 };
+const SHIP_OF_THE_LINE_BUILD_COSTS: Record<number, number> = {
+  [RES.GOLD]: 1500,
+  [RES.BOARDS]: 20,
+  [RES.TOOLS]: 4,
+  [RES.CANNON]: 5,
+};
+const AI_SHIP_OF_THE_LINE_BUILD_COSTS: Record<number, number> = {
+  [RES.GOLD]: 1500,
+  [RES.BOARDS]: 18,
+};
 
 function pickWeightedActionSet(choices: readonly ActionSetChoice[], prng: SeededPRNG): string {
   if (choices.length === 0) return '';
@@ -240,6 +251,7 @@ export class SimWorld {
   private readonly tickRemovedBuffer: number[] = [];
   private readonly tickClaimedBuffer: Array<[number, number]> = [];
   readonly fog: FogOfWarGrid;
+  readonly statsHistory: StatsHistoryPoint[] = [];
   private readonly pendingFogReveals: number[] = [];
   private readonly pendingSoundCues: SoundEventCue[] = [];
   private readonly freeTraderStock = new Map<number, number>([
@@ -410,6 +422,8 @@ export class SimWorld {
     if (!skipInitialSpawn) {
       this.revealAllPlayerVision();
       this.pendingFogReveals.length = 0; // Initial snapshot goes in READY
+      this.recordStatsHistoryPoint(0);
+      this.refreshEconomyStats();
     }
   }
 
@@ -1478,6 +1492,7 @@ export class SimWorld {
       enableTreeRegrowth: this.enableTreeRegrowth,
       matchSettings: this.matchSettings,
       fogOfWar: this.fog.exportSnapshot(),
+      statsHistory: this.statsHistory,
       upkeepTickCounter: this.upkeepTickCounter,
     });
   }
@@ -1960,7 +1975,7 @@ export class SimWorld {
     const profile = DIFFICULTY_PROFILES[this.difficulty];
     const activeInv = this.settlements.get(this.activeIslandId);
     const storageLimit = activeInv ? activeInv.getCapacity() : undefined;
-    this.cachedEconomyStats = computeEconomyStats(
+    const base = computeEconomyStats(
       this.buildings,
       this.econBuildings,
       this.gameData,
@@ -1980,6 +1995,42 @@ export class SimWorld {
         collectors: this.collectors,
       },
     );
+    this.cachedEconomyStats = {
+      ...base,
+      history: this.statsHistory.map((p) => ({ ...p })),
+      piratesSunk: this.piratesSunk,
+    };
+  }
+
+  private recordStatsHistoryPoint(tick: number): void {
+    let militaryPower = 0;
+    for (const s of this.ships.values()) {
+      if (s.ownerId !== HUMAN_PLAYER_ID) continue;
+      if (s.unitTypeId === UNITS.SHIP_OF_THE_LINE) militaryPower += 5;
+      else if (s.unitTypeId === UNITS.FRIGATE) militaryPower += 3;
+      else militaryPower += 1;
+    }
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId !== HUMAN_PLAYER_ID) continue;
+      if (u.unitTypeId === UNITS.SIEGE_CANNON) militaryPower += 4;
+      else if (u.unitTypeId === UNITS.MUSKETEER) militaryPower += 3;
+      else militaryPower += 2;
+    }
+    for (const b of this.buildings.values()) {
+      if (b.ownerId !== HUMAN_PLAYER_ID || b.underConstruction) continue;
+      if (b.buildingId === BUILDINGS.WOODEN_TOWER) militaryPower += 2;
+      else if (b.buildingId === BUILDINGS.BARRIER) militaryPower += 1;
+    }
+    this.statsHistory.push({
+      tick,
+      gold: Math.round(this.wallet.gold),
+      inhabitants: this.getInhabitants(HUMAN_PLAYER_ID),
+      netBalance: Math.round(this.cachedEconomyStats.netBalancePerMin),
+      militaryPower,
+    });
+    if (this.statsHistory.length > 60) {
+      this.statsHistory.splice(0, this.statsHistory.length - 60);
+    }
   }
 
   private stepConstructionSites(tick: number): boolean {
@@ -2098,6 +2149,8 @@ export class SimWorld {
       settlements: this.settlements,
       settlementOwners: this.settlementOwners,
       stats: this.cachedEconomyStats,
+      piratesSunk: this.piratesSunk,
+      gold: this.wallet.gold,
     });
     if (res === 'win') this.pendingSoundCues.push({ key: 'events_scenario_win', x: 0, y: 0 });
     else if (res === 'lose') this.pendingSoundCues.push({ key: 'events_scenario_lose', x: 0, y: 0 });
@@ -2238,6 +2291,9 @@ export class SimWorld {
       }
     } else if (world.fog.enabled) {
       world.revealAllPlayerVision();
+    }
+    if (snapshot.statsHistory && snapshot.statsHistory.length > 0) {
+      world.statsHistory.splice(0, world.statsHistory.length, ...snapshot.statsHistory.map((p) => ({ ...p })));
     }
     world.pendingFogReveals.length = 0;
     world.refreshEconomyStats();
@@ -2595,6 +2651,15 @@ export class SimWorld {
         buildShipForOwner: (_ownerId, bbId, unitTypeId) => this.buildShip(bbId, unitTypeId).ok,
         attackShip: (attackerId, targetId) => this.attackShip(attackerId, targetId),
         attackBuilding: (attackerId, targetId) => this.attackBuilding(attackerId, targetId),
+        groundUnits: this.groundUnits,
+        recruitSoldierForOwner: (_ownerId, barracksId, unitTypeId) =>
+          this.recruitSoldier(barracksId, unitTypeId).ok,
+        embarkSoldiersForOwner: (ownerId, shipId) => this.embarkSoldiersForOwner(ownerId, shipId).ok,
+        disembarkSoldiersForOwner: (ownerId, shipId) =>
+          this.disembarkSoldiersForOwner(ownerId, shipId).ok,
+        moveGroundUnit: (unitId, tx, ty) => this.moveGroundUnit(unitId, tx, ty),
+        attackWithGroundUnit: (unitId, targetUnitId, targetBuildingId) =>
+          this.attackWithGroundUnit(unitId, targetUnitId, targetBuildingId),
       });
       if (stepped) aiChanged = true;
     }
@@ -2662,6 +2727,21 @@ export class SimWorld {
       onShipDestroyed: (ship, attackerOwnerId) => {
         if (ship.ownerId === FACTIONS.PIRATES && attackerOwnerId === HUMAN_PLAYER_ID) {
           this.piratesSunk++;
+          // Peaceful & allied AI rivals pay a Pirate Bounty (+250 G & +8 reputation each)
+          for (const aiEntry of this.aiOpponents) {
+            const fid = aiEntry.ai.factionId;
+            if (this.diplomacy.areEnemies(HUMAN_PLAYER_ID, fid)) continue;
+            this.wallet.gold += 250;
+            this.diplomacy.adjustReputation(HUMAN_PLAYER_ID, fid, 8);
+            const fname = this.getFactionDisplayName(fid);
+            this.diplomacy.pushEvent(
+              tick,
+              `🏴‍☠️ Kopfgeld! ${fname} dankt für die Versenkung von ${ship.name} (+250 G · +8 Ruf).`,
+              { kind: 'success', x: ship.x, y: ship.y },
+            );
+          }
+          this.syncActiveResources();
+          this.refreshEconomyStats();
         }
       },
       onGroundAutoAdvance: (unit, targetX, targetY, targetUnitId, targetBuildingId) => {
@@ -2702,6 +2782,7 @@ export class SimWorld {
     }
 
     const periodicStatsRefresh = tick % 32 === 0 && this.settledIslands.size > 0;
+    const recordHistory = tick > 0 && tick % 480 === 0;
     if (
       econChanged ||
       tierUnlocked ||
@@ -2712,10 +2793,17 @@ export class SimWorld {
       repairChanged ||
       scenarioChanged ||
       questOrVictoryChanged ||
-      periodicStatsRefresh
+      periodicStatsRefresh ||
+      recordHistory
     ) {
       this.syncActiveResources();
-      if (tierUnlocked || periodicStatsRefresh || questOrVictoryChanged) this.refreshEconomyStats();
+      if (tierUnlocked || periodicStatsRefresh || questOrVictoryChanged || recordHistory) {
+        this.refreshEconomyStats();
+      }
+      if (recordHistory) {
+        this.recordStatsHistoryPoint(tick);
+        this.refreshEconomyStats();
+      }
     }
 
     return {
@@ -2969,8 +3057,10 @@ export class SimWorld {
     if (!barracks || barracks.buildingId !== BUILDINGS.BARRACKS || barracks.underConstruction) {
       return { ok: false, reason: 'BLOCKED' };
     }
+    const isAi = isAiFaction(barracks.ownerId);
+    const isSiege = unitTypeId === UNITS.SIEGE_CANNON;
     const isMusketeer = unitTypeId === UNITS.MUSKETEER;
-    const goldCost = isMusketeer ? 350 : 300;
+    const goldCost = isSiege ? 500 : isMusketeer ? 350 : 300;
     const islandId = this.getBuildingIsland(barracks);
     const inv = this.settlements.get(islandId);
     const wallet = this.getWallet(barracks.ownerId);
@@ -2978,12 +3068,19 @@ export class SimWorld {
     if (!inv || !wallet || wallet.gold < goldCost) {
       return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
     }
-    const hasSword = (eb?.storage.get(RES.SWORD) ?? 0) >= 1 || inv.get(RES.SWORD) >= 1;
-    if (!hasSword) {
-      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
-    }
-    if (isMusketeer && inv.get(RES.TOOLS) < 1) {
-      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+
+    if (isSiege) {
+      if (!isAi && (inv.get(RES.CANNON) < 2 || inv.get(RES.TOOLS) < 1)) {
+        return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+      }
+    } else {
+      const hasSword = (eb?.storage.get(RES.SWORD) ?? 0) >= 1 || inv.get(RES.SWORD) >= 1;
+      if (!isAi && !hasSword) {
+        return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+      }
+      if (!isAi && isMusketeer && inv.get(RES.TOOLS) < 1) {
+        return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+      }
     }
 
     const spawn = findNearestWalkableLandTile(
@@ -2996,25 +3093,51 @@ export class SimWorld {
     if (!spawn) return { ok: false, reason: 'BLOCKED' };
 
     wallet.gold -= goldCost;
-    if (!eb || eb.storage.remove(RES.SWORD, 1) <= 0) inv.consume(RES.SWORD, 1);
-    if (isMusketeer) inv.consume(RES.TOOLS, 1);
+    if (isSiege) {
+      if (!isAi) {
+        inv.consume(RES.CANNON, 2);
+        inv.consume(RES.TOOLS, 1);
+      }
+    } else {
+      if (!eb || eb.storage.remove(RES.SWORD, 1) <= 0) inv.consume(RES.SWORD, 1);
+      if (isMusketeer && !isAi) inv.consume(RES.TOOLS, 1);
+    }
 
     const id = this.nextGroundUnitId++;
     const num = id - 200_000 + 1;
-    const label = isMusketeer ? `Musketier #${num}` : `Schwertkämpfer #${num}`;
+    const prefix =
+      barracks.ownerId === FACTIONS.AI_OPPONENT
+        ? 'Vasco '
+        : barracks.ownerId === FACTIONS.AI_OPPONENT_2
+          ? 'Barbarossa '
+          : '';
+    const baseName = isSiege
+      ? `Belagerungskanone #${num}`
+      : isMusketeer
+        ? `Musketier #${num}`
+        : `Schwertkämpfer #${num}`;
+    const resolvedType = isSiege
+      ? UNITS.SIEGE_CANNON
+      : isMusketeer
+        ? UNITS.MUSKETEER
+        : UNITS.SWORDSMAN;
     const unit = new GroundUnitEntity(
       id,
-      label,
+      `${prefix}${baseName}`,
       spawn[0],
       spawn[1],
       barracks.ownerId,
-      isMusketeer ? UNITS.MUSKETEER : UNITS.SWORDSMAN,
+      resolvedType,
     );
     this.groundUnits.set(id, unit);
     this.syncActiveResources();
     this.refreshEconomyStats();
     if (barracks.ownerId === HUMAN_PLAYER_ID) {
-      const costText = isMusketeer ? '-350 G, -1 Schwert, -1 Werkz.' : '-300 G, -1 Schwert';
+      const costText = isSiege
+        ? '-500 G, -2 Kanonen, -1 Werkz.'
+        : isMusketeer
+          ? '-350 G, -1 Schwert, -1 Werkz.'
+          : '-300 G, -1 Schwert';
       this.diplomacy.pushEvent(this.loop.getTick(), `${unit.name} in der Kaserne rekrutiert (${costText})`);
     }
     return { ok: true, unit };
@@ -3126,8 +3249,15 @@ export class SimWorld {
 
   /** Embarks player soldiers near the ship (or on the adjacent island) onto the ship's troop deck. */
   embarkSoldiers(shipId: number): { ok: true; count: number } | { ok: false; reason: string } {
+    return this.embarkSoldiersForOwner(HUMAN_PLAYER_ID, shipId);
+  }
+
+  embarkSoldiersForOwner(
+    ownerId: number,
+    shipId: number,
+  ): { ok: true; count: number } | { ok: false; reason: string } {
     const ship = this.ships.get(shipId);
-    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+    if (!ship || ship.ownerId !== ownerId) {
       return { ok: false, reason: 'Schiff nicht gefunden.' };
     }
     if (ship.troopCapacity <= 0) {
@@ -3145,7 +3275,7 @@ export class SimWorld {
 
     const eligible: Array<{ unit: GroundUnitEntity; dist: number }> = [];
     for (const u of this.groundUnits.values()) {
-      if (u.ownerId !== HUMAN_PLAYER_ID) continue;
+      if (u.ownerId !== ownerId) continue;
       const dist = Math.hypot(u.x - ship.x, u.y - ship.y);
       const uIsland = this.grid.getIslandId(Math.round(u.x), Math.round(u.y));
       if (dist <= 10 || (nearIslandId >= 0 && uIsland === nearIslandId)) {
@@ -3174,19 +3304,28 @@ export class SimWorld {
       this.groundUnits.delete(u.id);
     }
 
-    this.pendingSoundCues.push({ key: 'ships_bell', x: ship.x, y: ship.y });
-    this.diplomacy.pushEvent(
-      this.loop.getTick(),
-      `⛵ ${toBoard.length} Soldaten auf ${ship.name} eingeschifft (${ship.embarkedSoldiers.length}/${ship.troopCapacity}).`,
-      { kind: 'info', x: Math.round(ship.x), y: Math.round(ship.y) },
-    );
+    if (ownerId === HUMAN_PLAYER_ID) {
+      this.pendingSoundCues.push({ key: 'ships_bell', x: ship.x, y: ship.y });
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `⛵ ${toBoard.length} Soldaten auf ${ship.name} eingeschifft (${ship.embarkedSoldiers.length}/${ship.troopCapacity}).`,
+        { kind: 'info', x: Math.round(ship.x), y: Math.round(ship.y) },
+      );
+    }
     return { ok: true, count: toBoard.length };
   }
 
   /** Disembarks all embarked soldiers onto walkable beach/land tiles next to the ship. */
   disembarkSoldiers(shipId: number): { ok: true; count: number } | { ok: false; reason: string } {
+    return this.disembarkSoldiersForOwner(HUMAN_PLAYER_ID, shipId);
+  }
+
+  disembarkSoldiersForOwner(
+    ownerId: number,
+    shipId: number,
+  ): { ok: true; count: number } | { ok: false; reason: string } {
     const ship = this.ships.get(shipId);
-    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+    if (!ship || ship.ownerId !== ownerId) {
       return { ok: false, reason: 'Schiff nicht gefunden.' };
     }
     if (ship.embarkedSoldiers.length === 0) {
@@ -3225,12 +3364,21 @@ export class SimWorld {
     }
     ship.embarkedSoldiers.length = 0;
 
-    this.pendingSoundCues.push({ key: 'click', x: anchor[0], y: anchor[1] });
-    this.diplomacy.pushEvent(
-      this.loop.getTick(),
-      `⚔ ${landedCount} Soldaten von ${ship.name} an Land gegangen!`,
-      { kind: 'success', x: anchor[0], y: anchor[1] },
-    );
+    if (ownerId === HUMAN_PLAYER_ID) {
+      this.pendingSoundCues.push({ key: 'click', x: anchor[0], y: anchor[1] });
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `⚔ ${landedCount} Soldaten von ${ship.name} an Land gegangen!`,
+        { kind: 'success', x: anchor[0], y: anchor[1] },
+      );
+    } else {
+      const fname = this.getFactionDisplayName(ownerId);
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `🚨 Landung! ${fname} landet ${landedCount} Soldaten an der Küste an!`,
+        { kind: 'danger', x: anchor[0], y: anchor[1] },
+      );
+    }
     return { ok: true, count: landedCount };
   }
 
@@ -3281,12 +3429,25 @@ export class SimWorld {
     if (!builder || builder.buildingId !== BUILDINGS.BOAT_BUILDER) {
       return { ok: false, reason: 'NO_BOAT_BUILDER' };
     }
+    const isLineShip = unitTypeId === UNITS.SHIP_OF_THE_LINE;
     const isFrigate = unitTypeId === UNITS.FRIGATE;
-    const costs = isFrigate
+    if (
+      isLineShip &&
+      builder.ownerId === HUMAN_PLAYER_ID &&
+      this.enforceTierUnlocks &&
+      this.unlockedTier < TIER.CITIZENS
+    ) {
+      return { ok: false, reason: 'TIER_LOCKED' };
+    }
+    const costs = isLineShip
       ? isAiFaction(builder.ownerId)
-        ? AI_FRIGATE_BUILD_COSTS
-        : FRIGATE_BUILD_COSTS
-      : SHIP_BUILD_COSTS;
+        ? AI_SHIP_OF_THE_LINE_BUILD_COSTS
+        : SHIP_OF_THE_LINE_BUILD_COSTS
+      : isFrigate
+        ? isAiFaction(builder.ownerId)
+          ? AI_FRIGATE_BUILD_COSTS
+          : FRIGATE_BUILD_COSTS
+        : SHIP_BUILD_COSTS;
     const islandId = this.getBuildingIsland(builder);
     const inv = this.settlements.get(islandId);
     if (!inv || !hasResourcesForCosts(inv.toSnapshot(), costs)) {
@@ -3306,14 +3467,23 @@ export class SimWorld {
         : builder.ownerId === FACTIONS.AI_OPPONENT_2
           ? 'Barbarossa '
           : '';
-    const label = `${prefix}${isFrigate ? `Fregatte #${num}` : `Huker #${num}`}`;
+    const baseName = isLineShip
+      ? `Linienschiff #${num}`
+      : isFrigate
+        ? `Fregatte #${num}`
+        : `Huker #${num}`;
+    const resolvedType = isLineShip
+      ? UNITS.SHIP_OF_THE_LINE
+      : isFrigate
+        ? UNITS.FRIGATE
+        : UNITS.HUKER_SHIP;
     const ship = new ShipEntity(
       shipId,
-      label,
+      `${prefix}${baseName}`,
       dock[0],
       dock[1],
       builder.ownerId,
-      isFrigate ? UNITS.FRIGATE : UNITS.HUKER_SHIP,
+      resolvedType,
     );
     this.ships.set(shipId, ship);
     this.syncActiveResources();
@@ -3815,6 +3985,173 @@ export class SimWorld {
     this.syncActiveResources();
     this.refreshEconomyStats();
     return { ok: true, diff };
+  }
+
+  moveBuilding(
+    buildingInstanceId: number,
+    targetX: number,
+    targetY: number,
+    requestedRotation: number,
+  ): { ok: true; diff: MutationDiff; message: string } | { ok: false; reason: string } {
+    const inst = this.buildings.get(buildingInstanceId);
+    if (!inst) return { ok: false, reason: 'Gebäude nicht gefunden.' };
+    if (inst.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Nur eigene Gebäude können verschoben werden.' };
+    }
+    if (inst.underConstruction) {
+      return { ok: false, reason: 'Gebäude im Bau können nicht verschoben werden.' };
+    }
+    const existingEb = this.econBuildings.get(inst.id);
+    if (existingEb?.onFire) {
+      return { ok: false, reason: 'Brennende Gebäude können nicht verschoben werden.' };
+    }
+    if (
+      inst.buildingId === BUILDINGS.WAREHOUSE ||
+      inst.buildingId === BUILDINGS.CLAY_PIT ||
+      inst.buildingId === BUILDINGS.MINE ||
+      inst.buildingId === BUILDINGS.STONE_PIT ||
+      inst.buildingId === BUILDINGS.TREE ||
+      inst.buildingId === BUILDINGS.MOUNTAIN ||
+      inst.buildingId === BUILDINGS.CLAY_DEPOSIT ||
+      inst.buildingId === BUILDINGS.STONE_DEPOSIT ||
+      inst.buildingId === BUILDINGS.SETTLER_RUIN
+    ) {
+      return { ok: false, reason: 'Kontor und Rohstoffminen sind fest verankert.' };
+    }
+
+    const isRoad = inst.buildingId === BUILDINGS.TRAIL || inst.buildingId === BUILDINGS.GRAVEL_PATH;
+    const isFreeMove =
+      isRoad ||
+      inst.buildingId === BUILDINGS.BARRIER ||
+      inst.buildingId === BUILDINGS.PASTURE ||
+      inst.buildingId === BUILDINGS.POTATO_FIELD ||
+      inst.buildingId === BUILDINGS.SUGARCANE_FIELD ||
+      inst.buildingId === BUILDINGS.TOBACCO_FIELD ||
+      inst.buildingId === BUILDINGS.CATTLE_RUN ||
+      inst.buildingId === BUILDINGS.HERBARY ||
+      inst.buildingId === BUILDINGS.SPICE_FIELD ||
+      inst.buildingId === BUILDINGS.CORN_FIELD ||
+      inst.buildingId === BUILDINGS.HOP_FIELD ||
+      inst.buildingId === BUILDINGS.VINEYARD ||
+      inst.buildingId === BUILDINGS.COCOA_FIELD ||
+      inst.buildingId === BUILDINGS.ALVEARIES;
+    const fee = isFreeMove ? 0 : 25;
+    if (this.wallet.gold < fee) {
+      return { ok: false, reason: `Nicht genug Gold zum Verschieben (${fee} G benötigt).` };
+    }
+
+    const oldX = inst.x;
+    const oldY = inst.y;
+    const oldSizeX = inst.sizeX;
+    const oldSizeY = inst.sizeY;
+    const oldIslandId = this.getBuildingIsland(inst);
+    const oldRoadTier =
+      inst.buildingId === BUILDINGS.GRAVEL_PATH ? 2 : inst.buildingId === BUILDINGS.TRAIL ? 1 : 0;
+
+    if (oldX === targetX && oldY === targetY && inst.rotation === requestedRotation) {
+      return { ok: false, reason: 'Gebäude steht bereits an dieser Stelle.' };
+    }
+
+    // Temporarily vacate old footprint so overlapping moves validate cleanly
+    this.grid.setBuildingFootprint(oldX, oldY, oldSizeX, oldSizeY, 0, false);
+
+    const settlementInv = oldIslandId >= 0 ? this.settlements.get(oldIslandId) : undefined;
+    const resSnapshot = settlementInv ? settlementInv.toSnapshot() : { [RES.GOLD]: this.wallet.gold };
+    const check = validateBuildingPlacement(
+      this.grid,
+      this.gameData,
+      this.buildings,
+      resSnapshot,
+      this.settledIslands,
+      HUMAN_PLAYER_ID,
+      inst.buildingId,
+      targetX,
+      targetY,
+      requestedRotation,
+      true,
+      undefined,
+      this.enforceFertilities ? this.islandFertilities : undefined,
+    );
+
+    if (!check.valid || check.islandId !== oldIslandId) {
+      // Restore original footprint immediately
+      this.grid.setBuildingFootprint(oldX, oldY, oldSizeX, oldSizeY, inst.id, oldRoadTier);
+      if (check.valid && check.islandId !== oldIslandId) {
+        return { ok: false, reason: 'Gebäude können nur auf derselben Insel verschoben werden.' };
+      }
+      return { ok: false, reason: 'Zielplatz ist blockiert oder ungeeignet.' };
+    }
+
+    if (fee > 0) {
+      this.wallet.gold = Math.max(0, this.wallet.gold - fee);
+      for (const [islandId, inv] of this.settlements) {
+        if ((this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID) === HUMAN_PLAYER_ID) {
+          inv.resources[RES.GOLD] = this.wallet.gold;
+        }
+      }
+    }
+
+    const diff: MutationDiff = { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] };
+    for (const tearId of check.tearIds) {
+      if (tearId !== inst.id) this.removeBuildingInternal(tearId, diff);
+    }
+
+    const moved: BuildingInstanceData = {
+      ...inst,
+      x: targetX,
+      y: targetY,
+      sizeX: check.sizeX,
+      sizeY: check.sizeY,
+      rotation: check.rotation,
+    };
+    this.buildings.set(moved.id, moved);
+    if (existingEb) {
+      this.econBuildings.set(moved.id, { ...existingEb, instance: moved });
+    }
+    this.grid.setBuildingFootprint(moved.x, moved.y, moved.sizeX, moved.sizeY, moved.id, oldRoadTier);
+
+    if (isRoad) {
+      moved.action = computeRoadAction(moved.x, moved.y, (tx, ty) => this.grid.isRoad(tx, ty));
+      this.updateNeighborRoads(oldX, oldY, moved.id, diff);
+      this.updateNeighborRoads(moved.x, moved.y, moved.id, diff);
+    }
+
+    const def = this.gameData.buildings[moved.buildingId];
+    if (!isRoad && def) {
+      this.collectors.onBuildingRemoved(moved.id);
+      this.collectors.onBuildingAdded(moved, def);
+      if (
+        def.radius > 0 &&
+        (moved.buildingId === BUILDINGS.STORAGE ||
+          moved.buildingId === BUILDINGS.MAIN_SQUARE ||
+          moved.buildingId === BUILDINGS.LOOKOUT ||
+          moved.buildingId === BUILDINGS.SIGNAL_FIRE)
+      ) {
+        this.claimSettlementRadius(
+          moved.x,
+          moved.y,
+          moved.sizeX,
+          moved.sizeY,
+          def.radius,
+          oldIslandId,
+          HUMAN_PLAYER_ID,
+          diff,
+        );
+      }
+    }
+
+    this.revealBuildingVision(moved);
+    diff.updatedBuildings.push({ ...moved });
+    this.pendingSoundCues.push({ key: 'build', x: moved.x, y: moved.y });
+    this.syncActiveResources();
+    this.refreshEconomyStats();
+
+    const label = getGermanBuildingName(moved.buildingId, this.gameData, moved.level);
+    return {
+      ok: true,
+      diff,
+      message: fee > 0 ? `✥ ${label} verschoben (-${fee} G)` : `✥ ${label} verschoben`,
+    };
   }
 
   private spawnStarterShip(mapData: MapData): void {

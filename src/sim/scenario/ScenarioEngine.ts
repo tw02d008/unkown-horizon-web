@@ -1,4 +1,4 @@
-import { FACTIONS } from '../../shared/constants';
+import { BUILDINGS, FACTIONS } from '../../shared/constants';
 import type {
   BuildingInstanceData,
   EconomyStats,
@@ -21,6 +21,8 @@ export interface ScenarioEvalContext {
   settlements: ReadonlyMap<number, SettlementInventory>;
   settlementOwners: ReadonlyMap<number, number>;
   stats: EconomyStats;
+  piratesSunk?: number;
+  gold?: number;
 }
 
 /**
@@ -221,6 +223,22 @@ export class ScenarioEngine {
 
       case 'player_balance_greater':
         return ctx.stats.netBalancePerMin > Number(args[0] ?? 0);
+
+      case 'pirates_sunk_greater':
+        return (ctx.piratesSunk ?? 0) > Number(args[0] ?? 0);
+
+      case 'gold_greater':
+        return (ctx.gold ?? 0) > Number(args[0] ?? 0);
+
+      case 'monument_level_greater': {
+        const minLevel = Number(args[0] ?? 0);
+        for (const b of ctx.buildings.values()) {
+          if (b.ownerId === FACTIONS.PLAYER && b.buildingId === BUILDINGS.MONUMENT && b.level > minLevel) {
+            return true;
+          }
+        }
+        return false;
+      }
 
       case 'var_gt':
         return (this.vars[String(args[0] ?? '')] ?? 0) > Number(args[1] ?? 0);

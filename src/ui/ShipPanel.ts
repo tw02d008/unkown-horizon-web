@@ -111,6 +111,7 @@ export class ShipPanel {
   private readonly repairShipBtn = document.getElementById('btn-repair-ship') as HTMLButtonElement | null;
   private readonly buildShipBtn = document.getElementById('btn-build-ship') as HTMLButtonElement | null;
   private readonly buildFrigateBtn = document.getElementById('btn-build-frigate') as HTMLButtonElement | null;
+  private readonly buildLineShipBtn = document.getElementById('btn-build-line-ship') as HTMLButtonElement | null;
   private readonly stopASel = document.getElementById('trade-stop-a') as HTMLSelectElement | null;
   private readonly stopBSel = document.getElementById('trade-stop-b') as HTMLSelectElement | null;
   private readonly resSel = document.getElementById('trade-res') as HTMLSelectElement | null;
@@ -306,6 +307,9 @@ export class ShipPanel {
     if (this.buildFrigateBtn) {
       this.buildFrigateBtn.onclick = () => this.callbacks?.onBuildShip(UNITS.FRIGATE);
     }
+    if (this.buildLineShipBtn) {
+      this.buildLineShipBtn.onclick = () => this.callbacks?.onBuildShip(UNITS.SHIP_OF_THE_LINE);
+    }
 
     if (this.repairShipBtn) {
       this.repairShipBtn.onclick = () => {
@@ -484,6 +488,9 @@ export class ShipPanel {
     if (this.buildFrigateBtn) {
       this.buildFrigateBtn.style.display = hasBoatBuilder ? 'block' : 'none';
     }
+    if (this.buildLineShipBtn) {
+      this.buildLineShipBtn.style.display = hasBoatBuilder ? 'block' : 'none';
+    }
 
     if (this.routeBox) {
       this.routeBox.style.display = routeCandidates.length >= 2 ? 'flex' : 'none';
@@ -568,7 +575,8 @@ export class ShipPanel {
     }
 
     if (this.commandBtn) this.commandBtn.style.display = 'block';
-    const isFrigate = ship.unitTypeId === UNITS.FRIGATE;
+    const isLineShip = ship.unitTypeId === UNITS.SHIP_OF_THE_LINE;
+    const isFrigate = ship.unitTypeId === UNITS.FRIGATE || isLineShip;
     if (this.escortPatrolRow) {
       this.escortPatrolRow.style.display = isFrigate ? 'flex' : 'none';
     }
@@ -580,7 +588,7 @@ export class ShipPanel {
         this.escortBtn.textContent = `🛡 Eskorte aus`;
         this.escortBtn.title = `Beendet Eskorte von ${escorted.name}`;
       } else {
-        const pref = others.find((s) => s.unitTypeId !== UNITS.FRIGATE) ?? others[0];
+        const pref = others.find((s) => s.unitTypeId !== UNITS.FRIGATE && s.unitTypeId !== UNITS.SHIP_OF_THE_LINE) ?? others[0];
         this.escortBtn.disabled = !pref;
         this.escortBtn.textContent = pref ? `🛡 Eskorte` : '🛡 Kein Ziel';
         this.escortBtn.title = pref ? `Eskortiert ${pref.name}` : 'Kein zweites Schiff vorhanden';
@@ -591,7 +599,7 @@ export class ShipPanel {
     }
 
     if (this.shipHpEl) {
-      const kindLabel = isFrigate ? 'Kriegsschiff' : 'Handelsschiff';
+      const kindLabel = isLineShip ? 'Linienschiff' : isFrigate ? 'Kriegsschiff' : 'Handelsschiff';
       this.shipHpEl.textContent = `${kindLabel} · TP: ${ship.hp} / ${ship.maxHp}`;
     }
 

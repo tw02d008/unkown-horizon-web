@@ -335,7 +335,8 @@ function isShipUnitType(unitTypeId: number): boolean {
     unitTypeId === UNITS.PIRATE_SHIP ||
     unitTypeId === UNITS.TRADER_SHIP ||
     unitTypeId === UNITS.USABLE_FISHER_BOAT ||
-    unitTypeId === UNITS.FRIGATE
+    unitTypeId === UNITS.FRIGATE ||
+    unitTypeId === UNITS.SHIP_OF_THE_LINE
   );
 }
 
@@ -483,7 +484,8 @@ export class MapRenderer {
       rec.sprite.position.set(this.tempScreen.x, this.tempScreen.y + heaveY);
 
       if (isShip) {
-        const swellScale = 1 + Math.sin(elapsedMs * 0.0021 + slot.id * 2.3) * 0.008;
+        const baseScale = slot.unitTypeId === UNITS.SHIP_OF_THE_LINE ? 1.16 : 1.0;
+        const swellScale = baseScale * (1 + Math.sin(elapsedMs * 0.0021 + slot.id * 2.3) * 0.008);
         const turnCompress = 1 - Math.abs(slot.turnTilt) * 0.02;
         rec.sprite.rotation = slot.turnTilt * 0.045;
         rec.sprite.scale.set(swellScale * turnCompress, swellScale);
@@ -510,7 +512,14 @@ export class MapRenderer {
       if (tex) {
         rec.sprite.texture = tex;
         rec.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
-        rec.sprite.tint = slot.unitTypeId === UNITS.MUSKETEER ? 0x93c5fd : 0xffffff;
+        rec.sprite.tint =
+          slot.unitTypeId === UNITS.MUSKETEER
+            ? 0x93c5fd
+            : slot.unitTypeId === UNITS.SIEGE_CANNON
+              ? 0xfdba74
+              : slot.unitTypeId === UNITS.SHIP_OF_THE_LINE
+                ? 0xfde68a
+                : 0xffffff;
         rec.sprite.visible = true;
       } else {
         rec.sprite.visible = false;

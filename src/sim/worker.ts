@@ -190,6 +190,17 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       else post({ type: 'BUILD_REJECTED', buildingId: msg.buildingId, reason: res.reason });
       break;
     }
+    case 'MOVE_BUILDING': {
+      if (!world) return;
+      const res = world.moveBuilding(msg.buildingInstanceId, msg.targetX, msg.targetY, msg.rotation);
+      if (res.ok) {
+        emitDiff(world, res.diff);
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
     case 'PLACE_ROAD_LINE': {
       if (!world) return;
       const roadBid = msg.roadBuildingId ?? 15;

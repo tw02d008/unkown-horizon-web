@@ -11,6 +11,7 @@ import type { GameData } from '../shared/types';
 export type ActiveTool =
   | { kind: 'none' }
   | { kind: 'build'; buildingId: number }
+  | { kind: 'move' }
   | { kind: 'demolish' }
   | { kind: 'eyedropper' }
   | { kind: 'pathTest' };
@@ -19,6 +20,8 @@ export interface BuildMenuCallbacks {
   onSelectTool: (tool: ActiveTool) => void;
   onRotateBuilding: () => void;
   onLockedBuildingClick?: (buildingId: number, requiredTier: number) => void;
+  onToggleBlueprintMode?: (enabled: boolean) => void;
+  onBuildAllBlueprints?: () => void;
 }
 
 interface ToolButtonDef {
@@ -134,6 +137,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
     label: 'Werkzeuge',
     requiredTier: TIER.SAILORS,
     items: [
+      { id: 'tool-move', label: '✥ Verschieben', costHint: 'Versetzen (25 G)', tool: { kind: 'move' } },
       { id: 'tool-eyedropper', label: '📋 Pipette', costHint: 'Kopieren (C)', tool: { kind: 'eyedropper' } },
       { id: 'tool-demolish', label: 'Abriss', costHint: 'Entfernen', tool: { kind: 'demolish' } },
       { id: 'tool-path-test', label: 'A*-Pfadtest', costHint: '2 Wegpunkte', tool: { kind: 'pathTest' } },
@@ -157,6 +161,10 @@ export class BuildMenu {
   private readonly reopenBtn = document.getElementById('btn-build-reopen') as HTMLButtonElement | null;
   private readonly buttons = new Map<string, HTMLButtonElement>();
   private readonly tabButtons = new Map<string, HTMLButtonElement>();
+  private blueprintBtn: HTMLButtonElement | null = null;
+  private buildBlueprintsBtn: HTMLButtonElement | null = null;
+  private blueprintMode = false;
+  private blueprintCount = 0;
   private itemsRow: HTMLDivElement | null = null;
   private activeTabId = 'sailors';
   private activeTool: ActiveTool = { kind: 'none' };
@@ -198,6 +206,29 @@ export class BuildMenu {
     const tabsPin = document.createElement('div');
     tabsPin.className = 'build-tabs-pin';
 
+    const bpBtn = document.createElement('button');
+    bpBtn.id = 'tool-blueprint';
+    bpBtn.type = 'button';
+    bpBtn.className = 'build-tab-btn';
+    bpBtn.textContent = '📐';
+    bpBtn.title = 'Blaupausen-Modus: Kostenlos vorplanen, später per Klick bauen';
+    bpBtn.onclick = () => {
+      this.setBlueprintMode(!this.blueprintMode);
+      this.callbacks?.onToggleBlueprintMode?.(this.blueprintMode);
+    };
+    this.blueprintBtn = bpBtn;
+    tabsPin.appendChild(bpBtn);
+
+    const buildBpBtn = document.createElement('button');
+    buildBpBtn.id = 'tool-build-blueprints';
+    buildBpBtn.type = 'button';
+    buildBpBtn.className = 'build-tab-btn';
+    buildBpBtn.style.display = 'none';
+    buildBpBtn.title = 'Alle platzierten Blaupausen jetzt bauen';
+    buildBpBtn.onclick = () => this.callbacks?.onBuildAllBlueprints?.();
+    this.buildBlueprintsBtn = buildBpBtn;
+    tabsPin.appendChild(buildBpBtn);
+
     const rotBtn = document.createElement('button');
     rotBtn.id = 'tool-rotate';
     rotBtn.type = 'button';
@@ -222,8 +253,34 @@ export class BuildMenu {
     this.itemsRow.className = 'build-items-row';
     this.root.append(tabsHeader, this.itemsRow);
     this.syncTabLockLabels();
+    this.syncBlueprintUi();
     this.renderTabItems();
     this.setVisible(this.visible);
+  }
+
+  isBlueprintMode(): boolean {
+    return this.blueprintMode;
+  }
+
+  setBlueprintMode(enabled: boolean): void {
+    this.blueprintMode = enabled;
+    this.syncBlueprintUi();
+  }
+
+  setBlueprintCount(count: number): void {
+    this.blueprintCount = Math.max(0, count);
+    this.syncBlueprintUi();
+  }
+
+  private syncBlueprintUi(): void {
+    if (this.blueprintBtn) {
+      this.blueprintBtn.classList.toggle('active', this.blueprintMode);
+      this.blueprintBtn.textContent = this.blueprintMode ? '📐 Plan' : '📐';
+    }
+    if (this.buildBlueprintsBtn) {
+      this.buildBlueprintsBtn.style.display = this.blueprintCount > 0 ? 'inline-flex' : 'none';
+      this.buildBlueprintsBtn.textContent = `🔨 ${this.blueprintCount}`;
+    }
   }
 
   setUnlockedTier(tier: number): void {

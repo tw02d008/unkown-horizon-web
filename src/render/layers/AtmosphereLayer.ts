@@ -44,6 +44,8 @@ const GLOW_BUILDING_IDS = new Set<number>([
   BUILDINGS.MAIN_SQUARE,
   BUILDINGS.WAREHOUSE,
   BUILDINGS.SIGNAL_FIRE,
+  BUILDINGS.MONUMENT,
+  BUILDINGS.RESIDENTIAL,
 ]);
 
 const HEAVY_SMOKE_IDS = new Set<number>([
@@ -134,21 +136,96 @@ function createWarmGlowTexture(): Texture {
   return Texture.from(canvas);
 }
 
+export type WeatherMoodMode = 'auto' | 'day' | 'sunset' | 'dusk' | 'rain' | 'storm';
+export type EffectiveWeatherMood = 'day' | 'sunset' | 'dusk' | 'rain' | 'storm';
+
+const WEATHER_LABELS_DE: Record<WeatherMoodMode, string> = {
+  auto: '🔄 Auto',
+  day: '☀ Tag',
+  sunset: '🌅 Abendgold',
+  dusk: '🌙 Dämmerung',
+  rain: '🌧 Regen',
+  storm: '⛈ Sturm',
+};
+
+const MOOD_MATRICES: Record<EffectiveWeatherMood, number[]> = {
+  day: [
+    1.045, 0.015, -0.01, 0, 0.012,
+    0.008, 1.025, 0.005, 0, 0.008,
+    -0.015, 0.01, 0.975, 0, 0.0,
+    0, 0, 0, 1, 0,
+  ],
+  sunset: [
+    1.16, 0.06, -0.02, 0, 0.045,
+    0.03, 0.95, 0.0, 0, 0.012,
+    -0.02, 0.0, 0.78, 0, -0.02,
+    0, 0, 0, 1, 0,
+  ],
+  dusk: [
+    0.72, 0.02, 0.06, 0, -0.03,
+    0.02, 0.78, 0.08, 0, -0.02,
+    0.04, 0.08, 0.98, 0, 0.03,
+    0, 0, 0, 1, 0,
+  ],
+  rain: [
+    0.86, 0.03, 0.05, 0, -0.015,
+    0.03, 0.90, 0.05, 0, -0.01,
+    0.04, 0.06, 0.96, 0, 0.01,
+    0, 0, 0, 1, 0,
+  ],
+  storm: [
+    0.76, 0.02, 0.06, 0, -0.03,
+    0.02, 0.80, 0.07, 0, -0.025,
+    0.04, 0.06, 0.92, 0, 0.015,
+    0, 0, 0, 1, 0,
+  ],
+};
+
+function createRainDropTexture(): Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 6;
+  canvas.height = 36;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, 36);
+    grad.addColorStop(0, 'rgba(186, 230, 253, 0)');
+    grad.addColorStop(0.5, 'rgba(186, 230, 253, 0.58)');
+    grad.addColorStop(1, 'rgba(224, 242, 254, 0.12)');
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(4, 0);
+    ctx.lineTo(1, 36);
+    ctx.stroke();
+  }
+  return Texture.from(canvas);
+}
+
+interface RainDropRecord {
+  readonly sprite: Sprite;
+  phaseX: number;
+  phaseY: number;
+  speed: number;
+}
+
 /**
- * Manages drifting cloud shadows, warm sunlit daylight color grading,
- * glowing halos around fires/forges/lanterns, and animated chimney smoke wisps.
+ * Manages drifting cloud shadows, dynamic time-of-day & weather color grading,
+ * rain streaks & storm lightning, glowing halos around fires/forges/lanterns, and chimney smoke.
  */
 export class AtmosphereLayer {
   private readonly rootContainer: Container;
   private readonly cloudContainer = new Container({ label: 'layer-clouds' });
   private readonly smokeContainer = new Container({ label: 'layer-smoke' });
   private readonly glowContainer = new Container({ label: 'layer-glow' });
+  private readonly rainContainer = new Container({ label: 'layer-rain' });
   private readonly cloudTexture: Texture;
   private readonly smokeTexture: Texture;
   private readonly glowTexture: Texture;
+  private readonly rainTexture: Texture;
   private readonly clouds: CloudRecord[] = [];
   private readonly smokePool: SmokePuffRecord[] = [];
   private readonly glowPool: GlowRecord[] = [];
+  private readonly rainDrops: RainDropRecord[] = [];
   private readonly gradingFilter: ColorMatrixFilter;
   private readonly glowBlurFilter: BlurFilter;
   private readonly tempPt: IsoPoint = { x: 0, y: 0 };
@@ -156,6 +233,9 @@ export class AtmosphereLayer {
   private activeGlowCount = 0;
   private activeSmokeCount = 0;
   private quality: GraphicsQuality = 'high';
+  private weatherMode: WeatherMoodMode = 'auto';
+  private effectiveMood: EffectiveWeatherMood = 'day';
+  private readonly currentMatrix: number[] = [...MOOD_MATRICES.day];
   private worldMinX = -2048;
   private worldMaxX = 2048;
   private worldMinY = -1024;
@@ -164,19 +244,20 @@ export class AtmosphereLayer {
 
   constructor(rootContainer: Container, particleContainer: Container) {
     this.rootContainer = rootContainer;
-    particleContainer.addChild(this.cloudContainer, this.smokeContainer, this.glowContainer);
+    particleContainer.addChild(
+      this.cloudContainer,
+      this.smokeContainer,
+      this.glowContainer,
+      this.rainContainer,
+    );
 
     this.cloudTexture = createCloudShadowTexture();
     this.smokeTexture = createSmokePuffTexture();
     this.glowTexture = createWarmGlowTexture();
+    this.rainTexture = createRainDropTexture();
 
     this.gradingFilter = new ColorMatrixFilter();
-    this.gradingFilter.matrix = [
-      1.045, 0.015, -0.01, 0, 0.012,
-      0.008, 1.025, 0.005, 0, 0.008,
-      -0.015, 0.01, 0.975, 0, 0.0,
-      0, 0, 0, 1, 0,
-    ];
+    this.gradingFilter.matrix = [...this.currentMatrix] as typeof this.gradingFilter.matrix;
     this.glowBlurFilter = new BlurFilter({ strength: 3.5, quality: 1 });
     this.rootContainer.filters = [this.gradingFilter];
     this.glowContainer.filters = [this.glowBlurFilter];
@@ -199,7 +280,46 @@ export class AtmosphereLayer {
       });
     }
 
+    // Pre-allocate 64 rain streaks (only visible in rain/storm)
+    for (let i = 0; i < 64; i++) {
+      const sprite = new Sprite(this.rainTexture);
+      sprite.anchor.set(0.5);
+      sprite.alpha = 0.45;
+      sprite.scale.set(1.2 * ASSET_SCALE, (1.4 + (i % 3) * 0.35) * ASSET_SCALE);
+      this.rainContainer.addChild(sprite);
+      this.rainDrops.push({
+        sprite,
+        phaseX: ((i * 0.6180339) % 1),
+        phaseY: ((i * 0.381966) % 1),
+        speed: 0.75 + (i % 4) * 0.18,
+      });
+    }
+    this.rainContainer.visible = false;
+
     this.applyQuality();
+  }
+
+  setWeatherMode(mode: WeatherMoodMode): void {
+    this.weatherMode = mode;
+    if (mode !== 'auto') {
+      this.effectiveMood = mode;
+    }
+    this.applyQuality();
+  }
+
+  getWeatherMode(): WeatherMoodMode {
+    return this.weatherMode;
+  }
+
+  getEffectiveMood(): EffectiveWeatherMood {
+    return this.effectiveMood;
+  }
+
+  getWeatherLabelDe(): string {
+    if (this.weatherMode === 'auto') {
+      return `🔄 ${WEATHER_LABELS_DE[this.effectiveMood]}`;
+    }
+    return WEATHER_LABELS_DE[this.weatherMode];
   }
 
   setQuality(quality: GraphicsQuality): void {
@@ -217,14 +337,15 @@ export class AtmosphereLayer {
       this.cloudContainer.visible = false;
       this.smokeContainer.visible = false;
       this.glowContainer.visible = false;
+      this.rainContainer.visible = false;
       this.glowBlurFilter.enabled = false;
-      this.gradingFilter.enabled = false;
+      this.gradingFilter.enabled = this.weatherMode !== 'day' && this.weatherMode !== 'auto';
     } else if (this.quality === 'medium') {
       this.cloudContainer.visible = true;
       this.smokeContainer.visible = true;
       this.glowContainer.visible = true;
       this.glowBlurFilter.enabled = false;
-      this.gradingFilter.enabled = false;
+      this.gradingFilter.enabled = true;
     } else {
       this.cloudContainer.visible = true;
       this.smokeContainer.visible = true;
@@ -415,25 +536,76 @@ export class AtmosphereLayer {
     this.activeSmokeCount = smokeIdx;
   }
 
-  /** Zero-allocation per-frame cloud drift, chimney smoke rise, and light flicker animation. */
+  /** Zero-allocation per-frame cloud drift, weather/time-of-day grading, rain streaks, smoke, and light flicker. */
   update(elapsedMs: number): void {
-    if (this.quality === 'low') {
-      this.lastTickMs = elapsedMs;
-      return;
-    }
     const dtSec = this.lastTickMs > 0 ? Math.min(0.1, Math.max(0, (elapsedMs - this.lastTickMs) * 0.001)) : 0.016;
     this.lastTickMs = elapsedMs;
 
+    // Auto-cycle: gentle 8-minute cycle across Day -> Sunset -> Dusk -> Day -> Rain -> Day
+    if (this.weatherMode === 'auto') {
+      const cyclePos = ((elapsedMs * 0.001) % 480) / 480;
+      if (cyclePos < 0.44) this.effectiveMood = 'day';
+      else if (cyclePos < 0.56) this.effectiveMood = 'sunset';
+      else if (cyclePos < 0.70) this.effectiveMood = 'dusk';
+      else if (cyclePos < 0.84) this.effectiveMood = 'day';
+      else if (cyclePos < 0.94) this.effectiveMood = 'rain';
+      else this.effectiveMood = 'storm';
+    } else {
+      this.effectiveMood = this.weatherMode;
+    }
+
+    // Smoothly interpolate color grading matrix toward target mood
+    const targetMat = MOOD_MATRICES[this.effectiveMood];
+    const blend = Math.min(1, dtSec * 1.4);
+    let flashBoost = 0;
+    if (this.effectiveMood === 'storm') {
+      const flashWave = Math.sin(elapsedMs * 0.0017) * Math.sin(elapsedMs * 0.0073);
+      if (flashWave > 0.965) flashBoost = 0.22;
+    }
+    const fm = this.gradingFilter.matrix;
+    for (let i = 0; i < 20; i++) {
+      this.currentMatrix[i] =
+        (this.currentMatrix[i] ?? 0) + ((targetMat[i] ?? 0) - (this.currentMatrix[i] ?? 0)) * blend;
+      fm[i] = (this.currentMatrix[i] ?? 0) + (i === 4 || i === 9 || i === 14 ? flashBoost : 0);
+    }
+
+    if (this.quality === 'low') {
+      return;
+    }
+
     const spanX = Math.max(1024, this.worldMaxX - this.worldMinX);
     const spanY = Math.max(1024, this.worldMaxY - this.worldMinY);
+    const windMult = this.effectiveMood === 'storm' ? 2.4 : this.effectiveMood === 'rain' ? 1.6 : 1.0;
+    const cloudAlphaMult =
+      this.effectiveMood === 'storm' ? 1.8 : this.effectiveMood === 'rain' ? 1.4 : 1.0;
     for (let i = 0; i < this.clouds.length; i++) {
       const cl = this.clouds[i];
       if (!cl) continue;
-      cl.worldX += cl.speedX * dtSec;
-      cl.worldY += cl.speedY * dtSec;
+      cl.worldX += cl.speedX * windMult * dtSec;
+      cl.worldY += cl.speedY * windMult * dtSec;
       if (cl.worldX > this.worldMaxX) cl.worldX -= spanX;
       if (cl.worldY > this.worldMaxY) cl.worldY -= spanY;
       cl.sprite.position.set(cl.worldX, cl.worldY);
+      cl.sprite.alpha = Math.min(0.42, (0.14 + (i % 3) * 0.03) * cloudAlphaMult);
+    }
+
+    const showRain = this.effectiveMood === 'rain' || this.effectiveMood === 'storm';
+    this.rainContainer.visible = showRain;
+    if (showRain) {
+      const elapsedSec = elapsedMs * 0.001;
+      const rainSpeed = this.effectiveMood === 'storm' ? 1.55 : 1.0;
+      const rainAlpha = this.effectiveMood === 'storm' ? 0.56 : 0.36;
+      for (let i = 0; i < this.rainDrops.length; i++) {
+        const rd = this.rainDrops[i];
+        if (!rd) continue;
+        const ty = (rd.phaseY + elapsedSec * rd.speed * rainSpeed) % 1;
+        const tx = (rd.phaseX - ty * 0.08 + 1) % 1;
+        rd.sprite.position.set(
+          this.worldMinX + tx * spanX,
+          this.worldMinY + ty * spanY,
+        );
+        rd.sprite.alpha = rainAlpha;
+      }
     }
 
     const elapsedSec = elapsedMs * 0.001;
@@ -442,19 +614,25 @@ export class AtmosphereLayer {
       if (!s || !s.sprite.visible) continue;
       const t = (elapsedSec * s.speed + s.phaseOffset) % 1;
       const sway = Math.sin(t * Math.PI * 2 + s.phaseOffset * 6.28) * 3.5 * ASSET_SCALE;
-      s.sprite.position.set(s.baseX + s.driftX * t + sway, s.baseY - s.risePx * t);
+      s.sprite.position.set(s.baseX + s.driftX * t * windMult + sway, s.baseY - s.risePx * t);
       s.sprite.scale.set(s.baseScale * (0.45 + t * 1.05));
       s.sprite.alpha = Math.sin(t * Math.PI) * s.baseAlpha;
     }
 
+    const glowBoost =
+      this.effectiveMood === 'dusk'
+        ? 1.75
+        : this.effectiveMood === 'sunset' || this.effectiveMood === 'storm'
+          ? 1.35
+          : 1.0;
     for (let i = 0; i < this.activeGlowCount; i++) {
       const g = this.glowPool[i];
       if (!g || !g.sprite.visible) continue;
       const speed = g.isFire ? 0.0045 : 0.0022;
       const amp = g.isFire ? 0.13 : 0.06;
       const pulse = 1 + Math.sin(elapsedMs * speed + g.phase) * amp;
-      g.sprite.alpha = g.baseAlpha * pulse;
-      g.sprite.scale.set(g.baseScale * (0.95 + pulse * 0.05));
+      g.sprite.alpha = Math.min(0.95, g.baseAlpha * pulse * glowBoost);
+      g.sprite.scale.set(g.baseScale * (0.95 + pulse * 0.05) * (this.effectiveMood === 'dusk' ? 1.15 : 1));
     }
   }
 
@@ -464,6 +642,7 @@ export class AtmosphereLayer {
     this.cloudTexture.destroy(true);
     this.smokeTexture.destroy(true);
     this.glowTexture.destroy(true);
+    this.rainTexture.destroy(true);
     this.gradingFilter.destroy();
     this.glowBlurFilter.destroy();
   }

@@ -235,9 +235,63 @@ export function createMusketeerUnitDef(
 }
 
 /**
+ * Builds the `UNITS.SHIP_OF_THE_LINE` (`id = 1000025`, Linienschiff) heavy endgame warship.
+ */
+export function createShipOfTheLineUnitDef(
+  frigateDef?: UnitDef,
+  actionSetIndex?: ActionSetMap,
+): UnitDef {
+  const preferredSet =
+    actionSetIndex && actionSetIndex['as_frigate']
+      ? 'as_frigate'
+      : frigateDef?.actionsets[TIER.SAILORS]?.[0]?.setId || 'as_frigate';
+
+  return {
+    id: UNITS.SHIP_OF_THE_LINE,
+    key: 'ship_of_the_line',
+    name: 'Ship of the Line',
+    baseclass: frigateDef?.baseclass || 'units.ship.FightingShip',
+    radius: 9,
+    velocity: frigateDef?.velocity ?? 12,
+    health: 380,
+    storage: null,
+    actionsets: {
+      [TIER.SAILORS]: [{ setId: preferredSet, weight: DEFAULT_ACTION_SET_WEIGHT }],
+    },
+  };
+}
+
+/**
+ * Builds the `UNITS.SIEGE_CANNON` (`id = 1000026`, Belagerungskanone) heavy anti-wall/building artillery.
+ */
+export function createSiegeCannonUnitDef(
+  swordsmanDef?: UnitDef,
+  actionSetIndex?: ActionSetMap,
+): UnitDef {
+  const preferredSet =
+    actionSetIndex && actionSetIndex['as_groundunit0']
+      ? 'as_groundunit0'
+      : swordsmanDef?.actionsets[TIER.SAILORS]?.[0]?.setId || 'as_groundunit0';
+
+  return {
+    id: UNITS.SIEGE_CANNON,
+    key: 'siege_cannon',
+    name: 'Siege Cannon',
+    baseclass: swordsmanDef?.baseclass || 'units.fighting.GroundUnit',
+    radius: 7,
+    velocity: 7,
+    health: 110,
+    storage: null,
+    actionsets: {
+      [TIER.SAILORS]: [{ setId: preferredSet, weight: DEFAULT_ACTION_SET_WEIGHT }],
+    },
+  };
+}
+
+/**
  * Ensures synthetic building & unit definitions (`GRAVEL_PATH`, `FORESTER`, `MONUMENT`,
- * `BARRIER`, `FORESTER_COLLECTOR`, `MUSKETEER`) exist on a loaded `GameData` object,
- * even when reading an older cached `game-data.json`.
+ * `BARRIER`, `FORESTER_COLLECTOR`, `MUSKETEER`, `SHIP_OF_THE_LINE`, `SIEGE_CANNON`)
+ * exist on a loaded `GameData` object, even when reading an older cached `game-data.json`.
  */
 export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   const needsGravel = !gameData.buildings[BUILDINGS.GRAVEL_PATH];
@@ -246,6 +300,8 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   const needsBarrier = !gameData.buildings[BUILDINGS.BARRIER];
   const needsForesterUnit = !gameData.units[UNITS.FORESTER_COLLECTOR];
   const needsMusketeerUnit = !gameData.units[UNITS.MUSKETEER];
+  const needsShipOfLine = !gameData.units[UNITS.SHIP_OF_THE_LINE];
+  const needsSiegeCannon = !gameData.units[UNITS.SIEGE_CANNON];
 
   // Also ensure existing BARRIER definition uses affordable Pioneers wall costs & tier
   const existingBarrier = gameData.buildings[BUILDINGS.BARRIER];
@@ -260,7 +316,9 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
     !needsBarrier &&
     !patchBarrier &&
     !needsForesterUnit &&
-    !needsMusketeerUnit
+    !needsMusketeerUnit &&
+    !needsShipOfLine &&
+    !needsSiegeCannon
   ) {
     return gameData;
   }
@@ -296,7 +354,7 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   }
 
   const nextUnits: Record<number, UnitDef> =
-    needsForesterUnit || needsMusketeerUnit
+    needsForesterUnit || needsMusketeerUnit || needsShipOfLine || needsSiegeCannon
       ? { ...gameData.units }
       : gameData.units;
   if (needsForesterUnit) {
@@ -307,6 +365,18 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   }
   if (needsMusketeerUnit) {
     nextUnits[UNITS.MUSKETEER] = createMusketeerUnitDef(
+      gameData.units[UNITS.SWORDSMAN],
+      gameData.actionSetIndex,
+    );
+  }
+  if (needsShipOfLine) {
+    nextUnits[UNITS.SHIP_OF_THE_LINE] = createShipOfTheLineUnitDef(
+      gameData.units[UNITS.FRIGATE],
+      gameData.actionSetIndex,
+    );
+  }
+  if (needsSiegeCannon) {
+    nextUnits[UNITS.SIEGE_CANNON] = createSiegeCannonUnitDef(
       gameData.units[UNITS.SWORDSMAN],
       gameData.actionSetIndex,
     );

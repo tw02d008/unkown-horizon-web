@@ -18,6 +18,7 @@ interface WeaponProfile {
   cooldown: number;
 }
 
+const SHIP_OF_THE_LINE_WEAPON: WeaponProfile = { range: 9.0, damage: 40, cooldown: 22 };
 const FRIGATE_WEAPON: WeaponProfile = { range: 7.5, damage: 25, cooldown: 24 };
 const PIRATE_WEAPON: WeaponProfile = { range: 6.5, damage: 14, cooldown: 32 };
 const HUKER_WEAPON: WeaponProfile = { range: 5.0, damage: 6, cooldown: 44 };
@@ -26,6 +27,7 @@ const LOOKOUT_WEAPON: WeaponProfile = { range: 12.0, damage: 8, cooldown: 36 };
 const FLOTSAM_TTL_TICKS = 16 * 120;
 
 function getShipWeapon(unitTypeId: number): WeaponProfile | null {
+  if (unitTypeId === UNITS.SHIP_OF_THE_LINE) return SHIP_OF_THE_LINE_WEAPON;
   if (unitTypeId === UNITS.FRIGATE) return FRIGATE_WEAPON;
   if (unitTypeId === UNITS.PIRATE_SHIP) return PIRATE_WEAPON;
   if (unitTypeId === UNITS.HUKER_SHIP) return HUKER_WEAPON;
@@ -601,7 +603,8 @@ export class CombatManager {
         continue;
       }
 
-      const isRanged = unit.unitTypeId === UNITS.MUSKETEER;
+      const isRanged =
+        unit.unitTypeId === UNITS.MUSKETEER || unit.unitTypeId === UNITS.SIEGE_CANNON;
       const unitRange = unit.attackRange;
 
       // 1. Check enemy ground units in weapon range (melee or ranged musket)
@@ -677,7 +680,7 @@ export class CombatManager {
             unit.x,
             unit.y,
             targetBuilding,
-            Math.max(10, unit.attackDamage - 4),
+            unit.buildingDamage,
             true,
           );
           unit.attackCooldown = unit.attackCooldownTicks + 2;

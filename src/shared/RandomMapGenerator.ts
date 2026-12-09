@@ -349,6 +349,7 @@ export function generateRandomMap(config: RandomMapConfig): MapData {
       tileCount: info.tileCount,
     }));
 
+  const richness = config.richness ?? 'normal';
   return {
     id: `random-${seed}-${size}`,
     name: `Zufallsarchipel #${seed} (${preset.labelDe})`,
@@ -356,6 +357,7 @@ export function generateRandomMap(config: RandomMapConfig): MapData {
       generator: 'procedural',
       seed: String(seed),
       size,
+      resource_richness: richness,
     },
     bounds: {
       minX,

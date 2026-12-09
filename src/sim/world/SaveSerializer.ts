@@ -61,6 +61,7 @@ export interface SerializableWorldView {
   readonly enableTreeRegrowth?: boolean;
   readonly matchSettings?: import('../../shared/types').MatchSettings;
   readonly fogOfWar?: import('../../shared/fogOfWar').FogOfWarSnapshot;
+  readonly statsHistory?: readonly import('../../shared/types').StatsHistoryPoint[];
   readonly upkeepTickCounter?: number;
 }
 
@@ -200,6 +201,9 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
     ...(view.enableTreeRegrowth !== undefined ? { enableTreeRegrowth: view.enableTreeRegrowth } : {}),
     ...(view.matchSettings ? { matchSettings: { ...view.matchSettings } } : {}),
     ...(view.fogOfWar ? { fogOfWar: { enabled: view.fogOfWar.enabled, exploredCells: [...view.fogOfWar.exploredCells] } } : {}),
+    ...(view.statsHistory && view.statsHistory.length > 0
+      ? { statsHistory: view.statsHistory.map((p) => ({ ...p })) }
+      : {}),
     ...(view.upkeepTickCounter !== undefined ? { upkeepTickCounter: view.upkeepTickCounter } : {}),
   };
 }

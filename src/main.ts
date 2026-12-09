@@ -1,6 +1,11 @@
 import { Application } from 'pixi.js';
 import { AudioEngine } from './audio/AudioEngine';
-import { BUILDINGS, FACTIONS, TIER, type CameraRotation } from './shared/constants';
+import {
+  evaluateAchievements,
+  loadUnlockedAchievements,
+  saveUnlockedAchievements,
+} from './shared/achievements';
+import { BUILDINGS, FACTIONS, RES, TIER, UNITS, type CameraRotation } from './shared/constants';
 import { getGermanBuildingName, getGermanMapName } from './shared/deNames';
 import {
   isAtlasManifest,
@@ -11,11 +16,13 @@ import {
   isScenarioDef,
   isScenarioIndex,
 } from './shared/guards';
+import { BUILTIN_SCENARIO_ENTRIES, BUILTIN_SCENARIOS } from './shared/customScenarios';
 import { getBuildingRadiusInfo, getRequiredBuildingTier, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import { generateRandomMap } from './shared/RandomMapGenerator';
 import { ensureSyntheticBuildingDefs } from './shared/syntheticBuildings';
 import type {
   ActiveFireInfo,
+  BuildingInstanceData,
   DifficultyLevel,
   DiplomacyEntry,
   DiplomaticEvent,
@@ -45,6 +52,7 @@ import {
   detectAssetMemoryProfile,
   getCategoryLabelDe,
 } from './render/AssetLoader';
+import { BlueprintOverlay, type BlueprintPlan } from './render/BlueprintOverlay';
 import { BuildPreview, collectSameTypeRangeCircles } from './render/BuildPreview';
 import { CameraController } from './render/CameraController';
 import { MapRenderer } from './render/MapRenderer';
@@ -55,7 +63,7 @@ import { FogOfWarGrid } from './shared/fogOfWar';
 import { ViewSync } from './render/ViewSync';
 import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
-import { AtmosphereLayer } from './render/layers/AtmosphereLayer';
+import { AtmosphereLayer, type WeatherMoodMode } from './render/layers/AtmosphereLayer';
 import { WaterLayer } from './render/layers/WaterLayer';
 import { AdvisorBanner } from './ui/AdvisorBanner';
 import { BuildMenu, isPlayerBuildableId, type ActiveTool } from './ui/BuildMenu';
@@ -208,6 +216,7 @@ async function bootstrap(): Promise<void> {
   if (!isMapIndex(rawMapIndex)) throw new Error('Invalid maps/index.json');
   if (!isAudioManifest(rawAudioManifest)) throw new Error('Invalid audio/manifest.json');
   if (!isScenarioIndex(rawScenarioIndex)) throw new Error('Invalid scenarios/index.json');
+  const allScenarioIndex = [...BUILTIN_SCENARIO_ENTRIES, ...rawScenarioIndex];
   audio.setManifest(rawAudioManifest);
 
   loadingOverlay.setStage('data', 'done');
@@ -249,6 +258,8 @@ async function bootstrap(): Promise<void> {
   const statusBadgeOverlay = new StatusBadgeOverlay(layers.overlay);
   const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
+  const blueprintOverlay = new BlueprintOverlay(layers.overlay);
+  blueprintOverlay.setGameData(rawGameData);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
   const viewSync = new ViewSync();
   const worker = new Worker(new URL('./sim/worker.ts', import.meta.url), { type: 'module' });
@@ -262,6 +273,11 @@ async function bootstrap(): Promise<void> {
   let roadDragStart: IsoPoint | null = null;
   let pathTestStart: IsoPoint | null = null;
   let lastPathResult: Array<[number, number]> | null = null;
+  let blueprints: BlueprintPlan[] = [];
+  let nextBlueprintId = 1;
+  let movingBuildingId: number | null = null;
+  const unlockedAchievements = loadUnlockedAchievements();
+  statsPanel.setUnlockedAchievements(unlockedAchievements);
   let lastSimTick = 0;
   let lastZoomShown = -1;
   let buildingCount = 0;
@@ -817,6 +833,137 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  const syncBlueprints = (): void => {
+    blueprintOverlay.setPlans(blueprints);
+    buildMenu.setBlueprintCount(blueprints.length);
+  };
+
+  const clearBlueprints = (): void => {
+    if (blueprints.length === 0) return;
+    blueprints = [];
+    syncBlueprints();
+  };
+
+  const findBlueprintAt = (gx: number, gy: number): BlueprintPlan | undefined =>
+    blueprints.find((bp) => gx >= bp.x && gx < bp.x + bp.sizeX && gy >= bp.y && gy < bp.y + bp.sizeY);
+
+  const blueprintsOverlap = (x: number, y: number, sx: number, sy: number): boolean =>
+    blueprints.some((bp) => x < bp.x + bp.sizeX && x + sx > bp.x && y < bp.y + bp.sizeY && y + sy > bp.y);
+
+  const pruneFulfilledBlueprints = (added: readonly BuildingInstanceData[]): void => {
+    if (blueprints.length === 0 || added.length === 0) return;
+    const before = blueprints.length;
+    blueprints = blueprints.filter(
+      (bp) =>
+        !added.some(
+          (b) =>
+            b.x < bp.x + bp.sizeX &&
+            b.x + b.sizeX > bp.x &&
+            b.y < bp.y + bp.sizeY &&
+            b.y + b.sizeY > bp.y,
+        ),
+    );
+    if (blueprints.length !== before) syncBlueprints();
+  };
+
+  const buildAllBlueprints = (): void => {
+    if (blueprints.length === 0) {
+      resourceBar.showMessage('Keine Blaupausen vorhanden.');
+      return;
+    }
+    audio.playUiSfx('build');
+    const queue = [...blueprints];
+    for (const bp of queue) {
+      worker.postMessage({
+        type: 'PLACE_BUILDING',
+        buildingId: bp.buildingId,
+        x: bp.x,
+        y: bp.y,
+        rotation: bp.rotation,
+      } satisfies MainToSimMessage);
+    }
+    resourceBar.showMessage(`🔨 Baue ${queue.length} Blaupause${queue.length === 1 ? '' : 'n'}…`);
+  };
+
+  const isBuildingMovable = (b: BuildingInstanceData | undefined): boolean => {
+    if (!b || b.ownerId !== FACTIONS.PLAYER) return false;
+    if (b.underConstruction || activeFires.some((f) => f.buildingId === b.id)) return false;
+    return (
+      b.buildingId !== BUILDINGS.WAREHOUSE &&
+      b.buildingId !== BUILDINGS.CLAY_PIT &&
+      b.buildingId !== BUILDINGS.MINE &&
+      b.buildingId !== BUILDINGS.STONE_PIT &&
+      b.buildingId !== BUILDINGS.TREE &&
+      b.buildingId !== BUILDINGS.MOUNTAIN &&
+      b.buildingId !== BUILDINGS.CLAY_DEPOSIT &&
+      b.buildingId !== BUILDINGS.STONE_DEPOSIT &&
+      b.buildingId !== BUILDINGS.SETTLER_RUIN
+    );
+  };
+
+  const evaluateAndNotifyAchievements = (
+    resources: Record<number, number>,
+    inhabitants: number,
+    completedQuestsCount: number,
+    stats: EconomyStats,
+  ): void => {
+    const playerWarehouses = currentWarehouses.filter((w) => w.ownerId === FACTIONS.PLAYER);
+    const islandsOwned = new Set(playerWarehouses.map((w) => w.islandId)).size;
+    let hasCompletedMonument = false;
+    let wallCount = 0;
+    if (worldMirror) {
+      for (const b of worldMirror.buildings.values()) {
+        if (b.ownerId !== FACTIONS.PLAYER || b.underConstruction) continue;
+        if (b.buildingId === BUILDINGS.MONUMENT && b.level >= 3) hasCompletedMonument = true;
+        if (b.buildingId === BUILDINGS.BARRIER) wallCount++;
+      }
+    }
+    let hasShipOfTheLine = false;
+    let warshipCount = 0;
+    for (const s of currentShips) {
+      if (s.ownerId !== FACTIONS.PLAYER) continue;
+      if (s.unitTypeId === UNITS.SHIP_OF_THE_LINE) {
+        hasShipOfTheLine = true;
+        warshipCount++;
+      } else if (s.unitTypeId === UNITS.FRIGATE) {
+        warshipCount++;
+      }
+    }
+    const hasAlliance = currentDiplomacy.some(
+      (d) => d.factionId !== FACTIONS.PLAYER && d.stanceWithPlayer === 'alliance',
+    );
+    const newly = evaluateAchievements(
+      {
+        islandsOwned,
+        inhabitants,
+        gold: resources[RES.GOLD] ?? 0,
+        highestTier: unlockedTier,
+        piratesSunk: stats.piratesSunk ?? 0,
+        completedQuests: completedQuestsCount,
+        hasCompletedMonument,
+        hasShipOfTheLine,
+        hasAlliance,
+        wallCount,
+        warshipCount,
+      },
+      unlockedAchievements,
+    );
+    if (newly.length > 0) {
+      saveUnlockedAchievements(unlockedAchievements);
+      statsPanel.setUnlockedAchievements(unlockedAchievements);
+      for (const ach of newly) {
+        resourceBar.showMessage(`🏆 Erfolg freigeschaltet: ${ach.icon} ${ach.title}!`);
+        advisorBanner.push({
+          role: 'governor',
+          title: `🏆 Erfolg: ${ach.icon} ${ach.title}`,
+          text: ach.description,
+          severity: 'good',
+        });
+      }
+      audio.playUiSfx('success');
+    }
+  };
+
   const refreshHoverPreview = (): void => {
     refreshRangeOverlays();
     const tool = buildMenu.getActiveTool();
@@ -830,9 +977,52 @@ async function bootstrap(): Promise<void> {
       clearWarehouseIslandPreview();
     }
     const camRot = camera.getRotation();
+    if (tool.kind === 'move') {
+      if (movingBuildingId !== null) {
+        const picked = worldMirror.buildings.get(movingBuildingId);
+        if (!picked) {
+          movingBuildingId = null;
+          buildPreview.clearHover();
+          syncTouchActionBar();
+          return;
+        }
+        const origIsland = worldMirror.grid.getIslandId(picked.x, picked.y);
+        const check = worldMirror.validatePreview(
+          picked.buildingId,
+          hoverGrid.x,
+          hoverGrid.y,
+          buildRotation,
+          true,
+          picked.id,
+        );
+        const validHere = check.valid && check.islandId === origIsland;
+        const radiusInfo = getBuildingRadiusInfo(picked.buildingId, rawGameData);
+        buildPreview.showSingleBuilding(
+          picked.buildingId,
+          {
+            x: hoverGrid.x,
+            y: hoverGrid.y,
+            sizeX: check.sizeX,
+            sizeY: check.sizeY,
+            valid: validHere,
+            rotation: check.rotation,
+            radius: radiusInfo?.radius ?? 0,
+            ...(radiusInfo ? { radiusColor: radiusInfo.color } : {}),
+          },
+          camRot,
+        );
+      } else {
+        const targetId = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
+        const b = targetId > 0 ? worldMirror.buildings.get(targetId) : undefined;
+        buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, isBuildingMovable(b), camRot);
+      }
+      syncTouchActionBar();
+      return;
+    }
     if (tool.kind === 'demolish') {
       const targetId = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
-      buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, targetId > 0, camRot);
+      const hasBp = findBlueprintAt(hoverGrid.x, hoverGrid.y) !== undefined;
+      buildPreview.showDemolishCursor(hoverGrid.x, hoverGrid.y, targetId > 0 || hasBp, camRot);
       syncTouchActionBar();
       return;
     }
@@ -862,7 +1052,9 @@ async function bootstrap(): Promise<void> {
       syncTouchActionBar();
       return;
     }
-    const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
+    const isBlueprint = buildMenu.isBlueprintMode();
+    const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation, isBlueprint);
+    const bpBlocked = isBlueprint && blueprintsOverlap(hoverGrid.x, hoverGrid.y, check.sizeX, check.sizeY);
     const radiusInfo = getBuildingRadiusInfo(tool.buildingId, rawGameData);
     buildPreview.showSingleBuilding(
       tool.buildingId,
@@ -871,7 +1063,7 @@ async function bootstrap(): Promise<void> {
         y: hoverGrid.y,
         sizeX: check.sizeX,
         sizeY: check.sizeY,
-        valid: check.valid,
+        valid: check.valid && !bpBlocked,
         rotation: check.rotation,
         radius: radiusInfo?.radius ?? 0,
         ...(radiusInfo ? { radiusColor: radiusInfo.color } : {}),
@@ -901,10 +1093,27 @@ async function bootstrap(): Promise<void> {
   const confirmTouchBuild = (): void => {
     const tool = buildMenu.getActiveTool();
     if (tool.kind !== 'build' || isRoadBuildingId(tool.buildingId) || !hoverGrid || !worldMirror) return;
-    const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation);
-    if (!check.valid) {
+    const isBlueprint = buildMenu.isBlueprintMode();
+    const check = worldMirror.validatePreview(tool.buildingId, hoverGrid.x, hoverGrid.y, buildRotation, isBlueprint);
+    if (!check.valid || (isBlueprint && blueprintsOverlap(hoverGrid.x, hoverGrid.y, check.sizeX, check.sizeY))) {
       audio.playUiSfx('invalid');
       resourceBar.showMessage('Bauplatz ungültig — tippe eine freie Stelle auf der Karte an.', true);
+      return;
+    }
+    if (isBlueprint) {
+      blueprints.push({
+        id: nextBlueprintId++,
+        buildingId: tool.buildingId,
+        x: hoverGrid.x,
+        y: hoverGrid.y,
+        sizeX: check.sizeX,
+        sizeY: check.sizeY,
+        rotation: check.rotation,
+      });
+      syncBlueprints();
+      audio.playUiSfx('click');
+      resourceBar.showMessage(`📐 Blaupause platziert (${blueprints.length}) — per Klick oder 🔨 bauen.`);
+      refreshHoverPreview();
       return;
     }
     worker.postMessage({
@@ -922,6 +1131,15 @@ async function bootstrap(): Promise<void> {
     if (tool.kind !== 'demolish' || !hoverGrid || !worldMirror) return;
     const bid = worldMirror.grid.getBuildingIdAt(hoverGrid.x, hoverGrid.y);
     if (bid <= 0) {
+      const bp = findBlueprintAt(hoverGrid.x, hoverGrid.y);
+      if (bp) {
+        blueprints = blueprints.filter((p) => p.id !== bp.id);
+        syncBlueprints();
+        audio.playUiSfx('click');
+        hoverGrid = null;
+        refreshHoverPreview();
+        return;
+      }
       audio.playUiSfx('invalid');
       return;
     }
@@ -939,6 +1157,10 @@ async function bootstrap(): Promise<void> {
     buildMenu.setActiveTool(tool);
     roadDragStart = null;
     pathTestStart = null;
+    movingBuildingId = null;
+    if (tool.kind === 'move') {
+      resourceBar.showMessage('✥ Verschieben aktiv — klicke ein eigenes Gebäude zum Umsetzen (25 G).');
+    }
     if (tool.kind === 'build') {
       const reqTier = getRequiredBuildingTier(tool.buildingId, rawGameData);
       const neededCats = AssetLoader.getCategoriesForTier(reqTier);
@@ -1136,9 +1358,9 @@ async function bootstrap(): Promise<void> {
       worker.postMessage({ type: 'SET_SCENARIO', scenario: null } satisfies MainToSimMessage);
       return;
     }
-    const entry = rawScenarioIndex.find((s) => s.id === scenarioId);
+    const entry = allScenarioIndex.find((s) => s.id === scenarioId);
     if (!entry) return;
-    const raw = await fetchJson(`./${entry.file}`);
+    const raw: unknown = BUILTIN_SCENARIOS[scenarioId] ?? (await fetchJson(`./${entry.file}`));
     if (!isScenarioDef(raw)) return;
     activeScenario = raw;
     startOverlay.syncSelections(raw.mapId, activeScenarioId, activeDifficulty, activeMatchSettings);
@@ -1162,7 +1384,7 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  startOverlay.bind(rawMapIndex, rawScenarioIndex, initialEntry.id, hasQuickSave, {
+  startOverlay.bind(rawMapIndex, allScenarioIndex, initialEntry.id, hasQuickSave, {
     onStartOrResume: async (mapId, scenarioId, difficulty, matchSettings) => {
       audio.unlock();
       audio.playUiSfx('click');
@@ -1386,6 +1608,20 @@ async function bootstrap(): Promise<void> {
           `🔒 ${bName} benötigt ${getTierNameDe(requiredTier)} (Stufe ${requiredTier}). ${hint}`,
           true,
         );
+      },
+      onToggleBlueprintMode: (enabled) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        resourceBar.showMessage(
+          enabled
+            ? '📐 Blaupausen-Modus aktiv: kostenlos vorplanen, später per Klick oder 🔨 bauen.'
+            : '📐 Blaupausen-Modus deaktiviert.',
+        );
+        refreshHoverPreview();
+      },
+      onBuildAllBlueprints: () => {
+        audio.unlock();
+        buildAllBlueprints();
       },
     },
     rawGameData,
@@ -1702,7 +1938,7 @@ async function bootstrap(): Promise<void> {
   });
 
   scenarioPanel.bind(
-    rawScenarioIndex,
+    allScenarioIndex,
     {
       onSelectScenario: async (scenarioId) => {
         audio.playUiSfx('flippage');
@@ -1772,11 +2008,28 @@ async function bootstrap(): Promise<void> {
   };
   if (btnTerritoryEl) btnTerritoryEl.onclick = toggleTerritoryBorders;
 
+  const WEATHER_MODES: readonly WeatherMoodMode[] = ['auto', 'day', 'sunset', 'dusk', 'rain', 'storm'];
+  const btnWeatherEl = document.getElementById('btn-weather');
+  if (btnWeatherEl) {
+    btnWeatherEl.textContent = atmosphereLayer.getWeatherLabelDe();
+    btnWeatherEl.onclick = () => {
+      const cur = atmosphereLayer.getWeatherMode();
+      const idx = WEATHER_MODES.indexOf(cur);
+      const next = WEATHER_MODES[(idx + 1) % WEATHER_MODES.length] ?? 'auto';
+      atmosphereLayer.setWeatherMode(next);
+      btnWeatherEl.textContent = atmosphereLayer.getWeatherLabelDe();
+      btnWeatherEl.classList.toggle('active', next !== 'auto');
+      audio.playUiSfx('click');
+      resourceBar.showMessage(`Wetter & Stimmung: ${atmosphereLayer.getWeatherLabelDe()}`);
+    };
+  }
+
   camera.setOnRotate((rotation) => {
     mapRenderer.setRotation(rotation);
     if (worldMirror) territoryOverlay.rebuild(worldMirror.grid, rotation);
     fogOverlay.setRotation(rotation);
     statusBadgeOverlay.setRotation(rotation);
+    blueprintOverlay.setRotation(rotation);
     if (currentMap) atmosphereLayer.setMapBounds(currentMap, rotation);
     atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, rotation);
     hud.setCamera(rotation, camera.getZoom());
@@ -2048,6 +2301,18 @@ async function bootstrap(): Promise<void> {
           if (iid >= 0) worker.postMessage({ type: 'SELECT_SETTLEMENT', islandId: iid } satisfies MainToSimMessage);
         }
       } else {
+        const clickedBp = findBlueprintAt(gx, gy);
+        if (clickedBp) {
+          audio.playUiSfx('build');
+          worker.postMessage({
+            type: 'PLACE_BUILDING',
+            buildingId: clickedBp.buildingId,
+            x: clickedBp.x,
+            y: clickedBp.y,
+            rotation: clickedBp.rotation,
+          } satisfies MainToSimMessage);
+          return;
+        }
         inspectedBuildingId = null;
         selectedShipInspectorId = null;
         selectedGroundUnitId = null;
@@ -2069,24 +2334,83 @@ async function bootstrap(): Promise<void> {
 
     if (tool.kind === 'build') {
       if (isRoadBuildingId(tool.buildingId)) return;
+      const isBlueprint = buildMenu.isBlueprintMode();
       if (isTouchInteraction) {
         const sameTile = hoverGrid !== null && hoverGrid.x === gx && hoverGrid.y === gy;
         hoverGrid = { x: gx, y: gy };
-        const check = worldMirror.validatePreview(tool.buildingId, gx, gy, buildRotation);
-        if (sameTile && check.valid) {
+        const check = worldMirror.validatePreview(tool.buildingId, gx, gy, buildRotation, isBlueprint);
+        const validHere = check.valid && (!isBlueprint || !blueprintsOverlap(gx, gy, check.sizeX, check.sizeY));
+        if (sameTile && validHere) {
           confirmTouchBuild();
           touchActionBar.showRipple(clientX, clientY, 'build');
         } else {
           refreshHoverPreview();
           audio.playUiSfx('click');
         }
+      } else if (isBlueprint) {
+        const check = worldMirror.validatePreview(tool.buildingId, gx, gy, buildRotation, true);
+        if (!check.valid || blueprintsOverlap(gx, gy, check.sizeX, check.sizeY)) {
+          audio.playUiSfx('invalid');
+          resourceBar.showMessage('Blaupause kann hier nicht platziert werden.', true);
+          return;
+        }
+        blueprints.push({
+          id: nextBlueprintId++,
+          buildingId: tool.buildingId,
+          x: gx,
+          y: gy,
+          sizeX: check.sizeX,
+          sizeY: check.sizeY,
+          rotation: check.rotation,
+        });
+        syncBlueprints();
+        audio.playUiSfx('click');
+        resourceBar.showMessage(`📐 Blaupause platziert (${blueprints.length}) — Klick oder 🔨 zum Bauen.`);
       } else {
         worker.postMessage({ type: 'PLACE_BUILDING', buildingId: tool.buildingId, x: gx, y: gy, rotation: buildRotation } satisfies MainToSimMessage);
       }
+    } else if (tool.kind === 'move') {
+      if (movingBuildingId === null) {
+        const bid = worldMirror.grid.getBuildingIdAt(gx, gy);
+        const b = bid > 0 ? worldMirror.buildings.get(bid) : undefined;
+        if (!isBuildingMovable(b) || !b) {
+          audio.playUiSfx('invalid');
+          resourceBar.showMessage('Wähle ein eigenes verschiebbares Gebäude (Kontor & Minen sind fest).', true);
+          return;
+        }
+        movingBuildingId = b.id;
+        buildRotation = (b.rotation === 45 || b.rotation === 135 || b.rotation === 225 || b.rotation === 315
+          ? b.rotation
+          : 45) as CameraRotation;
+        audio.playUiSfx('click');
+        const label = getGermanBuildingName(b.buildingId, rawGameData, b.level);
+        resourceBar.showMessage(`✥ ${label} gewählt — klicke Zielplatz auf derselben Insel (R dreht).`);
+        refreshHoverPreview();
+      } else {
+        const idToMove = movingBuildingId;
+        movingBuildingId = null;
+        worker.postMessage({
+          type: 'MOVE_BUILDING',
+          buildingInstanceId: idToMove,
+          targetX: gx,
+          targetY: gy,
+          rotation: buildRotation,
+        } satisfies MainToSimMessage);
+        refreshHoverPreview();
+      }
     } else if (tool.kind === 'demolish') {
+      const bid = worldMirror.grid.getBuildingIdAt(gx, gy);
+      const bp = bid <= 0 ? findBlueprintAt(gx, gy) : undefined;
+      if (bp) {
+        blueprints = blueprints.filter((p) => p.id !== bp.id);
+        syncBlueprints();
+        audio.playUiSfx('click');
+        resourceBar.showMessage('📐 Blaupause entfernt.');
+        refreshHoverPreview();
+        return;
+      }
       if (isTouchInteraction) {
         const sameTile = hoverGrid !== null && hoverGrid.x === gx && hoverGrid.y === gy;
-        const bid = worldMirror.grid.getBuildingIdAt(gx, gy);
         if (sameTile && bid > 0) {
           confirmTouchDemolish();
           touchActionBar.showRipple(clientX, clientY, 'cancel');
@@ -2392,6 +2716,9 @@ async function bootstrap(): Promise<void> {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships, msg.islandFertilities);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
         territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
+        blueprintOverlay.setRotation(camera.getRotation());
+        clearBlueprints();
+        movingBuildingId = null;
         atmosphereLayer.syncLightSources(worldMirror.buildings, activeFires, camera.getRotation());
       }
       resourceBar.update(
@@ -2407,6 +2734,12 @@ async function bootstrap(): Promise<void> {
       eventLogPanel.update(msg.diplomaticEvents);
       seedAdvisorSeen(msg.diplomaticEvents, msg.diplomaticProposals ?? [], msg.quests ?? []);
       statsPanel.update(msg.economyStats, msg.tierCounts);
+      evaluateAndNotifyAchievements(
+        msg.resources,
+        msg.inhabitants,
+        msg.completedQuestsCount ?? 0,
+        msg.economyStats,
+      );
       lastVictoryState = msg.victoryState ?? null;
       if (lastVictoryState && !lastVictoryState.acknowledged) {
         victoryOverlay.show(lastVictoryState);
@@ -2537,6 +2870,7 @@ async function bootstrap(): Promise<void> {
         }
       }
       mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
+      pruneFulfilledBlueprints(msg.addedBuildings);
       atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, camera.getRotation());
       resourceBar.update(
         msg.resources,
@@ -2555,6 +2889,12 @@ async function bootstrap(): Promise<void> {
       }
       announceAdvisorUpdates(msg.diplomaticEvents, msg.diplomaticProposals ?? [], msg.quests ?? []);
       statsPanel.update(msg.economyStats, msg.tierCounts);
+      evaluateAndNotifyAchievements(
+        msg.resources,
+        msg.inhabitants,
+        msg.completedQuestsCount ?? 0,
+        msg.economyStats,
+      );
       const nextVictory = msg.victoryState ?? null;
       const shouldShowVictory =
         nextVictory !== null &&

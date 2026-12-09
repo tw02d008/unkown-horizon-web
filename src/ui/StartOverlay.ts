@@ -112,7 +112,10 @@ export class StartOverlay {
   private readonly randomBox = document.getElementById('start-random-box');
   private readonly randomSeedInput = document.getElementById('start-random-seed') as HTMLInputElement | null;
   private readonly randomDiceBtn = document.getElementById('btn-random-seed-roll') as HTMLButtonElement | null;
+  private readonly randomCopyBtn = document.getElementById('btn-random-seed-copy') as HTMLButtonElement | null;
   private readonly randomSizeSel = document.getElementById('start-random-size') as HTMLSelectElement | null;
+  private readonly randomIslandsSel = document.getElementById('start-random-islands') as HTMLSelectElement | null;
+  private readonly randomRichnessSel = document.getElementById('start-random-richness') as HTMLSelectElement | null;
   private readonly scenSel = document.getElementById('start-scenario-select') as HTMLSelectElement | null;
   private readonly diffSel = document.getElementById('start-difficulty-select') as HTMLSelectElement | null;
   private readonly matchOptsBox = document.getElementById('start-match-options');
@@ -168,6 +171,19 @@ export class StartOverlay {
       this.randomDiceBtn.onclick = () => {
         if (!this.randomSeedInput) return;
         this.randomSeedInput.value = String(Math.floor(1000 + Math.random() * 98999));
+      };
+    }
+    if (this.randomCopyBtn && this.randomSeedInput) {
+      this.randomCopyBtn.onclick = () => {
+        const seedText = this.randomSeedInput?.value ?? '4242';
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(seedText).catch(() => {});
+        }
+        const prev = this.randomCopyBtn!.textContent;
+        this.randomCopyBtn!.textContent = '✓';
+        setTimeout(() => {
+          if (this.randomCopyBtn) this.randomCopyBtn.textContent = prev || '📋';
+        }, 1200);
       };
     }
 
@@ -262,13 +278,23 @@ export class StartOverlay {
       const seedVal = Number.parseInt(this.randomSeedInput?.value ?? '4242', 10);
       const seed = Number.isFinite(seedVal) && seedVal > 0 ? seedVal : 4242;
       const size = parseMapSize(this.randomSizeSel?.value);
+      const rawIsl = this.randomIslandsSel?.value ?? 'auto';
+      const parsedIsl = Number.parseInt(rawIsl, 10);
+      const islandCount = Number.isFinite(parsedIsl) && parsedIsl >= 2 ? parsedIsl : undefined;
+      const rawRich = this.randomRichnessSel?.value;
+      const richness = rawRich === 'scarce' || rawRich === 'rich' ? rawRich : 'normal';
       return {
         aiCount,
         enablePirates,
         enableDisasters,
         enableFogOfWar,
         startResources,
-        randomMapConfig: { seed, size },
+        randomMapConfig: {
+          seed,
+          size,
+          ...(islandCount !== undefined ? { islandCount } : {}),
+          richness,
+        },
       };
     }
     return { aiCount, enablePirates, enableDisasters, enableFogOfWar, startResources };
@@ -395,6 +421,15 @@ export class StartOverlay {
       if (matchSettings.randomMapConfig) {
         if (this.randomSeedInput) this.randomSeedInput.value = String(matchSettings.randomMapConfig.seed);
         if (this.randomSizeSel) this.randomSizeSel.value = matchSettings.randomMapConfig.size;
+        if (this.randomIslandsSel) {
+          this.randomIslandsSel.value =
+            matchSettings.randomMapConfig.islandCount !== undefined
+              ? String(matchSettings.randomMapConfig.islandCount)
+              : 'auto';
+        }
+        if (this.randomRichnessSel) {
+          this.randomRichnessSel.value = matchSettings.randomMapConfig.richness ?? 'normal';
+        }
       }
     }
     this.syncConditionalFields();

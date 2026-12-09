@@ -163,12 +163,14 @@ export interface AtlasManifest {
 export type DifficultyLevel = 'relaxed' | 'normal' | 'hard';
 export type ArmyStance = 'defend' | 'attack' | 'hold';
 export type RandomMapSize = 'small' | 'medium' | 'large';
+export type RandomMapRichness = 'scarce' | 'normal' | 'rich';
 export type StartResourcesPreset = 'scarce' | 'standard' | 'abundant';
 
 export interface RandomMapConfig {
   readonly seed: number;
   readonly size: RandomMapSize;
   readonly islandCount?: number;
+  readonly richness?: RandomMapRichness;
 }
 
 export interface MatchSettings {
@@ -561,6 +563,14 @@ export interface LogisticsOverview {
   readonly topWaiting: WaitingProducerInfo[];
 }
 
+export interface StatsHistoryPoint {
+  readonly tick: number;
+  readonly gold: number;
+  readonly inhabitants: number;
+  readonly netBalance: number;
+  readonly militaryPower: number;
+}
+
 export interface EconomyStats {
   readonly incomePerMin: number;
   readonly upkeepPerMin: number;
@@ -578,6 +588,8 @@ export interface EconomyStats {
   readonly storageLimit?: number;
   readonly soldierUpkeepPerMin?: number;
   readonly armyStance?: ArmyStance;
+  readonly history?: StatsHistoryPoint[];
+  readonly piratesSunk?: number;
 }
 
 export interface ResidentialNeedItem {
@@ -963,6 +975,7 @@ export interface SaveGameSnapshot {
   enableTreeRegrowth?: boolean;
   matchSettings?: MatchSettings;
   fogOfWar?: import('./fogOfWar').FogOfWarSnapshot;
+  statsHistory?: StatsHistoryPoint[];
   upkeepTickCounter?: number;
 }
 
@@ -1005,6 +1018,7 @@ export type MainToSimMessage =
   | { type: 'ACKNOWLEDGE_VICTORY' }
   | { type: 'INSPECT_BUILDING'; buildingInstanceId: number | null }
   | { type: 'PLACE_BUILDING'; buildingId: number; x: number; y: number; rotation: number }
+  | { type: 'MOVE_BUILDING'; buildingInstanceId: number; targetX: number; targetY: number; rotation: number }
   | {
       type: 'PLACE_ROAD_LINE';
       startX: number;

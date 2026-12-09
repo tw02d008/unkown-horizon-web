@@ -202,9 +202,23 @@ export function generateNatureObjects(
   };
 
   const islandFactor = Math.max(1, map.islands.length);
-  tryPlaceMultiTile(BUILDINGS.MOUNTAIN, Math.min(8, islandFactor * 2), 'idle');
-  tryPlaceMultiTile(BUILDINGS.CLAY_DEPOSIT, Math.min(10, islandFactor * 2), 'idle');
-  tryPlaceMultiTile(BUILDINGS.STONE_DEPOSIT, Math.min(8, islandFactor + 1), 'idle');
+  const richnessProp = map.properties['resource_richness'];
+  const richnessMult = richnessProp === 'rich' ? 1.55 : richnessProp === 'scarce' ? 0.65 : 1.0;
+  tryPlaceMultiTile(
+    BUILDINGS.MOUNTAIN,
+    Math.max(1, Math.min(14, Math.round(Math.min(8, islandFactor * 2) * richnessMult))),
+    'idle',
+  );
+  tryPlaceMultiTile(
+    BUILDINGS.CLAY_DEPOSIT,
+    Math.max(1, Math.min(16, Math.round(Math.min(10, islandFactor * 2) * richnessMult))),
+    'idle',
+  );
+  tryPlaceMultiTile(
+    BUILDINGS.STONE_DEPOSIT,
+    Math.max(1, Math.min(12, Math.round(Math.min(8, islandFactor + 1) * richnessMult))),
+    'idle',
+  );
 
   const treesEnabled = map.properties['trees_enabled'] !== '0';
   const treeDef = gameData.buildings[BUILDINGS.TREE];
