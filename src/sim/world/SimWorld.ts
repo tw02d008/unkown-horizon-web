@@ -1,5 +1,5 @@
 import { BUILDINGS, FACTIONS, isAiFaction, RES, TICK_RATE, TIER, UNIT_STRIDE, UNITS } from '../../shared/constants';
-import { getGermanBuildingName } from '../../shared/deNames';
+import { getGermanBuildingName, getGermanResourceName } from '../../shared/deNames';
 import {
   computeIslandFertilities,
   getBuildingUpgradeSpec,
@@ -8,6 +8,7 @@ import {
   getTierNameDe,
   type FertilityKey,
 } from '../../shared/progression';
+import { FogOfWarGrid } from '../../shared/fogOfWar';
 import { ensureSyntheticBuildingDefs } from '../../shared/syntheticBuildings';
 import type {
   ActionSetChoice,
@@ -16,6 +17,7 @@ import type {
   BuildRejectionReason,
   BuildingInspectorInfo,
   BuildingInstanceData,
+  BuildingStatusBadge,
   DifficultyLevel,
   DiplomacyEntry,
   DiplomaticEvent,
@@ -32,6 +34,7 @@ import type {
   ScenarioDef,
   ScenarioProgressView,
   ShipSummary,
+  ShipTradePartnerInfo,
   SideQuestView,
   SoundEventCue,
   TradeRouteConfig,
@@ -57,6 +60,7 @@ import {
   createEconomyBuilding,
   getConstructionDurationSeconds,
   stepEconomyBuildings,
+  tryUpgradeResidentialHouse,
   type EconomyBuilding,
   type ServiceCoverage,
 } from '../economy/Production';
@@ -235,7 +239,24 @@ export class SimWorld {
   private readonly tickRuinedBuffer: number[] = [];
   private readonly tickRemovedBuffer: number[] = [];
   private readonly tickClaimedBuffer: Array<[number, number]> = [];
+  readonly fog: FogOfWarGrid;
+  private readonly pendingFogReveals: number[] = [];
   private readonly pendingSoundCues: SoundEventCue[] = [];
+  private readonly freeTraderStock = new Map<number, number>([
+    [RES.BOARDS, 30],
+    [RES.TOOLS, 18],
+    [RES.BRICKS, 24],
+    [RES.FOOD, 28],
+    [RES.TEXTILE, 20],
+    [RES.SALT, 16],
+    [RES.LIQUOR, 14],
+    [RES.MEDICAL_HERBS, 14],
+    [RES.TOBACCO_PRODUCTS, 14],
+    [RES.CONDIMENTS, 12],
+    [RES.CONFECTIONERY, 12],
+    [RES.SWORD, 10],
+    [RES.CANNON, 6],
+  ]);
   private cachedEconomyStats: EconomyStats = {
     incomePerMin: 0,
     upkeepPerMin: 0,
@@ -276,6 +297,11 @@ export class SimWorld {
       ...DEFAULT_MATCH_SETTINGS,
       ...(options?.matchSettings ?? {}),
     };
+    const fogEnabled =
+      Boolean(this.matchSettings.enableFogOfWar) &&
+      !scenario &&
+      mapData.islands.length >= 2;
+    this.fog = new FogOfWarGrid(mapData.bounds, fogEnabled);
     const normalizedGameData = ensureSyntheticBuildingDefs(gameData);
     this.loop = new SimLoop(seed);
     this.grid = new WorldGrid(mapData, normalizedGameData);
@@ -381,6 +407,71 @@ export class SimWorld {
       settlementOwners: this.settlementOwners,
       stats: this.cachedEconomyStats,
     });
+    if (!skipInitialSpawn) {
+      this.revealAllPlayerVision();
+      this.pendingFogReveals.length = 0; // Initial snapshot goes in READY
+    }
+  }
+
+  private revealFogAround(gx: number, gy: number, radiusTiles: number): void {
+    if (!this.fog.enabled) return;
+    const added = this.fog.revealCircle(gx, gy, radiusTiles);
+    for (let i = 0; i < added.length; i++) {
+      this.pendingFogReveals.push(added[i]!);
+    }
+  }
+
+  private revealBuildingVision(inst: BuildingInstanceData): void {
+    if (!this.fog.enabled || inst.ownerId !== HUMAN_PLAYER_ID) return;
+    const cx = inst.x + (inst.sizeX - 1) * 0.5;
+    const cy = inst.y + (inst.sizeY - 1) * 0.5;
+    const radius =
+      inst.buildingId === BUILDINGS.WAREHOUSE
+        ? 18
+        : inst.buildingId === BUILDINGS.STORAGE ||
+            inst.buildingId === BUILDINGS.MAIN_SQUARE ||
+            inst.buildingId === BUILDINGS.WOODEN_TOWER
+          ? 13
+          : 9;
+    this.revealFogAround(cx, cy, radius);
+  }
+
+  private revealAllPlayerVision(): void {
+    if (!this.fog.enabled) return;
+    for (const s of this.ships.values()) {
+      if (s.ownerId === HUMAN_PLAYER_ID) {
+        this.revealFogAround(s.x, s.y, 16);
+      }
+    }
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId === HUMAN_PLAYER_ID) {
+        this.revealFogAround(u.x, u.y, 10);
+      }
+    }
+    for (const b of this.buildings.values()) {
+      if (b.ownerId === HUMAN_PLAYER_ID) {
+        this.revealBuildingVision(b);
+      }
+    }
+  }
+
+  private revealMovingPlayerUnitsVision(): void {
+    if (!this.fog.enabled) return;
+    for (const s of this.ships.values()) {
+      if (s.ownerId === HUMAN_PLAYER_ID) {
+        this.revealFogAround(s.x, s.y, 16);
+      }
+    }
+    for (const u of this.groundUnits.values()) {
+      if (u.ownerId === HUMAN_PLAYER_ID) {
+        this.revealFogAround(u.x, u.y, 10);
+      }
+    }
+  }
+
+  drainFogReveals(): number[] {
+    if (this.pendingFogReveals.length === 0) return [];
+    return this.pendingFogReveals.splice(0, this.pendingFogReveals.length);
   }
 
   getActiveIslandId(): number {
@@ -781,16 +872,455 @@ export class SimWorld {
     return { ok: true, moved: removed, direction: 'unload', warehouseName: wh.name };
   }
 
+  private getDirectTradeUnitPrices(resId: number, stance: DiplomaticStance): { buy: number; sell: number } {
+    const rawVal = this.gameData.resources[resId]?.value;
+    const base = typeof rawVal === 'number' && rawVal > 0 ? Math.max(4, rawVal) : 12;
+    const buyMult = stance === 'alliance' ? 1.0 : stance === 'trade' ? 1.15 : 1.3;
+    const sellMult = stance === 'alliance' ? 0.85 : stance === 'trade' ? 0.8 : 0.7;
+    return {
+      buy: Math.max(2, Math.round(base * buyMult)),
+      sell: Math.max(1, Math.round(base * sellMult)),
+    };
+  }
+
+  private restockFreeTraderTick(): void {
+    const targets: ReadonlyArray<readonly [number, number]> = [
+      [RES.BOARDS, 30],
+      [RES.TOOLS, 18],
+      [RES.BRICKS, 24],
+      [RES.FOOD, 28],
+      [RES.TEXTILE, 20],
+      [RES.SALT, 16],
+      [RES.LIQUOR, 14],
+      [RES.MEDICAL_HERBS, 14],
+      [RES.TOBACCO_PRODUCTS, 14],
+      [RES.CONDIMENTS, 12],
+      [RES.CONFECTIONERY, 12],
+      [RES.SWORD, 10],
+      [RES.CANNON, 6],
+    ];
+    for (const [resId, maxAmt] of targets) {
+      const cur = this.freeTraderStock.get(resId) ?? 0;
+      if (cur < maxAmt) {
+        this.freeTraderStock.set(resId, Math.min(maxAmt, cur + 2));
+      }
+    }
+  }
+
+  findNearestTradePartnerForShip(ship: ShipEntity, maxDist = 14): ShipTradePartnerInfo | null {
+    let bestKind: 'trader' | 'ai' | null = null;
+    let bestId = 0;
+    let bestFactionId = 0;
+    let bestName = '';
+    let bestStance: DiplomaticStance = 'trade';
+    let bestDist = maxDist + 0.001;
+    let bestIslandId = -1;
+
+    // 1. Check Free Trader ship proximity
+    for (const other of this.ships.values()) {
+      if (other.ownerId !== FACTIONS.FREE_TRADER) continue;
+      const d = Math.hypot(other.x - ship.x, other.y - ship.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestKind = 'trader';
+        bestId = other.id;
+        bestFactionId = FACTIONS.FREE_TRADER;
+        bestName = 'Freihändler';
+        bestStance = this.diplomacy.getStance(HUMAN_PLAYER_ID, FACTIONS.FREE_TRADER);
+        bestIslandId = -1;
+      }
+    }
+
+    // 2. Check foreign AI warehouses where diplomacy is not war
+    for (const wh of this.warehouses.values()) {
+      if (wh.ownerId === HUMAN_PLAYER_ID || wh.ownerId === FACTIONS.PIRATES) continue;
+      const b = this.buildings.get(wh.id);
+      if (b?.underConstruction) continue;
+      const stance = this.diplomacy.getStance(HUMAN_PLAYER_ID, wh.ownerId);
+      if (stance === 'war') continue;
+      const d = Math.hypot(wh.x - ship.x, wh.y - ship.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestKind = 'ai';
+        bestId = wh.id;
+        bestFactionId = wh.ownerId;
+        const fName = this.getFactionDisplayName(wh.ownerId);
+        bestName = `${fName} · ${wh.name}`;
+        bestStance = stance;
+        bestIslandId = wh.islandId;
+      }
+    }
+
+    if (!bestKind) return null;
+
+    const stock: Record<number, number> = {};
+    const buyPrices: Record<number, number> = {};
+    const sellPrices: Record<number, number> = {};
+    const catalogIds = new Set<number>(this.freeTraderStock.keys());
+    for (const rid of ship.cargo.keys()) {
+      if (rid !== RES.GOLD) catalogIds.add(rid);
+    }
+
+    if (bestKind === 'trader') {
+      for (const rid of catalogIds) {
+        const amt = this.freeTraderStock.get(rid) ?? 0;
+        if (amt > 0) stock[rid] = amt;
+        const p = this.getDirectTradeUnitPrices(rid, bestStance);
+        buyPrices[rid] = p.buy;
+        sellPrices[rid] = p.sell;
+      }
+    } else {
+      const inv = bestIslandId >= 0 ? this.settlements.get(bestIslandId) : undefined;
+      if (inv) {
+        for (const [k, v] of Object.entries(inv.resources)) {
+          const rid = Number.parseInt(k, 10);
+          if (!Number.isFinite(rid) || rid === RES.GOLD) continue;
+          catalogIds.add(rid);
+          // AI keeps a small reserve of 4 units for core construction goods
+          const reserve = rid === RES.BOARDS || rid === RES.TOOLS || rid === RES.FOOD ? 4 : 0;
+          const avail = Math.max(0, Math.floor(v) - reserve);
+          if (avail > 0) stock[rid] = avail;
+        }
+      }
+      for (const rid of catalogIds) {
+        const p = this.getDirectTradeUnitPrices(rid, bestStance);
+        buyPrices[rid] = p.buy;
+        sellPrices[rid] = p.sell;
+      }
+    }
+
+    return {
+      kind: bestKind,
+      partnerId: bestId,
+      factionId: bestFactionId,
+      name: bestName,
+      stance: bestStance,
+      stock,
+      buyPrices,
+      sellPrices,
+    };
+  }
+
+  /**
+   * Executes a direct ship-side trade with a nearby Free Trader ship or peaceful AI warehouse.
+   * - `amount > 0`: player buys goods onto the ship (deducts gold)
+   * - `amount < 0`: player sells goods from the ship (earns gold; `resourceId === 0` sells all cargo)
+   */
+  tradeShipWithPartner(
+    shipId: number,
+    partnerKind: 'trader' | 'ai',
+    partnerId: number,
+    resourceId: number,
+    amount: number,
+  ): { ok: true; message: string; goldDelta: number; moved: number } | { ok: false; reason: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Schiff nicht gefunden.' };
+    }
+
+    let partnerX = 0;
+    let partnerY = 0;
+    let partnerFactionId: number = FACTIONS.FREE_TRADER;
+    let partnerName = 'Freihändler';
+    let partnerInv: SettlementInventory | undefined;
+    let partnerWallet: PlayerWallet | undefined;
+
+    if (partnerKind === 'trader') {
+      const traderShip = this.ships.get(partnerId);
+      if (!traderShip || traderShip.ownerId !== FACTIONS.FREE_TRADER) {
+        return { ok: false, reason: 'Freihändler-Schiff nicht mehr in Reichweite.' };
+      }
+      partnerX = traderShip.x;
+      partnerY = traderShip.y;
+      partnerFactionId = FACTIONS.FREE_TRADER;
+      partnerName = 'Freihändler';
+    } else {
+      const wh = this.warehouses.get(partnerId);
+      if (!wh || wh.ownerId === HUMAN_PLAYER_ID || wh.ownerId === FACTIONS.PIRATES) {
+        return { ok: false, reason: 'Handelskontor nicht gefunden.' };
+      }
+      const b = this.buildings.get(wh.id);
+      if (b?.underConstruction) {
+        return { ok: false, reason: 'Dieses Kontor befindet sich noch im Bau.' };
+      }
+      partnerX = wh.x;
+      partnerY = wh.y;
+      partnerFactionId = wh.ownerId;
+      partnerName = `${this.getFactionDisplayName(wh.ownerId)} (${wh.name})`;
+      partnerInv = this.settlements.get(wh.islandId);
+      partnerWallet = this.getWallet(wh.ownerId);
+    }
+
+    const stance = this.diplomacy.getStance(HUMAN_PLAYER_ID, partnerFactionId);
+    if (stance === 'war') {
+      return { ok: false, reason: `Kein Handel möglich — du befindest dich im Krieg mit ${partnerName}.` };
+    }
+    if (Math.hypot(partnerX - ship.x, partnerY - ship.y) > 15) {
+      return { ok: false, reason: `Zu weit von ${partnerName} entfernt — segle näher heran (≤ 14 Felder).` };
+    }
+
+    // Special case: sell ALL cargo from ship
+    if (resourceId === 0 && amount < 0) {
+      let totalUnits = 0;
+      let totalGold = 0;
+      for (const [rid, onBoard] of [...ship.cargo.entries()]) {
+        if (onBoard <= 0) continue;
+        const unitPrice = this.getDirectTradeUnitPrices(rid, stance).sell;
+        const maxPartnerCanBuy =
+          partnerKind === 'ai' && partnerWallet ? Math.floor(partnerWallet.gold / unitPrice) : onBoard;
+        const qty = Math.min(onBoard, Math.max(0, maxPartnerCanBuy));
+        if (qty <= 0) continue;
+        const removed = ship.removeCargo(rid, qty);
+        if (removed <= 0) continue;
+        const revenue = removed * unitPrice;
+        this.wallet.gold += revenue;
+        if (partnerKind === 'trader') {
+          this.freeTraderStock.set(rid, Math.min(60, (this.freeTraderStock.get(rid) ?? 0) + removed));
+        } else {
+          if (partnerWallet) partnerWallet.gold = Math.max(0, partnerWallet.gold - revenue);
+          partnerInv?.add(rid, removed);
+        }
+        totalUnits += removed;
+        totalGold += revenue;
+      }
+      if (totalUnits <= 0) {
+        return {
+          ok: false,
+          reason:
+            ship.getTotalCargo() === 0
+              ? 'Dein Schiff hat keine Waren zum Verkaufen an Bord.'
+              : `${partnerName} hat derzeit nicht genug Gold.`,
+        };
+      }
+      if (totalUnits >= 5) {
+        this.diplomacy.adjustReputation(HUMAN_PLAYER_ID, partnerFactionId, 1);
+      }
+      this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+      return {
+        ok: true,
+        moved: totalUnits,
+        goldDelta: totalGold,
+        message: `💰 ${totalUnits} Waren an ${partnerName} verkauft (+${totalGold} G)!`,
+      };
+    }
+
+    if (!Number.isFinite(resourceId) || resourceId <= 0 || resourceId === RES.GOLD || amount === 0) {
+      return { ok: false, reason: 'Ungültige Ware oder Menge.' };
+    }
+
+    const resName = getGermanResourceName(resourceId, this.gameData);
+    const prices = this.getDirectTradeUnitPrices(resourceId, stance);
+
+    if (amount > 0) {
+      // Buy from partner -> ship
+      const freeShip = ship.getFreeCargoSpace();
+      if (freeShip <= 0) {
+        return { ok: false, reason: `Laderaum von ${ship.name} ist voll (${ship.capacity}/${ship.capacity}).` };
+      }
+      const partnerAvail =
+        partnerKind === 'trader'
+          ? (this.freeTraderStock.get(resourceId) ?? 0)
+          : Math.max(
+              0,
+              Math.floor(partnerInv?.get(resourceId) ?? 0) -
+                (resourceId === RES.BOARDS || resourceId === RES.TOOLS || resourceId === RES.FOOD ? 4 : 0),
+            );
+      if (partnerAvail <= 0) {
+        return { ok: false, reason: `${partnerName} hat derzeit keine ${resName} im Angebot.` };
+      }
+      const maxAffordable = Math.floor(this.wallet.gold / prices.buy);
+      if (maxAffordable <= 0) {
+        return { ok: false, reason: `Nicht genug Gold (${prices.buy} G pro ${resName} benötigt).` };
+      }
+      const qty = Math.min(Math.floor(amount), freeShip, partnerAvail, maxAffordable);
+      if (qty <= 0) {
+        return { ok: false, reason: 'Kauf nicht möglich.' };
+      }
+      if (partnerKind === 'ai' && partnerInv && !partnerInv.consume(resourceId, qty)) {
+        return { ok: false, reason: `${partnerName} hat nicht genug ${resName}.` };
+      }
+      const loaded = ship.addCargo(resourceId, qty);
+      if (loaded <= 0) {
+        if (partnerKind === 'ai') partnerInv?.add(resourceId, qty);
+        return { ok: false, reason: 'Laderaum ist voll.' };
+      }
+      if (loaded < qty && partnerKind === 'ai') {
+        partnerInv?.add(resourceId, qty - loaded);
+      }
+      if (partnerKind === 'trader') {
+        this.freeTraderStock.set(resourceId, Math.max(0, (this.freeTraderStock.get(resourceId) ?? 0) - loaded));
+      }
+      const totalCost = loaded * prices.buy;
+      this.wallet.gold = Math.max(0, this.wallet.gold - totalCost);
+      if (partnerKind === 'ai' && partnerWallet) {
+        partnerWallet.gold += totalCost;
+      }
+      if (loaded >= 5) {
+        this.diplomacy.adjustReputation(HUMAN_PLAYER_ID, partnerFactionId, 1);
+      }
+      this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+      return {
+        ok: true,
+        moved: loaded,
+        goldDelta: -totalCost,
+        message: `🛒 ${loaded} ${resName} bei ${partnerName} gekauft (-${totalCost} G).`,
+      };
+    }
+
+    // Sell from ship -> partner
+    const onBoard = ship.getCargo(resourceId);
+    if (onBoard <= 0) {
+      return { ok: false, reason: `Keine ${resName} an Bord.` };
+    }
+    const maxPartnerCanBuy =
+      partnerKind === 'ai' && partnerWallet ? Math.floor(partnerWallet.gold / prices.sell) : onBoard;
+    if (maxPartnerCanBuy <= 0) {
+      return { ok: false, reason: `${partnerName} hat nicht genug Gold für diesen Ankauf.` };
+    }
+    const qty = Math.min(Math.floor(Math.abs(amount)), onBoard, maxPartnerCanBuy);
+    const removed = ship.removeCargo(resourceId, qty);
+    if (removed <= 0) {
+      return { ok: false, reason: 'Verkauf nicht möglich.' };
+    }
+    const revenue = removed * prices.sell;
+    this.wallet.gold += revenue;
+    if (partnerKind === 'trader') {
+      this.freeTraderStock.set(resourceId, Math.min(60, (this.freeTraderStock.get(resourceId) ?? 0) + removed));
+    } else {
+      if (partnerWallet) partnerWallet.gold = Math.max(0, partnerWallet.gold - revenue);
+      partnerInv?.add(resourceId, removed);
+    }
+    if (removed >= 5) {
+      this.diplomacy.adjustReputation(HUMAN_PLAYER_ID, partnerFactionId, 1);
+    }
+    this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+    return {
+      ok: true,
+      moved: removed,
+      goldDelta: revenue,
+      message: `💰 ${removed} ${resName} an ${partnerName} verkauft (+${revenue} G).`,
+    };
+  }
+
+  private getFactionDisplayName(factionId: number): string {
+    if (factionId === FACTIONS.FREE_TRADER) return 'Freihändler';
+    if (factionId === FACTIONS.PIRATES) return 'Schwarze Korsaren';
+    const entry = WORLD_FACTIONS.find((f) => f.id === factionId);
+    return entry?.name ?? `Partei ${factionId}`;
+  }
+
+  private hasPerimeterRoad(x: number, y: number, sizeX: number, sizeY: number): boolean {
+    for (let dx = 0; dx < sizeX; dx++) {
+      if (this.grid.isRoad(x + dx, y - 1) || this.grid.isRoad(x + dx, y + sizeY)) return true;
+    }
+    for (let dy = 0; dy < sizeY; dy++) {
+      if (this.grid.isRoad(x - 1, y + dy) || this.grid.isRoad(x + sizeX, y + dy)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Computes floating on-map status badges for player buildings (disasters, paused,
+   * missing road, missing input, full output storage, or residential upgrade ready).
+   */
+  getBuildingStatusBadges(): BuildingStatusBadge[] {
+    const out: BuildingStatusBadge[] = [];
+    const levelUpReq = this.gameData.balance.values['happiness_level_up_requirement'] ?? 80;
+
+    for (const eb of this.econBuildings.values()) {
+      const inst = eb.instance;
+      if (inst.ownerId !== HUMAN_PLAYER_ID || eb.underConstruction) continue;
+      if (
+        inst.buildingId === BUILDINGS.TRAIL ||
+        inst.buildingId === BUILDINGS.GRAVEL_PATH ||
+        inst.buildingId === BUILDINGS.TREE
+      ) {
+        continue;
+      }
+
+      const def = this.gameData.buildings[inst.buildingId];
+      const sizeX = def?.sizeX ?? inst.sizeX;
+      const sizeY = def?.sizeY ?? inst.sizeY;
+      let kind: BuildingStatusBadge['kind'] | null = null;
+
+      if (eb.onFire) {
+        kind = 'fire';
+      } else if (eb.diseaseTicksRemaining > 0) {
+        kind = 'plague';
+      } else if (eb.paused) {
+        kind = 'paused';
+      } else if (inst.buildingId === BUILDINGS.RESIDENTIAL) {
+        if (inst.level < TIER.ARISTOCRATS && eb.happiness >= levelUpReq) {
+          const islId = this.grid.getIslandId(inst.x, inst.y);
+          const inv = islId >= 0 ? this.settlements.get(islId) : undefined;
+          if (inv) {
+            const reqBoards = inst.level === TIER.MERCHANTS ? 4 : 3;
+            const reqBricks =
+              inst.level === TIER.SAILORS
+                ? 0
+                : inst.level === TIER.PIONEERS
+                  ? 3
+                  : inst.level === TIER.SETTLERS
+                    ? 4
+                    : inst.level === TIER.CITIZENS
+                      ? 5
+                      : 6;
+            if (inv.get(RES.BOARDS) >= reqBoards && inv.get(RES.BRICKS) >= reqBricks) {
+              kind = 'upgrade_ready';
+            }
+          }
+        }
+      } else if (def && def.productionLines.length > 0 && !eb.producing) {
+        const needsRoad =
+          inst.buildingId !== BUILDINGS.WAREHOUSE &&
+          inst.buildingId !== BUILDINGS.STORAGE &&
+          inst.buildingId !== BUILDINGS.MAIN_SQUARE &&
+          inst.buildingId !== BUILDINGS.FISHER &&
+          inst.buildingId !== BUILDINGS.HUNTER &&
+          inst.buildingId !== BUILDINGS.SALT_PONDS &&
+          inst.buildingId !== BUILDINGS.FORESTER;
+        if (needsRoad && !this.hasPerimeterRoad(inst.x, inst.y, sizeX, sizeY)) {
+          kind = 'no_road';
+        } else {
+          const line = def.productionLines[0];
+          if (line) {
+            const outputFull = line.produces.some(([rid, amt]) => amt > 0 && eb.storage.getFree(rid) < amt);
+            if (outputFull) {
+              kind = 'storage_full';
+            } else {
+              const missingIn = line.consumes.some(
+                ([rid, amt]) => amt < 0 && eb.storage.get(rid) < Math.abs(amt),
+              );
+              if (missingIn) kind = 'missing_input';
+            }
+          }
+        }
+      }
+
+      if (kind) {
+        out.push({
+          buildingId: inst.id,
+          x: inst.x,
+          y: inst.y,
+          sizeX,
+          sizeY,
+          kind,
+        });
+      }
+    }
+    return out;
+  }
+
   getShipSummaries(): ShipSummary[] {
     return [...this.ships.values()].map((s) => {
       const summary = s.toSummary();
       if (s.ownerId !== HUMAN_PLAYER_ID) return summary;
       const nearWh = this.findNearestPlayerWarehouseForShip(s, 14);
-      if (!nearWh) return summary;
+      const nearPartner = this.findNearestTradePartnerForShip(s, 14);
       return {
         ...summary,
-        nearWarehouseId: nearWh.id,
-        nearWarehouseName: nearWh.name,
+        ...(nearWh ? { nearWarehouseId: nearWh.id, nearWarehouseName: nearWh.name } : {}),
+        ...(nearPartner ? { nearTradePartner: nearPartner } : {}),
       };
     });
   }
@@ -947,6 +1477,7 @@ export class SimWorld {
       enableFiniteDeposits: this.enableFiniteDeposits,
       enableTreeRegrowth: this.enableTreeRegrowth,
       matchSettings: this.matchSettings,
+      fogOfWar: this.fog.exportSnapshot(),
       upkeepTickCounter: this.upkeepTickCounter,
     });
   }
@@ -1153,15 +1684,19 @@ export class SimWorld {
       if (b.ownerId !== HUMAN_PLAYER_ID) continue;
       if (
         (b.buildingId === BUILDINGS.RESIDENTIAL && b.level >= TIER.ARISTOCRATS) ||
-        (b.buildingId === BUILDINGS.WAREHOUSE && b.level >= 3)
+        (b.buildingId === BUILDINGS.WAREHOUSE && b.level >= 3) ||
+        (b.buildingId === BUILDINGS.MONUMENT && b.level >= 3)
       ) {
         hasAristocratOrMetropolis = true;
         break;
       }
     }
+    const hasCompletedMonument = [...this.buildings.values()].some(
+      (b) => b.ownerId === HUMAN_PLAYER_ID && b.buildingId === BUILDINGS.MONUMENT && b.level >= 3,
+    );
     const metroPopRatio = Math.min(1, inhabitants / 80);
     const metroTierRatio = hasAristocratOrMetropolis ? 1 : Math.min(0.85, this.unlockedTier / TIER.ARISTOCRATS);
-    const metroAchieved = hasAristocratOrMetropolis && inhabitants >= 80;
+    const metroAchieved = hasCompletedMonument || (hasAristocratOrMetropolis && inhabitants >= 80);
     const metroProgress = metroAchieved ? 1 : Math.min(0.99, metroPopRatio * 0.5 + metroTierRatio * 0.5);
 
     const goldTarget = isMultiIsland ? 15000 : 20000;
@@ -1179,7 +1714,9 @@ export class SimWorld {
         id: 'metropolis',
         icon: '👑',
         label: 'Metropolen-Sieg',
-        detail: `${inhabitants}/80 Einw. · ${hasAristocratOrMetropolis ? 'Aristokraten/Metropole ✓' : `Stufe: ${getTierNameDe(this.unlockedTier)} → Aristokraten`}`,
+        detail: hasCompletedMonument
+          ? '⛪ Große Kathedrale vollendet ✓'
+          : `${inhabitants}/80 Einw. · ${hasAristocratOrMetropolis ? 'Aristokraten/Metropole ✓' : `Stufe: ${getTierNameDe(this.unlockedTier)} → Aristokraten / Kathedrale`}`,
         progress: metroProgress,
         achieved: metroAchieved,
       },
@@ -1693,6 +2230,16 @@ export class SimWorld {
     world.syncSettlementStorageCapacities();
     world.syncUnlockedTier();
     world.syncActiveResources();
+    if (snapshot.fogOfWar) {
+      if (snapshot.fogOfWar.enabled && world.fog.enabled) {
+        world.fog.applyRevealedIndices(snapshot.fogOfWar.exploredCells);
+      } else if (!snapshot.fogOfWar.enabled && world.fog.enabled) {
+        world.fog.cells.fill(1);
+      }
+    } else if (world.fog.enabled) {
+      world.revealAllPlayerVision();
+    }
+    world.pendingFogReveals.length = 0;
     world.refreshEconomyStats();
     return world;
   }
@@ -2052,6 +2599,15 @@ export class SimWorld {
       if (stepped) aiChanged = true;
     }
 
+    if (tick % 4 === 0) {
+      this.revealMovingPlayerUnitsVision();
+    }
+    if (tick % 8 === 0) {
+      this.stepShipEscortsAndPatrols();
+    }
+    if (tick % 256 === 0) {
+      this.restockFreeTraderTick();
+    }
     const neutralChanged = stepNeutralActors({
       tick,
       grid: this.grid,
@@ -2204,9 +2760,106 @@ export class SimWorld {
     if (!path) return false;
     ship.attackTargetShipId = 0;
     ship.attackTargetBuildingId = 0;
+    ship.escortShipId = null;
+    ship.patrolOrigin = null;
+    ship.patrolTarget = null;
     if (ship.tradeRoute) ship.tradeRoute.enabled = false;
     ship.setPath(path);
     return true;
+  }
+
+  setShipEscort(shipId: number, targetShipId: number | null): { ok: boolean; message: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, message: 'Schiff nicht gefunden.' };
+    }
+    if (targetShipId === null) {
+      ship.escortShipId = null;
+      return { ok: true, message: `${ship.name}: Eskorte beendet.` };
+    }
+    if (targetShipId === shipId) {
+      return { ok: false, message: 'Ein Schiff kann sich nicht selbst eskortieren.' };
+    }
+    const target = this.ships.get(targetShipId);
+    if (!target || target.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, message: 'Zielschiff für Eskorte nicht gefunden.' };
+    }
+    ship.escortShipId = target.id;
+    ship.patrolOrigin = null;
+    ship.patrolTarget = null;
+    if (ship.tradeRoute) ship.tradeRoute.enabled = false;
+    this.navigateShipInternal(ship, Math.round(target.x), Math.round(target.y));
+    return { ok: true, message: `🛡 ${ship.name} eskortiert nun ${target.name}.` };
+  }
+
+  setShipPatrol(shipId: number, targetX?: number, targetY?: number): { ok: boolean; message: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, message: 'Schiff nicht gefunden.' };
+    }
+    if (targetX === undefined || targetY === undefined) {
+      ship.patrolOrigin = null;
+      ship.patrolTarget = null;
+      return { ok: true, message: `${ship.name}: Patrouille gestoppt.` };
+    }
+    const dock = this.waterPathfinder.findNearestDockTile(this.grid, Math.round(targetX), Math.round(targetY), 8);
+    if (!dock) {
+      return { ok: false, message: 'Kein schiffbares Gewässer am Patrouillenpunkt.' };
+    }
+    const originX = Math.round(ship.x);
+    const originY = Math.round(ship.y);
+    if (Math.hypot(dock[0] - originX, dock[1] - originY) < 2) {
+      return { ok: false, message: 'Patrouillenpunkt liegt zu nah an der aktuellen Position.' };
+    }
+    const path = this.waterPathfinder.findPath(this.grid, originX, originY, dock[0], dock[1]);
+    if (!path || path.length <= 1) {
+      return { ok: false, message: 'Kein Seeweg zum Patrouillenpunkt gefunden.' };
+    }
+    ship.escortShipId = null;
+    if (ship.tradeRoute) ship.tradeRoute.enabled = false;
+    ship.patrolOrigin = { x: originX, y: originY };
+    ship.patrolTarget = { x: dock[0], y: dock[1] };
+    ship.patrolGoingToTarget = true;
+    ship.setPath(path);
+    return { ok: true, message: `🔁 ${ship.name} patrouilliert nun zwischen (${originX}, ${originY}) und (${dock[0]}, ${dock[1]}).` };
+  }
+
+  private navigateShipInternal(ship: ShipEntity, targetX: number, targetY: number): boolean {
+    const dock = this.waterPathfinder.findNearestDockTile(this.grid, targetX, targetY, 8);
+    if (!dock) return false;
+    const path = this.waterPathfinder.findPath(this.grid, Math.round(ship.x), Math.round(ship.y), dock[0], dock[1]);
+    if (!path || path.length <= 1) return false;
+    ship.setPath(path);
+    return true;
+  }
+
+  private stepShipEscortsAndPatrols(): void {
+    for (const ship of this.ships.values()) {
+      if (ship.ownerId !== HUMAN_PLAYER_ID) continue;
+
+      if (ship.escortShipId !== null) {
+        const target = this.ships.get(ship.escortShipId);
+        if (!target) {
+          ship.escortShipId = null;
+          continue;
+        }
+        const dist = Math.hypot(target.x - ship.x, target.y - ship.y);
+        if (dist > 4.5 && ship.state === 'IDLE') {
+          this.navigateShipInternal(ship, Math.round(target.x), Math.round(target.y));
+        }
+        continue;
+      }
+
+      if (ship.patrolOrigin && ship.patrolTarget && ship.state === 'IDLE') {
+        const dest = ship.patrolGoingToTarget ? ship.patrolTarget : ship.patrolOrigin;
+        const distToDest = Math.hypot(dest.x - ship.x, dest.y - ship.y);
+        if (distToDest <= 2.5) {
+          ship.patrolGoingToTarget = !ship.patrolGoingToTarget;
+        }
+        const nextDest = ship.patrolGoingToTarget ? ship.patrolTarget : ship.patrolOrigin;
+        this.navigateShipInternal(ship, nextDest.x, nextDest.y);
+      }
+    }
   }
 
   attackShip(attackerShipId: number, targetShipId: number): boolean {
@@ -2310,20 +2963,26 @@ export class SimWorld {
 
   recruitSoldier(
     barracksId: number,
+    unitTypeId: number = UNITS.SWORDSMAN,
   ): { ok: true; unit: GroundUnitEntity } | { ok: false; reason: BuildRejectionReason } {
     const barracks = this.buildings.get(barracksId);
     if (!barracks || barracks.buildingId !== BUILDINGS.BARRACKS || barracks.underConstruction) {
       return { ok: false, reason: 'BLOCKED' };
     }
+    const isMusketeer = unitTypeId === UNITS.MUSKETEER;
+    const goldCost = isMusketeer ? 350 : 300;
     const islandId = this.getBuildingIsland(barracks);
     const inv = this.settlements.get(islandId);
     const wallet = this.getWallet(barracks.ownerId);
     const eb = this.econBuildings.get(barracksId);
-    if (!inv || !wallet || wallet.gold < 300) {
+    if (!inv || !wallet || wallet.gold < goldCost) {
       return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
     }
     const hasSword = (eb?.storage.get(RES.SWORD) ?? 0) >= 1 || inv.get(RES.SWORD) >= 1;
     if (!hasSword) {
+      return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
+    }
+    if (isMusketeer && inv.get(RES.TOOLS) < 1) {
       return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
     }
 
@@ -2336,17 +2995,27 @@ export class SimWorld {
     );
     if (!spawn) return { ok: false, reason: 'BLOCKED' };
 
-    wallet.gold -= 300;
+    wallet.gold -= goldCost;
     if (!eb || eb.storage.remove(RES.SWORD, 1) <= 0) inv.consume(RES.SWORD, 1);
+    if (isMusketeer) inv.consume(RES.TOOLS, 1);
 
     const id = this.nextGroundUnitId++;
     const num = id - 200_000 + 1;
-    const unit = new GroundUnitEntity(id, `Schwertkämpfer #${num}`, spawn[0], spawn[1], barracks.ownerId);
+    const label = isMusketeer ? `Musketier #${num}` : `Schwertkämpfer #${num}`;
+    const unit = new GroundUnitEntity(
+      id,
+      label,
+      spawn[0],
+      spawn[1],
+      barracks.ownerId,
+      isMusketeer ? UNITS.MUSKETEER : UNITS.SWORDSMAN,
+    );
     this.groundUnits.set(id, unit);
     this.syncActiveResources();
     this.refreshEconomyStats();
     if (barracks.ownerId === HUMAN_PLAYER_ID) {
-      this.diplomacy.pushEvent(this.loop.getTick(), `${unit.name} in der Kaserne rekrutiert (-300 G, -1 Schwert)`);
+      const costText = isMusketeer ? '-350 G, -1 Schwert, -1 Werkz.' : '-300 G, -1 Schwert';
+      this.diplomacy.pushEvent(this.loop.getTick(), `${unit.name} in der Kaserne rekrutiert (${costText})`);
     }
     return { ok: true, unit };
   }
@@ -2753,6 +3422,67 @@ export class SimWorld {
     };
   }
 
+  upgradeAllReadyHouses(
+    islandId?: number,
+  ): { upgraded: number; diff: MutationDiff; message: string } {
+    const targetIsland = islandId ?? this.activeIslandId;
+    const inv = this.settlements.get(targetIsland);
+    const diff: MutationDiff = {
+      addedBuildings: [],
+      updatedBuildings: [],
+      removedBuildingIds: [],
+      claimedTiles: [],
+    };
+    if (!inv) {
+      return { upgraded: 0, diff, message: 'Keine aktive Siedlung zum Ausbauen.' };
+    }
+
+    let upgraded = 0;
+    for (const eb of this.econBuildings.values()) {
+      if (eb.instance.ownerId !== HUMAN_PLAYER_ID) continue;
+      if (eb.instance.buildingId !== BUILDINGS.RESIDENTIAL) continue;
+      if (this.getBuildingIsland(eb.instance) !== targetIsland) continue;
+      const cov = this.getHouseCoverage(eb);
+      if (
+        tryUpgradeResidentialHouse(
+          eb,
+          inv,
+          cov,
+          this.gameData,
+          this.loop.prng,
+          diff.updatedBuildings,
+        )
+      ) {
+        upgraded++;
+        if (eb.instance.level > this.unlockedTier) {
+          this.unlockedTier = Math.min(TIER.ARISTOCRATS, eb.instance.level);
+        }
+      }
+    }
+
+    if (upgraded > 0) {
+      this.syncActiveResources();
+      this.refreshEconomyStats();
+      this.pendingSoundCues.push({ key: 'events_new_era', x: 0, y: 0 });
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `⬆ Massen-Ausbau: ${upgraded} Wohnh${upgraded === 1 ? 'aus' : 'äuser'} aufgestiegen!`,
+        { kind: 'success' },
+      );
+      return {
+        upgraded,
+        diff,
+        message: `⬆ ${upgraded} Wohnh${upgraded === 1 ? 'aus' : 'äuser'} ausgebaut!`,
+      };
+    }
+
+    return {
+      upgraded: 0,
+      diff,
+      message: 'Keine Wohnhäuser bereit (Zufriedenheit ≥ 80%, Bedürfnisse & Baumaterial erforderlich).',
+    };
+  }
+
   placeBuilding(
     buildingId: number,
     gx: number,
@@ -2838,7 +3568,12 @@ export class SimWorld {
     const diff: MutationDiff = { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] };
     for (const tearId of check.tearIds) this.removeBuildingInternal(tearId, diff);
 
-    const preferredTier = def.actionsets[def.tier] ? def.tier : TIER.SAILORS;
+    const preferredTier =
+      buildingId === BUILDINGS.MONUMENT
+        ? 0
+        : def.actionsets[def.tier]
+          ? def.tier
+          : TIER.SAILORS;
     const tierKey = def.actionsets[preferredTier]
       ? preferredTier
       : Number(Object.keys(def.actionsets)[0] ?? TIER.SAILORS);
@@ -2874,6 +3609,7 @@ export class SimWorld {
     };
 
     this.buildings.set(id, inst);
+    this.revealBuildingVision(inst);
     this.grid.setBuildingFootprint(inst.x, inst.y, inst.sizeX, inst.sizeY, id, roadTier);
     if (!isRoad) {
       const eb = createEconomyBuilding(inst, def, this.gameData, this.enableFiniteDeposits);
@@ -3245,10 +3981,12 @@ export class SimWorld {
     cov.getTogether = false;
     cov.hygiene = false;
     cov.doctor = false;
+    cov.monumentBonus = 0;
 
     const hx = house.instance.x + house.instance.sizeX * 0.5 - 0.5;
     const hy = house.instance.y + house.instance.sizeY * 0.5 - 0.5;
     const houseRadius = house.def.radius > 0 ? house.def.radius : 12;
+    const houseIsland = this.getBuildingIsland(house.instance);
 
     for (const eb of this.econBuildings.values()) {
       if (eb.onFire || eb.underConstruction) continue;
@@ -3273,6 +4011,16 @@ export class SimWorld {
         cov.hygiene = true;
       } else if (bid === BUILDINGS.DOCTOR && dist <= (eb.def.radius > 0 ? eb.def.radius + 3 : houseRadius + 2)) {
         cov.doctor = true;
+      } else if (
+        bid === BUILDINGS.MONUMENT &&
+        eb.instance.ownerId === house.instance.ownerId &&
+        this.getBuildingIsland(eb.instance) === houseIsland
+      ) {
+        if (eb.instance.level >= 1) {
+          cov.faith = true;
+          const bonus = eb.instance.level >= 3 ? 25 : eb.instance.level === 2 ? 18 : 10;
+          if (bonus > (cov.monumentBonus ?? 0)) cov.monumentBonus = bonus;
+        }
       }
     }
     return cov;

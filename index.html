@@ -2867,6 +2867,19 @@
           <div id="ship-cargo-list"></div>
         </div>
       </div>
+      <div id="ship-trade-box" style="display: none; flex-direction: column; gap: 5px; padding: 6px; border-radius: 6px; background: rgba(30, 41, 59, 0.78); border: 1px solid rgba(244, 211, 94, 0.42)">
+        <div id="ship-trade-status" class="diplo-meta" style="color: #fde047; font-weight: 600">⚖ Direkthandel</div>
+        <select id="ship-trade-res" title="Ware zum Kaufen oder Verkaufen wählen"></select>
+        <div class="ship-cargo-btn-row">
+          <button id="btn-trade-buy-1" type="button" class="ship-cargo-load-btn" title="1 Einheit kaufen">🛒 +1</button>
+          <button id="btn-trade-buy-5" type="button" class="ship-cargo-load-btn" title="5 Einheiten kaufen">🛒 +5</button>
+          <button id="btn-trade-sell-1" type="button" class="ship-cargo-unload-btn" title="1 Einheit verkaufen">💰 -1</button>
+          <button id="btn-trade-sell-5" type="button" class="ship-cargo-unload-btn" title="5 Einheiten verkaufen">💰 -5</button>
+        </div>
+        <button id="btn-trade-sell-all" type="button" style="border-color: rgba(244, 211, 94, 0.45); color: #fde047">
+          💰 Gesamte Schiffsladung verkaufen
+        </button>
+      </div>
       <div id="ship-troops" class="diplo-meta">⚔ Truppen an Bord: 0 / 4</div>
       <div class="ship-row">
         <button id="btn-embark-soldiers" type="button" style="flex: 1; display: none" title="Nahe eigene Soldaten (≤ 10 Felder) an Bord nehmen">
@@ -2879,6 +2892,14 @@
       <button id="btn-command-ship" type="button" style="display: none; border-color: rgba(244, 211, 94, 0.55); color: #f4d35e">
         ⚓ Ziel auf Karte wählen
       </button>
+      <div class="ship-row" id="ship-escort-patrol-row" style="display: none">
+        <button id="btn-ship-escort" type="button" style="flex: 1" title="Begleitet und schützt ein eigenes Handelsschiff">
+          🛡 Eskorte
+        </button>
+        <button id="btn-ship-patrol" type="button" style="flex: 1" title="Pendelt zwischen aktueller Position und gewähltem Zielpunkt">
+          🔁 Patrouille
+        </button>
+      </div>
       <button id="btn-repair-ship" type="button" style="display: none">🔧 Schiff reparieren (Werft)</button>
       <button id="btn-build-ship" type="button" style="display: none">
         Huker bauen (550 G · 8 H · 1 W)
@@ -3234,6 +3255,10 @@
                   <label class="start-check-row">
                     <input id="start-disasters-chk" type="checkbox" checked />
                     <span>🔥 Katastrophen (Brand/Pest)</span>
+                  </label>
+                  <label class="start-check-row" style="grid-column: span 2">
+                    <input id="start-fog-chk" type="checkbox" checked />
+                    <span>🌫 Nebel des Krieges (Inseln mit Schiff erkunden)</span>
                   </label>
                 </div>
               </div>

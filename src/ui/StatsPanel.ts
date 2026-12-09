@@ -43,16 +43,26 @@ export interface StatsPanelCallbacks {
   onCloseInspector: () => void;
   onRepairBuilding?: (buildingInstanceId: number) => void;
   onUpgradeBuilding?: (buildingInstanceId: number) => void;
+  onUpgradeAllHouses?: () => void;
   onCopyBuilding?: (buildingId: number) => void;
-  onRecruitSoldier?: (barracksId: number) => void;
+  onRecruitSoldier?: (barracksId: number, unitTypeId?: number) => void;
   onTogglePauseBuilding?: (buildingInstanceId: number) => void;
   onSetTaxRate?: (taxRate: number) => void;
   onSetUpgradeLock?: (locked: boolean) => void;
   onCommandShip?: (shipId: number) => void;
+  onSetShipEscort?: (shipId: number, targetShipId: number | null) => void;
+  onStartShipPatrol?: (shipId: number, cancel?: boolean) => void;
   onEmbarkSoldiers?: (shipId: number) => void;
   onDisembarkSoldiers?: (shipId: number) => void;
   onRepairShip?: (shipId: number) => void;
   onTransferShipCargo?: (shipId: number, warehouseId: number, resourceId: number, amount: number) => void;
+  onTradeShipWithPartner?: (
+    shipId: number,
+    partnerKind: 'trader' | 'ai',
+    partnerId: number,
+    resourceId: number,
+    amount: number,
+  ) => void;
   onCommandArmy?: () => void;
   onSetArmyStance?: (stance: ArmyStance) => void;
 }
@@ -247,18 +257,27 @@ export class StatsPanel {
     ship: ShipSummary,
     playerSoldiersOnLand: number,
     nearWarehouseResources?: Record<number, number>,
+    friendlyShips?: readonly ShipSummary[],
   ): void {
     if (!this.inspectorEl) return;
     const whResSig = nearWarehouseResources
       ? `${nearWarehouseResources[RES.BOARDS] ?? 0},${nearWarehouseResources[RES.TOOLS] ?? 0},${nearWarehouseResources[RES.BRICKS] ?? 0},${nearWarehouseResources[RES.FOOD] ?? 0}`
       : '';
-    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.capacity}:${ship.nearWarehouseId ?? 0}:${whResSig}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
+    const tpSig = ship.nearTradePartner
+      ? `${ship.nearTradePartner.kind}:${ship.nearTradePartner.partnerId}:${ship.nearTradePartner.stance}:${JSON.stringify(ship.nearTradePartner.stock)}`
+      : '';
+    const escortTarget =
+      ship.escortShipId && friendlyShips
+        ? friendlyShips.find((s) => s.id === ship.escortShipId)?.name ?? ''
+        : '';
+    const otherCount = friendlyShips ? friendlyShips.filter((s) => s.id !== ship.id).length : 0;
+    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.capacity}:${ship.nearWarehouseId ?? 0}:${whResSig}:${tpSig}:${ship.escortShipId ?? 0}:${escortTarget}:${ship.patrolActive ? 1 : 0}:${otherCount}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
     if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
     this.inspectorGuard.runOrDefer(() => {
       if (!this.inspectorEl) return;
       if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
       this.lastInspectorSig = sig;
-      this.renderShipInspectorNow(ship, playerSoldiersOnLand, nearWarehouseResources);
+      this.renderShipInspectorNow(ship, playerSoldiersOnLand, nearWarehouseResources, friendlyShips);
     });
   }
 
@@ -266,6 +285,7 @@ export class StatsPanel {
     ship: ShipSummary,
     playerSoldiersOnLand: number,
     nearWarehouseResources?: Record<number, number>,
+    friendlyShips?: readonly ShipSummary[],
   ): void {
     if (!this.inspectorEl) return;
     this.inspectorEl.style.display = 'flex';
@@ -371,6 +391,50 @@ export class StatsPanel {
       }
     }
 
+    if (ship.nearTradePartner) {
+      const tp = ship.nearTradePartner;
+      const freeSpace = Math.max(0, ship.capacity - totalCargo);
+      const tradeHead = document.createElement('div');
+      tradeHead.className = 'insp-section-label';
+      tradeHead.textContent = `⚖ Direkthandel · ${tp.name}`;
+      this.inspectorEl.appendChild(tradeHead);
+
+      const quickBuyRow = document.createElement('div');
+      quickBuyRow.className = 'insp-actions';
+      const featured: ReadonlyArray<{ id: number; label: string }> = [
+        { id: RES.TOOLS, label: 'Werkzeug' },
+        { id: RES.BOARDS, label: 'Bretter' },
+        { id: RES.BRICKS, label: 'Ziegel' },
+        { id: RES.FOOD, label: 'Nahrung' },
+      ];
+      for (const r of featured) {
+        const avail = tp.stock[r.id] ?? 0;
+        const price = tp.buyPrices[r.id] ?? 12;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'insp-btn success';
+        btn.style.minWidth = '72px';
+        btn.disabled = freeSpace <= 0 || avail <= 0;
+        btn.textContent = `🛒 +5 ${r.label}`;
+        btn.title = `${r.label} kaufen (${price} G/Stk · Vorrat: ${avail})`;
+        btn.onclick = () => this.callbacks?.onTradeShipWithPartner?.(ship.id, tp.kind, tp.partnerId, r.id, 5);
+        quickBuyRow.appendChild(btn);
+      }
+      this.inspectorEl.appendChild(quickBuyRow);
+
+      if (totalCargo > 0) {
+        const sellRow = document.createElement('div');
+        sellRow.className = 'insp-actions';
+        const sellAllBtn = document.createElement('button');
+        sellAllBtn.type = 'button';
+        sellAllBtn.className = 'insp-btn primary';
+        sellAllBtn.textContent = `💰 Gesamte Ladung (${totalCargo}) verkaufen`;
+        sellAllBtn.onclick = () => this.callbacks?.onTradeShipWithPartner?.(ship.id, tp.kind, tp.partnerId, 0, -999);
+        sellRow.appendChild(sellAllBtn);
+        this.inspectorEl.appendChild(sellRow);
+      }
+    }
+
     const actions = document.createElement('div');
     actions.className = 'insp-actions';
     const cmdBtn = document.createElement('button');
@@ -379,6 +443,41 @@ export class StatsPanel {
     cmdBtn.textContent = '⚓ Ziel wählen';
     cmdBtn.onclick = () => this.callbacks?.onCommandShip?.(ship.id);
     actions.appendChild(cmdBtn);
+
+    if (isFrigate) {
+      const otherFriendly = (friendlyShips ?? []).filter((s) => s.id !== ship.id);
+      const escorted = ship.escortShipId
+        ? otherFriendly.find((s) => s.id === ship.escortShipId)
+        : undefined;
+      if (escorted) {
+        const stopEscortBtn = document.createElement('button');
+        stopEscortBtn.type = 'button';
+        stopEscortBtn.className = 'insp-btn success';
+        stopEscortBtn.textContent = `🛡 Eskorte (${escorted.name}) beenden`;
+        stopEscortBtn.onclick = () => this.callbacks?.onSetShipEscort?.(ship.id, null);
+        actions.appendChild(stopEscortBtn);
+      } else if (otherFriendly.length > 0) {
+        const preferred =
+          otherFriendly.find((s) => s.unitTypeId !== UNITS.FRIGATE) ?? otherFriendly[0]!;
+        const escortBtn = document.createElement('button');
+        escortBtn.type = 'button';
+        escortBtn.className = 'insp-btn';
+        escortBtn.textContent = `🛡 Eskortiere ${preferred.name}`;
+        escortBtn.title = 'Fregatte begleitet und schützt dieses Schiff automatisch';
+        escortBtn.onclick = () => this.callbacks?.onSetShipEscort?.(ship.id, preferred.id);
+        actions.appendChild(escortBtn);
+      }
+
+      const patrolBtn = document.createElement('button');
+      patrolBtn.type = 'button';
+      patrolBtn.className = ship.patrolActive ? 'insp-btn success' : 'insp-btn';
+      patrolBtn.textContent = ship.patrolActive ? '⏹ Patrouille stoppen' : '🔁 Patrouille setzen';
+      patrolBtn.title = ship.patrolActive
+        ? 'Laufende Seepatrouille beenden'
+        : 'Danach auf eine Wasserstelle klicken, um zwischen hier und dort zu patrouillieren';
+      patrolBtn.onclick = () => this.callbacks?.onStartShipPatrol?.(ship.id, Boolean(ship.patrolActive));
+      actions.appendChild(patrolBtn);
+    }
 
     if (cap > 0) {
       const embBtn = document.createElement('button');
@@ -420,7 +519,7 @@ export class StatsPanel {
       this.inspectorEl.style.display = 'none';
       return;
     }
-    const sig = `soldier:${soldier?.id ?? 'army'}:${soldier ? `${soldier.hp}/${soldier.maxHp}:${Math.round(soldier.x)},${Math.round(soldier.y)}:${soldier.state}` : 'none'}:${totalLandSoldiers}:${armyStance}`;
+    const sig = `soldier:${soldier?.id ?? 'army'}:${soldier ? `${soldier.unitTypeId}:${soldier.hp}/${soldier.maxHp}:${Math.round(soldier.x)},${Math.round(soldier.y)}:${soldier.state}` : 'none'}:${totalLandSoldiers}:${armyStance}`;
     if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
     this.inspectorGuard.runOrDefer(() => {
       if (!this.inspectorEl) return;
@@ -440,13 +539,14 @@ export class StatsPanel {
     this.inspectorEl.dataset['category'] = 'combat';
     this.inspectorEl.replaceChildren();
 
+    const isMusketeer = soldier?.unitTypeId === UNITS.MUSKETEER;
     const title = soldier ? soldier.name : `Insel-Armee (${totalLandSoldiers} Soldaten)`;
     const sub = soldier
-      ? `Schwertkämpfer · Pos (${Math.round(soldier.x)}, ${Math.round(soldier.y)}) · Sold: 10 G/Min`
+      ? `${isMusketeer ? 'Musketier · Fernkampf (6,5 Felder)' : 'Schwertkämpfer · Nahkampf'} · Pos (${Math.round(soldier.x)}, ${Math.round(soldier.y)}) · Sold: 10 G/Min`
       : `Gruppenbefehl aktiv · Sold gesamt: ${totalLandSoldiers * 10} G/Min`;
     this.inspectorEl.appendChild(
       this.createInspectorHeader(
-        '⚔',
+        isMusketeer ? '🔫' : '⚔',
         title,
         sub,
         soldier ? { x: soldier.x, y: soldier.y } : undefined,
@@ -470,7 +570,9 @@ export class StatsPanel {
       statusBanner.className = `insp-status-banner ${soldier.state === 'FIGHTING' ? 'danger' : soldier.state === 'MARCHING' ? 'ok' : 'neutral'}`;
       statusBanner.textContent =
         soldier.state === 'FIGHTING'
-          ? '⚔ Im Nahkampf!'
+          ? isMusketeer
+            ? '🔫 Im Feuergefecht!'
+            : '⚔ Im Nahkampf!'
           : soldier.state === 'MARCHING'
             ? '🥾 Marschiert zum Ziel'
             : '🛡 Bereit (Rechtsklick / Tippen für Ziel)';
@@ -1079,14 +1181,34 @@ export class StatsPanel {
       actions.appendChild(repairBtn);
     }
 
+    if (!info.underConstruction && info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.RESIDENTIAL) {
+      const massUpBtn = document.createElement('button');
+      massUpBtn.type = 'button';
+      massUpBtn.id = 'btn-upgrade-all-houses';
+      massUpBtn.className = 'insp-btn success';
+      massUpBtn.textContent = '⬆ Alle bereiten Häuser ausbauen';
+      massUpBtn.title = 'Wertet alle aufstiegsbereiten Wohnhäuser auf dieser Insel gleichzeitig auf';
+      massUpBtn.onclick = () => this.callbacks?.onUpgradeAllHouses?.();
+      actions.appendChild(massUpBtn);
+    }
+
     if (!info.underConstruction && info.ownerId === FACTIONS.PLAYER && info.buildingId === BUILDINGS.BARRACKS) {
       const recruitBtn = document.createElement('button');
       recruitBtn.type = 'button';
       recruitBtn.id = 'btn-recruit-soldier';
       recruitBtn.className = 'insp-btn primary';
       recruitBtn.textContent = '⚔ Schwertkämpfer (300 G · 1 Schwert)';
-      recruitBtn.onclick = () => this.callbacks?.onRecruitSoldier?.(info.id);
+      recruitBtn.onclick = () => this.callbacks?.onRecruitSoldier?.(info.id, UNITS.SWORDSMAN);
       actions.appendChild(recruitBtn);
+
+      const musketBtn = document.createElement('button');
+      musketBtn.type = 'button';
+      musketBtn.id = 'btn-recruit-musketeer';
+      musketBtn.className = 'insp-btn primary';
+      musketBtn.textContent = '🔫 Musketier (350 G · 1 Schwert · 1 Werkz.)';
+      musketBtn.title = 'Fernkampf-Infanterie mit 6,5 Feldern Reichweite';
+      musketBtn.onclick = () => this.callbacks?.onRecruitSoldier?.(info.id, UNITS.MUSKETEER);
+      actions.appendChild(musketBtn);
     }
 
     if (actions.childElementCount > 0) {
@@ -1559,6 +1681,16 @@ export class StatsPanel {
       }
 
       this.populationEl.append(capLine, capTrack, popAdvice, foodCard, tierCard);
+      if (pop.houseCount > 0 && this.callbacks?.onUpgradeAllHouses) {
+        const massBtn = document.createElement('button');
+        massBtn.type = 'button';
+        massBtn.className = 'insp-btn success';
+        massBtn.style.width = '100%';
+        massBtn.style.marginTop = '4px';
+        massBtn.textContent = '⬆ Alle bereiten Häuser ausbauen';
+        massBtn.onclick = () => this.callbacks?.onUpgradeAllHouses?.();
+        this.populationEl.appendChild(massBtn);
+      }
     }
 
     if (this.tiersEl) {

@@ -60,6 +60,7 @@ export const UNITS = {
   FRIGATE: 1000020,
   DISASTER_RECOVERY_COLLECTOR: 1000022,
   SWORDSMAN: 1000023,
+  MUSKETEER: 1000024,
   PLAYER_SHIP: 1000001,
 } as const;
 
@@ -129,6 +130,7 @@ export const BUILDINGS = {
   FORESTER: 78,
   SALINE: 86,
   PUBLIC_BATH: 87,
+  MONUMENT: 88,
 } as const;
 
 export const RES = {

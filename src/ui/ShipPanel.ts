@@ -16,6 +16,8 @@ export interface ShipPanelCallbacks {
   onSelectShip: (shipId: number | null) => void;
   onFocusShip: (shipId: number) => void;
   onCommandShip?: (shipId: number) => void;
+  onSetShipEscort?: (shipId: number, targetShipId: number | null) => void;
+  onStartShipPatrol?: (shipId: number, cancel?: boolean) => void;
   onSelectSettlement: (islandId: number) => void;
   onBuildShip: (unitTypeId: number) => void;
   onRepairShip: (shipId: number) => void;
@@ -27,6 +29,13 @@ export interface ShipPanelCallbacks {
   onTransferShipCargo?: (
     shipId: number,
     warehouseId: number,
+    resourceId: number,
+    amount: number,
+  ) => void;
+  onTradeShipWithPartner?: (
+    shipId: number,
+    partnerKind: 'trader' | 'ai',
+    partnerId: number,
     resourceId: number,
     amount: number,
   ) => void;
@@ -59,6 +68,9 @@ export class ShipPanel {
   private readonly hudToggleBtn = document.getElementById('btn-ships') as HTMLButtonElement | null;
   private readonly closeBtn = document.getElementById('btn-ship-panel-close') as HTMLButtonElement | null;
   private readonly commandBtn = document.getElementById('btn-command-ship') as HTMLButtonElement | null;
+  private readonly escortPatrolRow = document.getElementById('ship-escort-patrol-row');
+  private readonly escortBtn = document.getElementById('btn-ship-escort') as HTMLButtonElement | null;
+  private readonly patrolBtn = document.getElementById('btn-ship-patrol') as HTMLButtonElement | null;
   private readonly settlementSel = document.getElementById('settlement-select') as HTMLSelectElement | null;
   private readonly settlementFertEl = document.getElementById('settlement-fertilities');
   private readonly shipSel = document.getElementById('ship-select') as HTMLSelectElement | null;
@@ -78,6 +90,14 @@ export class ShipPanel {
   private readonly cargoUnload10Btn = document.getElementById('btn-cargo-unload-10') as HTMLButtonElement | null;
   private readonly cargoUnloadAllBtn = document.getElementById('btn-cargo-unload-all') as HTMLButtonElement | null;
   private readonly shipCargoListEl = document.getElementById('ship-cargo-list');
+  private readonly shipTradeBox = document.getElementById('ship-trade-box');
+  private readonly shipTradeStatusEl = document.getElementById('ship-trade-status');
+  private readonly shipTradeResSel = document.getElementById('ship-trade-res') as HTMLSelectElement | null;
+  private readonly tradeBuy1Btn = document.getElementById('btn-trade-buy-1') as HTMLButtonElement | null;
+  private readonly tradeBuy5Btn = document.getElementById('btn-trade-buy-5') as HTMLButtonElement | null;
+  private readonly tradeSell1Btn = document.getElementById('btn-trade-sell-1') as HTMLButtonElement | null;
+  private readonly tradeSell5Btn = document.getElementById('btn-trade-sell-5') as HTMLButtonElement | null;
+  private readonly tradeSellAllBtn = document.getElementById('btn-trade-sell-all') as HTMLButtonElement | null;
   private readonly shipTroopsEl = document.getElementById('ship-troops');
   private readonly embarkBtn = document.getElementById('btn-embark-soldiers') as HTMLButtonElement | null;
   private readonly disembarkBtn = document.getElementById('btn-disembark-soldiers') as HTMLButtonElement | null;
@@ -126,6 +146,7 @@ export class ShipPanel {
   private lastKontorTradeSig = '';
   private lastCargoResSig = '';
   private lastCargoListSig = '';
+  private lastTradeResSig = '';
 
   setCollapsible(collapsible: boolean): void {
     this.collapsible = collapsible;
@@ -173,6 +194,29 @@ export class ShipPanel {
           this.callbacks?.onCommandShip?.(this.selectedShipId);
           if (this.collapsible) this.setVisible(false);
         }
+      };
+    }
+    if (this.escortBtn) {
+      this.escortBtn.onclick = () => {
+        const ship = this.ships.find((s) => s.id === this.selectedShipId);
+        if (!ship) return;
+        if (ship.escortShipId) {
+          this.callbacks?.onSetShipEscort?.(ship.id, null);
+          return;
+        }
+        const others = this.ships.filter((s) => s.id !== ship.id);
+        const target = others.find((s) => s.unitTypeId !== UNITS.FRIGATE) ?? others[0];
+        if (target) {
+          this.callbacks?.onSetShipEscort?.(ship.id, target.id);
+        }
+      };
+    }
+    if (this.patrolBtn) {
+      this.patrolBtn.onclick = () => {
+        const ship = this.ships.find((s) => s.id === this.selectedShipId);
+        if (!ship) return;
+        this.callbacks?.onStartShipPatrol?.(ship.id, Boolean(ship.patrolActive));
+        if (!ship.patrolActive && this.collapsible) this.setVisible(false);
       };
     }
     if (this.embarkBtn) {
@@ -293,6 +337,25 @@ export class ShipPanel {
     bindTransferBtn(this.cargoUnload5Btn, -5);
     bindTransferBtn(this.cargoUnload10Btn, -10);
     bindTransferBtn(this.cargoUnloadAllBtn, -999, true);
+
+    const bindDirectTradeBtn = (btn: HTMLButtonElement | null, amount: number, sellAll = false): void => {
+      if (!btn) return;
+      btn.onclick = () => {
+        const ship = this.ships.find((s) => s.id === this.selectedShipId);
+        const partner = ship?.nearTradePartner;
+        if (!ship || !partner) return;
+        const resId = sellAll
+          ? 0
+          : Number.parseInt(this.shipTradeResSel?.value ?? String(RES.TOOLS), 10);
+        if (!sellAll && !Number.isFinite(resId)) return;
+        this.callbacks?.onTradeShipWithPartner?.(ship.id, partner.kind, partner.partnerId, resId, amount);
+      };
+    };
+    bindDirectTradeBtn(this.tradeBuy1Btn, 1);
+    bindDirectTradeBtn(this.tradeBuy5Btn, 5);
+    bindDirectTradeBtn(this.tradeSell1Btn, -1);
+    bindDirectTradeBtn(this.tradeSell5Btn, -5);
+    bindDirectTradeBtn(this.tradeSellAllBtn, -999, true);
   }
 
   setSelectedShipId(shipId: number | null): void {
@@ -494,18 +557,41 @@ export class ShipPanel {
       if (this.shipStateEl) this.shipStateEl.textContent = 'Kein Schiff gewählt';
       if (this.shipCargoEl) this.shipCargoEl.textContent = '-';
       if (this.shipCargoBox) this.shipCargoBox.style.display = 'none';
+      if (this.shipTradeBox) this.shipTradeBox.style.display = 'none';
       if (this.shipTroopsEl) this.shipTroopsEl.textContent = 'Truppen an Bord: -';
       if (this.embarkBtn) this.embarkBtn.style.display = 'none';
       if (this.disembarkBtn) this.disembarkBtn.style.display = 'none';
       if (this.repairShipBtn) this.repairShipBtn.style.display = 'none';
       if (this.commandBtn) this.commandBtn.style.display = 'none';
+      if (this.escortPatrolRow) this.escortPatrolRow.style.display = 'none';
       return;
     }
 
     if (this.commandBtn) this.commandBtn.style.display = 'block';
+    const isFrigate = ship.unitTypeId === UNITS.FRIGATE;
+    if (this.escortPatrolRow) {
+      this.escortPatrolRow.style.display = isFrigate ? 'flex' : 'none';
+    }
+    if (isFrigate && this.escortBtn) {
+      const others = this.ships.filter((s) => s.id !== ship.id);
+      const escorted = ship.escortShipId ? others.find((s) => s.id === ship.escortShipId) : undefined;
+      if (escorted) {
+        this.escortBtn.disabled = false;
+        this.escortBtn.textContent = `🛡 Eskorte aus`;
+        this.escortBtn.title = `Beendet Eskorte von ${escorted.name}`;
+      } else {
+        const pref = others.find((s) => s.unitTypeId !== UNITS.FRIGATE) ?? others[0];
+        this.escortBtn.disabled = !pref;
+        this.escortBtn.textContent = pref ? `🛡 Eskorte` : '🛡 Kein Ziel';
+        this.escortBtn.title = pref ? `Eskortiert ${pref.name}` : 'Kein zweites Schiff vorhanden';
+      }
+    }
+    if (isFrigate && this.patrolBtn) {
+      this.patrolBtn.textContent = ship.patrolActive ? '⏹ Patrouille' : '🔁 Patrouille';
+    }
 
     if (this.shipHpEl) {
-      const kindLabel = ship.unitTypeId === UNITS.FRIGATE ? 'Kriegsschiff' : 'Handelsschiff';
+      const kindLabel = isFrigate ? 'Kriegsschiff' : 'Handelsschiff';
       this.shipHpEl.textContent = `${kindLabel} · TP: ${ship.hp} / ${ship.maxHp}`;
     }
 
@@ -525,15 +611,19 @@ export class ShipPanel {
     const isTouchUi = typeof document !== 'undefined' && document.documentElement.classList.contains('touch-ui');
     const stateLabel = ship.repairing
       ? `🔧 In Werftreparatur (${Math.round((ship.repairProgress ?? 0) * 100)}%)`
-      : ship.state === 'SAILING'
-        ? 'Segelt'
-        : ship.state === 'TRADING'
-          ? 'Verlädt am Kontor'
-          : ship.tradeRoute?.enabled
-            ? 'Handelsroute aktiv'
-            : isTouchUi
-              ? 'Vor Anker (Tippe Ziel oder Schiff)'
-              : 'Vor Anker (Rechtsklick: Segeln)';
+      : ship.escortShipId
+        ? '🛡 Eskortiert Handelsschiff'
+        : ship.patrolActive
+          ? '🔁 Auf Seepatrouille'
+          : ship.state === 'SAILING'
+            ? 'Segelt'
+            : ship.state === 'TRADING'
+              ? 'Verlädt am Kontor'
+              : ship.tradeRoute?.enabled
+                ? 'Handelsroute aktiv'
+                : isTouchUi
+                  ? 'Vor Anker (Tippe Ziel oder Schiff)'
+                  : 'Vor Anker (Rechtsklick: Segeln)';
     if (this.shipStateEl) this.shipStateEl.textContent = stateLabel;
 
     const totalCargo = Object.values(ship.cargo).reduce((sum, v) => sum + (v > 0 ? v : 0), 0);
@@ -546,7 +636,10 @@ export class ShipPanel {
           ? `📦 Ladung (${totalCargo}/${ship.capacity}): ${cargoEntries.join(' · ')}`
           : `📦 Ladung: 0 / ${ship.capacity}`;
     }
-    this.renderGuard.runOrDefer(() => this.renderCargoBox(ship, totalCargo));
+    this.renderGuard.runOrDefer(() => {
+      this.renderCargoBox(ship, totalCargo);
+      this.renderTradeBox(ship, totalCargo);
+    });
 
     const embarked = ship.embarkedCount ?? 0;
     const capacity = ship.troopCapacity ?? 0;
@@ -671,6 +764,76 @@ export class ShipPanel {
         }
       }
     }
+  }
+
+  private renderTradeBox(ship: ShipSummary, totalCargo: number): void {
+    if (!this.shipTradeBox) return;
+    const tp = ship.nearTradePartner;
+    if (!tp) {
+      this.shipTradeBox.style.display = 'none';
+      return;
+    }
+    this.shipTradeBox.style.display = 'flex';
+    if (this.shipTradeStatusEl) {
+      this.shipTradeStatusEl.textContent = `⚖ Direkthandel · ${tp.name}`;
+    }
+
+    const resIds = new Set<number>(TRADE_RESOURCES.map((r) => r.id));
+    for (const k of Object.keys(tp.stock)) {
+      const id = Number.parseInt(k, 10);
+      if (Number.isFinite(id) && id !== RES.GOLD) resIds.add(id);
+    }
+    for (const [k, v] of Object.entries(ship.cargo)) {
+      const id = Number.parseInt(k, 10);
+      if (Number.isFinite(id) && id !== RES.GOLD && v > 0) resIds.add(id);
+    }
+    const orderedIds = [...resIds].sort((a, b) => {
+      const aHas = (tp.stock[a] ?? 0) + (ship.cargo[a] ?? 0) > 0 ? 0 : 1;
+      const bHas = (tp.stock[b] ?? 0) + (ship.cargo[b] ?? 0) > 0 ? 0 : 1;
+      if (aHas !== bHas) return aHas - bHas;
+      const aIdx = TRADE_RESOURCES.findIndex((r) => r.id === a);
+      const bIdx = TRADE_RESOURCES.findIndex((r) => r.id === b);
+      if (aIdx >= 0 && bIdx >= 0) return aIdx - bIdx;
+      if (aIdx >= 0) return -1;
+      if (bIdx >= 0) return 1;
+      return a - b;
+    });
+
+    if (this.shipTradeResSel) {
+      this.shipTradeResSel.onchange = () => this.renderDetails();
+      if (!this.renderGuard.hasFocusedInput()) {
+        const prevVal = this.shipTradeResSel.value;
+        const sig = `${tp.kind}:${tp.partnerId}:${orderedIds.map((id) => `${id}:${tp.stock[id] ?? 0}:${ship.cargo[id] ?? 0}:${tp.buyPrices[id] ?? 0}`).join('|')}`;
+        if (sig !== this.lastTradeResSig) {
+          this.lastTradeResSig = sig;
+          this.shipTradeResSel.replaceChildren();
+          for (const id of orderedIds) {
+            const opt = document.createElement('option');
+            opt.value = String(id);
+            const avail = tp.stock[id] ?? 0;
+            const onBoard = ship.cargo[id] ?? 0;
+            const buyP = tp.buyPrices[id] ?? 12;
+            const sellP = tp.sellPrices[id] ?? 8;
+            opt.textContent = `${getGermanResourceName(id)} (${avail} · K:${buyP}G / V:${sellP}G · Bord:${onBoard})`;
+            this.shipTradeResSel.appendChild(opt);
+          }
+          if (prevVal && orderedIds.some((id) => String(id) === prevVal)) {
+            this.shipTradeResSel.value = prevVal;
+          }
+        }
+      }
+    }
+
+    const selId = Number.parseInt(this.shipTradeResSel?.value ?? String(RES.TOOLS), 10);
+    const avail = Number.isFinite(selId) ? (tp.stock[selId] ?? 0) : 0;
+    const onShip = Number.isFinite(selId) ? (ship.cargo[selId] ?? 0) : 0;
+    const freeShip = Math.max(0, ship.capacity - totalCargo);
+
+    if (this.tradeBuy1Btn) this.tradeBuy1Btn.disabled = avail <= 0 || freeShip <= 0;
+    if (this.tradeBuy5Btn) this.tradeBuy5Btn.disabled = avail <= 0 || freeShip <= 0;
+    if (this.tradeSell1Btn) this.tradeSell1Btn.disabled = onShip <= 0;
+    if (this.tradeSell5Btn) this.tradeSell5Btn.disabled = onShip <= 0;
+    if (this.tradeSellAllBtn) this.tradeSellAllBtn.disabled = totalCargo <= 0;
   }
 
   private renderArmyBox(): void {

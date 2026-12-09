@@ -128,20 +128,147 @@ export function createForesterUnitDef(
 }
 
 /**
- * Ensures synthetic building & unit definitions (`GRAVEL_PATH`, `FORESTER`, `FORESTER_COLLECTOR`)
- * exist on a loaded `GameData` object, even when reading an older cached `game-data.json`.
+ * Builds the `BUILDINGS.MONUMENT` (`id = 88`, Grand Cathedral) 4-phase endgame monument.
+ * Uses existing original Unknown Horizons sprites across its 4 phases (`as_clinker_church0`,
+ * `as_estate1`, `as_bath`) so it visibly evolves with each upgrade phase.
+ */
+export function createMonumentBuildingDef(actionSetIndex?: ActionSetMap): BuildingDef {
+  const phase0 = actionSetIndex && actionSetIndex['as_clinker_church0'] ? 'as_clinker_church0' : 'as_pavilion0';
+  const phase2 = actionSetIndex && actionSetIndex['as_estate1'] ? 'as_estate1' : phase0;
+  const phase3 = actionSetIndex && actionSetIndex['as_bath'] ? 'as_bath' : phase2;
+
+  return {
+    id: BUILDINGS.MONUMENT,
+    key: 'monument',
+    name: 'Grand Cathedral',
+    baseclass: 'production.ProductionBuilding',
+    radius: 18,
+    cost: 12,
+    costInactive: 0,
+    sizeX: 4,
+    sizeY: 4,
+    inhabitants: 0,
+    tooltipText: 'Multi-stage prestige monument granting island-wide happiness and Metropolis victory.',
+    tier: TIER.CITIZENS,
+    buildingCosts: { [RES.GOLD]: 1200, [RES.BOARDS]: 16, [RES.BRICKS]: 12, [RES.TOOLS]: 8 },
+    showStatusIcons: false,
+    translucent: false,
+    health: 2500,
+    storage: null,
+    productionLines: [],
+    collectors: {},
+    fieldBuilder: null,
+    depositResources: {},
+    actionsets: {
+      [TIER.SAILORS]: [{ setId: phase0, weight: DEFAULT_ACTION_SET_WEIGHT }],
+      [TIER.PIONEERS]: [{ setId: phase0, weight: DEFAULT_ACTION_SET_WEIGHT }],
+      [TIER.SETTLERS]: [{ setId: phase2, weight: DEFAULT_ACTION_SET_WEIGHT }],
+      [TIER.CITIZENS]: [{ setId: phase3, weight: DEFAULT_ACTION_SET_WEIGHT }],
+    },
+  };
+}
+
+/**
+ * Fallback builder for `BUILDINGS.BARRIER` (`id = 71`, Defensive Wall) if not already in game-data.json.
+ */
+export function createBarrierBuildingDef(actionSetIndex?: ActionSetMap): BuildingDef {
+  const wallSet =
+    actionSetIndex && actionSetIndex['as_claywall']
+      ? 'as_claywall'
+      : 'as_claywall';
+  const choice = [{ setId: wallSet, weight: DEFAULT_ACTION_SET_WEIGHT }];
+  return {
+    id: BUILDINGS.BARRIER,
+    key: 'barrier',
+    name: 'Defensive Wall',
+    baseclass: 'building.Building',
+    radius: 0,
+    cost: 0,
+    costInactive: 0,
+    sizeX: 1,
+    sizeY: 1,
+    inhabitants: 0,
+    tooltipText: 'Sturdy defensive wall that blocks hostile ground troops.',
+    tier: TIER.PIONEERS,
+    buildingCosts: { [RES.GOLD]: 40, [RES.BRICKS]: 2 },
+    showStatusIcons: false,
+    translucent: false,
+    health: 450,
+    storage: null,
+    productionLines: [],
+    collectors: {},
+    fieldBuilder: null,
+    depositResources: {},
+    actionsets: {
+      [TIER.SAILORS]: choice,
+      [TIER.PIONEERS]: choice,
+      [TIER.SETTLERS]: choice,
+    },
+  };
+}
+
+/**
+ * Builds the `UNITS.MUSKETEER` (`id = 1000024`) ranged infantry unit definition.
+ */
+export function createMusketeerUnitDef(
+  swordsmanDef?: UnitDef,
+  actionSetIndex?: ActionSetMap,
+): UnitDef {
+  const preferredSet =
+    actionSetIndex && actionSetIndex['as_groundunit0']
+      ? 'as_groundunit0'
+      : swordsmanDef?.actionsets[TIER.SAILORS]?.[0]?.setId || 'as_groundunit0';
+
+  return {
+    id: UNITS.MUSKETEER,
+    key: 'musketeer',
+    name: 'Musketeer',
+    baseclass: swordsmanDef?.baseclass || 'units.fighting.GroundUnit',
+    radius: 6,
+    velocity: swordsmanDef?.velocity ?? 10,
+    health: 75,
+    storage: null,
+    actionsets: {
+      [TIER.SAILORS]: [{ setId: preferredSet, weight: DEFAULT_ACTION_SET_WEIGHT }],
+    },
+  };
+}
+
+/**
+ * Ensures synthetic building & unit definitions (`GRAVEL_PATH`, `FORESTER`, `MONUMENT`,
+ * `BARRIER`, `FORESTER_COLLECTOR`, `MUSKETEER`) exist on a loaded `GameData` object,
+ * even when reading an older cached `game-data.json`.
  */
 export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   const needsGravel = !gameData.buildings[BUILDINGS.GRAVEL_PATH];
   const needsForester = !gameData.buildings[BUILDINGS.FORESTER];
+  const needsMonument = !gameData.buildings[BUILDINGS.MONUMENT];
+  const needsBarrier = !gameData.buildings[BUILDINGS.BARRIER];
   const needsForesterUnit = !gameData.units[UNITS.FORESTER_COLLECTOR];
-  if (!needsGravel && !needsForester && !needsForesterUnit) {
+  const needsMusketeerUnit = !gameData.units[UNITS.MUSKETEER];
+
+  // Also ensure existing BARRIER definition uses affordable Pioneers wall costs & tier
+  const existingBarrier = gameData.buildings[BUILDINGS.BARRIER];
+  const patchBarrier =
+    Boolean(existingBarrier) &&
+    (existingBarrier!.tier > TIER.PIONEERS || (existingBarrier!.health ?? 0) < 450);
+
+  if (
+    !needsGravel &&
+    !needsForester &&
+    !needsMonument &&
+    !needsBarrier &&
+    !patchBarrier &&
+    !needsForesterUnit &&
+    !needsMusketeerUnit
+  ) {
     return gameData;
   }
 
-  const nextBuildings: Record<number, BuildingDef> = needsGravel || needsForester
-    ? { ...gameData.buildings }
-    : gameData.buildings;
+  const nextBuildings: Record<number, BuildingDef> =
+    needsGravel || needsForester || needsMonument || needsBarrier || patchBarrier
+      ? { ...gameData.buildings }
+      : gameData.buildings;
   if (needsGravel) {
     nextBuildings[BUILDINGS.GRAVEL_PATH] = createGravelPathBuildingDef(
       gameData.buildings[BUILDINGS.TRAIL],
@@ -154,13 +281,33 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
       gameData.actionSetIndex,
     );
   }
+  if (needsMonument) {
+    nextBuildings[BUILDINGS.MONUMENT] = createMonumentBuildingDef(gameData.actionSetIndex);
+  }
+  if (needsBarrier) {
+    nextBuildings[BUILDINGS.BARRIER] = createBarrierBuildingDef(gameData.actionSetIndex);
+  } else if (patchBarrier && existingBarrier) {
+    nextBuildings[BUILDINGS.BARRIER] = {
+      ...existingBarrier,
+      tier: TIER.PIONEERS,
+      health: 450,
+      buildingCosts: { [RES.GOLD]: 40, [RES.BRICKS]: 2 },
+    };
+  }
 
-  const nextUnits: Record<number, UnitDef> = needsForesterUnit
-    ? { ...gameData.units }
-    : gameData.units;
+  const nextUnits: Record<number, UnitDef> =
+    needsForesterUnit || needsMusketeerUnit
+      ? { ...gameData.units }
+      : gameData.units;
   if (needsForesterUnit) {
     nextUnits[UNITS.FORESTER_COLLECTOR] = createForesterUnitDef(
       gameData.units[UNITS.FIELD_COLLECTOR],
+      gameData.actionSetIndex,
+    );
+  }
+  if (needsMusketeerUnit) {
+    nextUnits[UNITS.MUSKETEER] = createMusketeerUnitDef(
+      gameData.units[UNITS.SWORDSMAN],
       gameData.actionSetIndex,
     );
   }

@@ -119,6 +119,7 @@ export class StartOverlay {
   private readonly aiCountSel = document.getElementById('start-ai-count') as HTMLSelectElement | null;
   private readonly piratesChk = document.getElementById('start-pirates-chk') as HTMLInputElement | null;
   private readonly disastersChk = document.getElementById('start-disasters-chk') as HTMLInputElement | null;
+  private readonly fogChk = document.getElementById('start-fog-chk') as HTMLInputElement | null;
   private readonly startResSel = document.getElementById('start-resources-select') as HTMLSelectElement | null;
   private readonly startBtn = document.getElementById('btn-start-play') as HTMLButtonElement | null;
   private readonly loadBtn = document.getElementById('btn-start-load') as HTMLButtonElement | null;
@@ -186,7 +187,7 @@ export class StartOverlay {
       this.scenSel.onchange = () => this.syncConditionalFields();
     }
 
-    for (const el of [this.aiCountSel, this.startResSel, this.piratesChk, this.disastersChk]) {
+    for (const el of [this.aiCountSel, this.startResSel, this.piratesChk, this.disastersChk, this.fogChk]) {
       if (el) el.onchange = () => this.syncAdvancedSummary();
     }
 
@@ -254,6 +255,7 @@ export class StartOverlay {
     const aiCount: 0 | 1 | 2 = rawAi === 0 ? 0 : rawAi >= 2 ? 2 : 1;
     const enablePirates = this.piratesChk ? this.piratesChk.checked : true;
     const enableDisasters = this.disastersChk ? this.disastersChk.checked : true;
+    const enableFogOfWar = this.fogChk ? this.fogChk.checked : true;
     const startResources = parseStartResources(this.startResSel?.value);
 
     if (chosenMap === RANDOM_MAP_ID) {
@@ -264,11 +266,12 @@ export class StartOverlay {
         aiCount,
         enablePirates,
         enableDisasters,
+        enableFogOfWar,
         startResources,
         randomMapConfig: { seed, size },
       };
     }
-    return { aiCount, enablePirates, enableDisasters, startResources };
+    return { aiCount, enablePirates, enableDisasters, enableFogOfWar, startResources };
   }
 
   private syncConditionalFields(): void {
@@ -295,6 +298,7 @@ export class StartOverlay {
     const parts = [`${ai} KI`];
     if (this.piratesChk?.checked) parts.push('Piraten');
     if (this.disastersChk?.checked) parts.push('Katastrophen');
+    if (this.fogChk?.checked) parts.push('Nebel');
     const resPreset = this.startResSel?.value;
     if (resPreset === 'scarce') parts.push('Knappe Vorräte');
     else if (resPreset === 'abundant') parts.push('Reichlich Vorräte');
@@ -386,6 +390,7 @@ export class StartOverlay {
       if (this.aiCountSel) this.aiCountSel.value = String(matchSettings.aiCount);
       if (this.piratesChk) this.piratesChk.checked = matchSettings.enablePirates;
       if (this.disastersChk) this.disastersChk.checked = matchSettings.enableDisasters;
+      if (this.fogChk) this.fogChk.checked = matchSettings.enableFogOfWar ?? true;
       if (this.startResSel) this.startResSel.value = matchSettings.startResources;
       if (matchSettings.randomMapConfig) {
         if (this.randomSeedInput) this.randomSeedInput.value = String(matchSettings.randomMapConfig.seed);

@@ -175,6 +175,7 @@ export interface MatchSettings {
   readonly aiCount: 0 | 1 | 2;
   readonly enablePirates: boolean;
   readonly enableDisasters: boolean;
+  readonly enableFogOfWar?: boolean;
   readonly startResources: StartResourcesPreset;
   readonly randomMapConfig?: RandomMapConfig;
 }
@@ -306,6 +307,35 @@ export interface TradeRouteConfig {
   stops: TradeRouteStop[];
 }
 
+export interface ShipTradePartnerInfo {
+  readonly kind: 'trader' | 'ai';
+  readonly partnerId: number;
+  readonly factionId: number;
+  readonly name: string;
+  readonly stance: DiplomaticStance;
+  readonly stock: Record<number, number>;
+  readonly buyPrices: Record<number, number>;
+  readonly sellPrices: Record<number, number>;
+}
+
+export type BuildingStatusBadgeKind =
+  | 'no_road'
+  | 'missing_input'
+  | 'storage_full'
+  | 'paused'
+  | 'upgrade_ready'
+  | 'fire'
+  | 'plague';
+
+export interface BuildingStatusBadge {
+  readonly buildingId: number;
+  readonly x: number;
+  readonly y: number;
+  readonly sizeX: number;
+  readonly sizeY: number;
+  readonly kind: BuildingStatusBadgeKind;
+}
+
 export interface ShipSummary {
   readonly id: number;
   readonly ownerId: number;
@@ -320,7 +350,10 @@ export interface ShipSummary {
   readonly cargo: Record<number, number>;
   readonly nearWarehouseId?: number;
   readonly nearWarehouseName?: string;
+  readonly nearTradePartner?: ShipTradePartnerInfo;
   readonly tradeRoute: TradeRouteConfig | null;
+  readonly escortShipId?: number | null;
+  readonly patrolActive?: boolean;
   readonly repairing?: boolean;
   readonly repairProgress?: number;
   readonly embarkedCount?: number;
@@ -384,8 +417,9 @@ export interface SavedProjectileState {
   id: number;
   sourceOwnerId: number;
   targetShipId: number;
-  targetKind?: 'ship' | 'building';
+  targetKind?: 'ship' | 'building' | 'unit';
   targetBuildingId?: number;
+  targetUnitId?: number;
   startX: number;
   startY: number;
   x: number;
@@ -756,6 +790,10 @@ export interface SavedShipState {
   tradeRoute: TradeRouteConfig | null;
   routeStopIndex: number;
   tradeWaitTicks: number;
+  escortShipId?: number | null;
+  patrolOrigin?: { x: number; y: number } | null;
+  patrolTarget?: { x: number; y: number } | null;
+  patrolGoingToTarget?: boolean;
   patrolWaypoints?: Array<[number, number]>;
   patrolIndex?: number;
   raidCooldown?: number;
@@ -923,6 +961,7 @@ export interface SaveGameSnapshot {
   enableFiniteDeposits?: boolean;
   enableTreeRegrowth?: boolean;
   matchSettings?: MatchSettings;
+  fogOfWar?: import('./fogOfWar').FogOfWarSnapshot;
   upkeepTickCounter?: number;
 }
 
@@ -975,11 +1014,14 @@ export type MainToSimMessage =
       roadBuildingId?: number;
     }
   | { type: 'UPGRADE_BUILDING'; buildingInstanceId: number }
+  | { type: 'UPGRADE_ALL_HOUSES'; islandId?: number }
   | { type: 'DEMOLISH'; x: number; y: number }
   | { type: 'FIND_ROAD_PATH'; startX: number; startY: number; endX: number; endY: number }
   | { type: 'MOVE_SHIP'; shipId: number; targetX: number; targetY: number }
   | { type: 'BUILD_SHIP'; boatBuilderId: number; unitTypeId?: number }
   | { type: 'REPAIR_SHIP'; shipId: number }
+  | { type: 'SET_SHIP_ESCORT'; shipId: number; targetShipId: number | null }
+  | { type: 'SET_SHIP_PATROL'; shipId: number; targetX?: number; targetY?: number }
   | { type: 'ATTACK_SHIP'; attackerShipId: number; targetShipId: number }
   | { type: 'ATTACK_BUILDING'; attackerShipId: number; targetBuildingId: number }
   | { type: 'REPAIR_BUILDING'; buildingInstanceId: number }
@@ -1005,7 +1047,16 @@ export type MainToSimMessage =
       /** Positive = load from warehouse onto ship, negative = unload from ship into warehouse. */
       amount: number;
     }
-  | { type: 'RECRUIT_SOLDIER'; barracksId: number }
+  | {
+      type: 'TRADE_SHIP_WITH_PARTNER';
+      shipId: number;
+      partnerKind: 'trader' | 'ai';
+      partnerId: number;
+      resourceId: number;
+      /** Positive = buy onto ship, negative = sell from ship (resourceId=0 sells all cargo). */
+      amount: number;
+    }
+  | { type: 'RECRUIT_SOLDIER'; barracksId: number; unitTypeId?: number }
   | { type: 'MOVE_GROUND_UNIT'; unitId: number; targetX: number; targetY: number }
   | { type: 'ATTACK_GROUND_TARGET'; attackerUnitId: number; targetUnitId?: number; targetBuildingId?: number }
   | { type: 'SET_TRADE_ROUTE'; shipId: number; route: TradeRouteConfig }
@@ -1046,6 +1097,8 @@ export type SimToMainMessage =
       unlockedTier?: number;
       activeFires: ActiveFireInfo[];
       activePlagues?: ActiveFireInfo[];
+      statusBadges?: BuildingStatusBadge[];
+      fogOfWar?: import('./fogOfWar').FogOfWarSnapshot;
       buildings: BuildingInstanceData[];
       warehouses: WarehouseInfo[];
       ships: ShipSummary[];
@@ -1081,6 +1134,8 @@ export type SimToMainMessage =
       unlockedTier?: number;
       activeFires: ActiveFireInfo[];
       activePlagues?: ActiveFireInfo[];
+      statusBadges?: BuildingStatusBadge[];
+      revealedFogCells?: number[];
       settlementCount: number;
       warehouses: WarehouseInfo[];
       ships: ShipSummary[];

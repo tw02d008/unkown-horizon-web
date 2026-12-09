@@ -26,6 +26,8 @@ function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
     unlockedTier: currentWorld.getUnlockedTier(),
     activeFires: currentWorld.getActiveFires(),
     activePlagues: currentWorld.getActivePlagues(),
+    statusBadges: currentWorld.getBuildingStatusBadges(),
+    revealedFogCells: currentWorld.drainFogReveals(),
     settlementCount: currentWorld.settledIslands.size,
     warehouses: currentWorld.getWarehouseSummaries(),
     ships: currentWorld.getShipSummaries(),
@@ -62,6 +64,8 @@ function emitReady(currentWorld: SimWorld): void {
     unlockedTier: currentWorld.getUnlockedTier(),
     activeFires: currentWorld.getActiveFires(),
     activePlagues: currentWorld.getActivePlagues(),
+    statusBadges: currentWorld.getBuildingStatusBadges(),
+    fogOfWar: currentWorld.fog.exportSnapshot(),
     buildings: currentWorld.getAllBuildings(),
     warehouses: currentWorld.getWarehouseSummaries(),
     ships: currentWorld.getShipSummaries(),
@@ -226,11 +230,38 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       post({ type: 'PATH_RESULT', path });
       break;
     }
+    case 'UPGRADE_ALL_HOUSES': {
+      if (!world) return;
+      const res = world.upgradeAllReadyHouses(msg.islandId);
+      if (res.upgraded > 0) {
+        emitDiff(world, res.diff);
+      }
+      post({ type: 'ACTION_NOTICE', text: res.message, isError: res.upgraded === 0 });
+      break;
+    }
     case 'MOVE_SHIP': {
       if (!world) return;
       if (world.moveShip(msg.shipId, msg.targetX, msg.targetY)) {
         emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
       }
+      break;
+    }
+    case 'SET_SHIP_ESCORT': {
+      if (!world) return;
+      const res = world.setShipEscort(msg.shipId, msg.targetShipId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      post({ type: 'ACTION_NOTICE', text: res.message, isError: !res.ok });
+      break;
+    }
+    case 'SET_SHIP_PATROL': {
+      if (!world) return;
+      const res = world.setShipPatrol(msg.shipId, msg.targetX, msg.targetY);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      }
+      post({ type: 'ACTION_NOTICE', text: res.message, isError: !res.ok });
       break;
     }
     case 'BUILD_SHIP': {
@@ -349,9 +380,26 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       }
       break;
     }
+    case 'TRADE_SHIP_WITH_PARTNER': {
+      if (!world) return;
+      const res = world.tradeShipWithPartner(
+        msg.shipId,
+        msg.partnerKind,
+        msg.partnerId,
+        msg.resourceId,
+        msg.amount,
+      );
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
     case 'RECRUIT_SOLDIER': {
       if (!world) return;
-      const res = world.recruitSoldier(msg.barracksId);
+      const res = world.recruitSoldier(msg.barracksId, msg.unitTypeId);
       if (res.ok) {
         emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
       } else {

@@ -64,6 +64,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
       { id: 'tool-school', label: 'Dorfschule', costHint: '500 G · 4 B · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.VILLAGE_SCHOOL } },
       { id: 'tool-firestation', label: 'Feuerwehr', costHint: '750 G · 3 B · 2 W · 4 Z', tool: { kind: 'build', buildingId: BUILDINGS.FIRE_STATION } },
       { id: 'tool-woodentower', label: 'Kanonenturm', costHint: '500 G · 12 B · 3 W · 2 K', tool: { kind: 'build', buildingId: BUILDINGS.WOODEN_TOWER } },
+      { id: 'tool-barrier', label: 'Stadtmauer', costHint: '40 G · 2 Z (450 TP)', tool: { kind: 'build', buildingId: BUILDINGS.BARRIER } },
       { id: 'tool-claypit', label: 'Lehmgrube', costHint: '500 G · 10 B · 2 W (Vork.)', tool: { kind: 'build', buildingId: BUILDINGS.CLAY_PIT } },
       { id: 'tool-brickyard', label: 'Ziegelei', costHint: '500 G · 6 B · 1 W', tool: { kind: 'build', buildingId: BUILDINGS.BRICKYARD } },
       { id: 'tool-farm', label: 'Farm', costHint: '500 G · 4 B · 2 W', tool: { kind: 'build', buildingId: BUILDINGS.FARM } },
@@ -103,6 +104,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
     label: 'Bürger',
     requiredTier: TIER.CITIZENS,
     items: [
+      { id: 'tool-monument', label: '⛪ Kathedrale', costHint: '1200 G · 16 B · 12 Z · 8 W', tool: { kind: 'build', buildingId: BUILDINGS.MONUMENT } },
       { id: 'tool-stonepit', label: 'Steinbruch', costHint: '500 G · 10 B · 2 W (Vork.)', tool: { kind: 'build', buildingId: BUILDINGS.STONE_PIT } },
       { id: 'tool-stonemason', label: 'Steinmetz', costHint: '500 G · 2 B · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.STONEMASON } },
       { id: 'tool-cannonfoundry', label: 'Kanonengieß.', costHint: '500 G · 2 B · 2 W · 2 Z', tool: { kind: 'build', buildingId: BUILDINGS.CANNON_FOUNDRY } },
@@ -125,7 +127,6 @@ const MENU_TABS: readonly MenuTabDef[] = [
       { id: 'tool-cocoafield', label: 'Kakaofeld', costHint: '150 G', tool: { kind: 'build', buildingId: BUILDINGS.COCOA_FIELD } },
       { id: 'tool-alvearies', label: 'Imkerei', costHint: '150 G', tool: { kind: 'build', buildingId: BUILDINGS.ALVEARIES } },
       { id: 'tool-pastryshop', label: 'Konditorei', costHint: '500 G · 2 B · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.PASTRY_SHOP } },
-      { id: 'tool-barrier', label: 'Palisade', costHint: '40 G · 2 B', tool: { kind: 'build', buildingId: BUILDINGS.BARRIER } },
     ],
   },
   {

@@ -47,6 +47,7 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.VILLAGE_SCHOOL]: TIER.PIONEERS,
   [BUILDINGS.FIRE_STATION]: TIER.PIONEERS,
   [BUILDINGS.WOODEN_TOWER]: TIER.PIONEERS,
+  [BUILDINGS.BARRIER]: TIER.PIONEERS,
   [BUILDINGS.CLAY_PIT]: TIER.PIONEERS,
   [BUILDINGS.BRICKYARD]: TIER.PIONEERS,
   [BUILDINGS.FARM]: TIER.PIONEERS,
@@ -87,6 +88,7 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.BREWERY]: TIER.CITIZENS,
   [BUILDINGS.PUBLIC_BATH]: TIER.CITIZENS,
   [BUILDINGS.SALINE]: TIER.CITIZENS,
+  [BUILDINGS.MONUMENT]: TIER.CITIZENS,
 
   // Tier 4: Kaufleute (Merchants)
   [BUILDINGS.VINEYARD]: TIER.MERCHANTS,
@@ -94,7 +96,6 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.COCOA_FIELD]: TIER.MERCHANTS,
   [BUILDINGS.ALVEARIES]: TIER.MERCHANTS,
   [BUILDINGS.PASTRY_SHOP]: TIER.MERCHANTS,
-  [BUILDINGS.BARRIER]: TIER.MERCHANTS,
 };
 
 export function getRequiredBuildingTier(buildingId: number, gameData?: GameData): number {
@@ -376,6 +377,7 @@ const SERVICE_RADIUS_IDS = new Set<number>([
   BUILDINGS.PUBLIC_BATH,
   BUILDINGS.FIRE_STATION,
   BUILDINGS.DOCTOR,
+  BUILDINGS.MONUMENT,
 ]);
 
 const ROAD_PROCESSOR_IDS = new Set<number>([
@@ -434,7 +436,7 @@ export function getBuildingRadiusInfo(buildingId: number, gameData?: GameData): 
 
   if (SERVICE_RADIUS_IDS.has(buildingId)) {
     const r =
-      buildingId === BUILDINGS.MAIN_SQUARE
+      buildingId === BUILDINGS.MAIN_SQUARE || buildingId === BUILDINGS.MONUMENT
         ? 18
         : buildingId === BUILDINGS.PAVILION
           ? 15
@@ -450,8 +452,10 @@ export function getBuildingRadiusInfo(buildingId: number, gameData?: GameData): 
           ? 'Einsatzradius (heilt Pest mit Heilkräutern im Kreis)'
           : buildingId === BUILDINGS.MAIN_SQUARE
             ? 'Versorgungs- & Abholradius (Gemeinschaft + 2 Marktkarren)'
-            : 'Versorgungsradius (deckt Bedürfnis der Wohnhäuser im Kreis)';
-    return { radius: r, kind: 'service', color: 0x38bdf8, label };
+            : buildingId === BUILDINGS.MONUMENT
+              ? 'Monument-Aura (+10 bis +25 Zufriedenheit inselweit & Metropol-Sieg)'
+              : 'Versorgungsradius (deckt Bedürfnis der Wohnhäuser im Kreis)';
+    return { radius: r, kind: 'service', color: buildingId === BUILDINGS.MONUMENT ? 0xf59e0b : 0x38bdf8, label };
   }
 
   if (buildingId === BUILDINGS.WOODEN_TOWER) {
@@ -721,6 +725,42 @@ export function getBuildingUpgradeSpec(buildingId: number, currentLevel: number)
       extraMarketCarts: 0,
       convertsToBuildingId: BUILDINGS.GRAVEL_PATH,
     };
+  }
+
+  if (buildingId === BUILDINGS.MONUMENT) {
+    if (currentLevel < 1) {
+      return {
+        nextLevel: 1,
+        label: 'Phase II: Kirchenschiff',
+        costs: { [RES.GOLD]: 2200, [RES.BOARDS]: 10, [RES.BRICKS]: 20, [RES.TOOLS]: 12 },
+        benefitText: '+10 Zufriedenheit inselweit (Bauabschnitt 2/4)',
+        extraStorageLimit: 0,
+        extraMarketCarts: 0,
+      };
+    }
+    if (currentLevel < 2) {
+      return {
+        nextLevel: 2,
+        label: 'Phase III: Türme & Kuppel',
+        costs: { [RES.GOLD]: 3600, [RES.BRICKS]: 26, [RES.TOOLS]: 16, [RES.TEXTILE]: 12 },
+        benefitText: '+18 Zufriedenheit inselweit (Bauabschnitt 3/4 · Kaufleute)',
+        extraStorageLimit: 0,
+        extraMarketCarts: 0,
+        requiredTier: TIER.MERCHANTS,
+      };
+    }
+    if (currentLevel < 3) {
+      return {
+        nextLevel: 3,
+        label: 'Phase IV: Vollendung der Kathedrale',
+        costs: { [RES.GOLD]: 5500, [RES.BRICKS]: 35, [RES.TOOLS]: 20, [RES.LIQUOR]: 15 },
+        benefitText: '+25 Zufriedenheit inselweit · Erfüllt den Metropol-Sieg!',
+        extraStorageLimit: 0,
+        extraMarketCarts: 0,
+        requiredTier: TIER.MERCHANTS,
+      };
+    }
+    return null;
   }
 
   return null;

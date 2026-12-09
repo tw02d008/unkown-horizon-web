@@ -60,6 +60,7 @@ export interface SerializableWorldView {
   readonly enableFiniteDeposits?: boolean;
   readonly enableTreeRegrowth?: boolean;
   readonly matchSettings?: import('../../shared/types').MatchSettings;
+  readonly fogOfWar?: import('../../shared/fogOfWar').FogOfWarSnapshot;
   readonly upkeepTickCounter?: number;
 }
 
@@ -198,6 +199,7 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
     ...(view.enableFiniteDeposits !== undefined ? { enableFiniteDeposits: view.enableFiniteDeposits } : {}),
     ...(view.enableTreeRegrowth !== undefined ? { enableTreeRegrowth: view.enableTreeRegrowth } : {}),
     ...(view.matchSettings ? { matchSettings: { ...view.matchSettings } } : {}),
+    ...(view.fogOfWar ? { fogOfWar: { enabled: view.fogOfWar.enabled, exploredCells: [...view.fogOfWar.exploredCells] } } : {}),
     ...(view.upkeepTickCounter !== undefined ? { upkeepTickCounter: view.upkeepTickCounter } : {}),
   };
 }

@@ -62,11 +62,12 @@ export const BUILDING_DE_NAMES: Record<number, string> = {
   [BUILDINGS.BREWERY]: 'Brauerei',
   [BUILDINGS.HOP_FIELD]: 'Hopfenfeld',
   [BUILDINGS.STONE_DEPOSIT]: 'Steinvorkommen',
-  [BUILDINGS.BARRIER]: 'Palisade',
+  [BUILDINGS.BARRIER]: 'Stadtmauer',
   [BUILDINGS.AMBIENT]: 'Landschaftsobjekt',
   [BUILDINGS.FORESTER]: 'Förster',
   [BUILDINGS.SALINE]: 'Saline',
   [BUILDINGS.PUBLIC_BATH]: 'Badehaus',
+  [BUILDINGS.MONUMENT]: 'Große Kathedrale',
 };
 
 export const BUILDING_DE_TOOLTIPS: Record<number, string> = {
@@ -117,7 +118,7 @@ export const BUILDING_DE_TOOLTIPS: Record<number, string> = {
   [BUILDINGS.BAKERY]: 'Backt aus Mehl Nahrung für größere Städte.',
   [BUILDINGS.SPICE_FIELD]: 'Baut exotische Gewürze an (benötigt Farm in Reichweite).',
   [BUILDINGS.BLENDER]: 'Mischt Gewürze zu edler Speisewürze.',
-  [BUILDINGS.BARRACKS]: 'Rekrutiert Schwertkämpfer zur Verteidigung und Eroberung an Land.',
+  [BUILDINGS.BARRACKS]: 'Rekrutiert Schwertkämpfer (Nahkampf) und Musketiere (Fernkampf) zur Verteidigung und Eroberung.',
   [BUILDINGS.STONE_PIT]: 'Bricht Rohstein direkt auf einem Steinvorkommen ab.',
   [BUILDINGS.STONEMASON]: 'Behaut Bruchstein zu feinen Mauersteinen und Ziegeln.',
   [BUILDINGS.COCOA_FIELD]: 'Baut Kakaobohnen für die Konditorei an (benötigt Farm in Reichweite).',
@@ -130,11 +131,12 @@ export const BUILDING_DE_TOOLTIPS: Record<number, string> = {
   [BUILDINGS.BREWERY]: 'Braut aus Hopfen erfrischendes Bier.',
   [BUILDINGS.HOP_FIELD]: 'Baut Hopfen für die Brauerei an (benötigt Farm in Reichweite).',
   [BUILDINGS.STONE_DEPOSIT]: 'Natürliches Steinvorkommen für einen Steinbruch.',
-  [BUILDINGS.BARRIER]: 'Schützt Siedlungen mit einer Verteidigungspalisade.',
+  [BUILDINGS.BARRIER]: 'Schützt Siedlungen mit einer robusten Stadtmauer (450 TP), die feindliche Landtruppen aufhält.',
   [BUILDINGS.AMBIENT]: 'Dekoratives Landschaftsobjekt auf der Insel.',
   [BUILDINGS.FORESTER]: 'Pflanzt neue Bäume im Umkreis, damit Holzfäller dauerhaft Holz schlagen können.',
   [BUILDINGS.SALINE]: 'Siedet aus Sole und Holzkohle reines Salz.',
   [BUILDINGS.PUBLIC_BATH]: 'Fördert die Hygiene und Zufriedenheit in großen Siedlungen.',
+  [BUILDINGS.MONUMENT]: 'Mehrstufiges Prestige-Monument (4 Bauphasen). Erhöht die Zufriedenheit inselweit und vollendet den Metropol-Sieg.',
 };
 
 export const RESOURCE_DE_NAMES: Record<number, string> = {

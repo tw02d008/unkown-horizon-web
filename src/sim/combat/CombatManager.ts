@@ -55,7 +55,9 @@ const NON_COMBAT_STRUCTURES = new Set<number>([
  */
 export function defaultMaxHpForBuilding(buildingId: number): number {
   if (NON_COMBAT_STRUCTURES.has(buildingId)) return 0;
+  if (buildingId === BUILDINGS.MONUMENT) return 2500;
   if (buildingId === BUILDINGS.WAREHOUSE) return 600;
+  if (buildingId === BUILDINGS.BARRIER) return 450;
   if (buildingId === BUILDINGS.BARRACKS) return 320;
   if (buildingId === BUILDINGS.WOODEN_TOWER) return 260;
   if (buildingId === BUILDINGS.LOOKOUT || buildingId === BUILDINGS.SIGNAL_FIRE) return 200;
@@ -440,7 +442,45 @@ export class CombatManager {
     });
   }
 
+  private spawnUnitProjectile(
+    sourceOwnerId: number,
+    sx: number,
+    sy: number,
+    target: GroundUnitEntity,
+    damage: number,
+  ): void {
+    const dist = Math.hypot(target.x - sx, target.y - sy);
+    const durationTicks = Math.max(3, Math.round(dist / 0.85));
+    this.projectiles.push({
+      id: this.nextProjectileId++,
+      sourceOwnerId,
+      targetShipId: 0,
+      targetKind: 'unit',
+      targetUnitId: target.id,
+      startX: sx,
+      startY: sy,
+      x: sx,
+      y: sy,
+      targetX: target.x,
+      targetY: target.y,
+      progress: 0,
+      durationTicks,
+      damage,
+    });
+  }
+
   private resolveProjectileImpact(p: SavedProjectileState, ctx: CombatContext): void {
+    if (p.targetKind === 'unit' && p.targetUnitId && ctx.groundUnits) {
+      const targetUnit = ctx.groundUnits.get(p.targetUnitId);
+      if (!targetUnit) return;
+      targetUnit.hp = Math.max(0, targetUnit.hp - p.damage);
+      if (targetUnit.hp <= 0) {
+        ctx.groundUnits.delete(targetUnit.id);
+        ctx.diplomacy.pushEvent(ctx.tick, `⚔ ${targetUnit.name} gefallen!`);
+      }
+      return;
+    }
+
     if (p.targetKind === 'building' && p.targetBuildingId) {
       const building = ctx.buildings.get(p.targetBuildingId);
       if (!building) return;
@@ -449,7 +489,13 @@ export class CombatManager {
       const curHp = building.hp ?? maxHp;
       building.maxHp = maxHp;
       building.hp = Math.max(0, curHp - p.damage);
-      if (building.hp > 0) {
+      if (
+        building.buildingId === BUILDINGS.WAREHOUSE &&
+        ctx.onBuildingCaptured &&
+        building.hp <= Math.ceil(maxHp * 0.2)
+      ) {
+        ctx.onBuildingCaptured(building, p.sourceOwnerId);
+      } else if (building.hp > 0) {
         ctx.onBuildingDamaged?.(building);
       } else {
         ctx.onBuildingDestroyed?.(building);
@@ -551,14 +597,17 @@ export class CombatManager {
         continue;
       }
 
-      // 1. Check enemy ground units in melee range
+      const isRanged = unit.unitTypeId === UNITS.MUSKETEER;
+      const unitRange = unit.attackRange;
+
+      // 1. Check enemy ground units in weapon range (melee or ranged musket)
       let enemyUnit: GroundUnitEntity | null = null;
       let bestDist = Infinity;
       if (unit.targetUnitId > 0) {
         const explicit = groundUnits.get(unit.targetUnitId);
         if (explicit && ctx.diplomacy.areEnemies(unit.ownerId, explicit.ownerId)) {
           const d = Math.hypot(explicit.x - unit.x, explicit.y - unit.y);
-          if (d <= 1.85) enemyUnit = explicit;
+          if (d <= unitRange) enemyUnit = explicit;
         }
       }
       if (!enemyUnit) {
@@ -566,7 +615,7 @@ export class CombatManager {
           if (cand.ownerId === unit.ownerId) continue;
           if (!ctx.diplomacy.areEnemies(unit.ownerId, cand.ownerId)) continue;
           const d = Math.hypot(cand.x - unit.x, cand.y - unit.y);
-          if (d <= 1.85 && d < bestDist) {
+          if (d <= unitRange && d < bestDist) {
             bestDist = d;
             enemyUnit = cand;
           }
@@ -574,19 +623,25 @@ export class CombatManager {
       }
 
       if (enemyUnit) {
-        enemyUnit.hp = Math.max(0, enemyUnit.hp - 18);
-        unit.attackCooldown = 18;
+        if (isRanged) {
+          this.spawnUnitProjectile(unit.ownerId, unit.x, unit.y, enemyUnit, unit.attackDamage);
+        } else {
+          enemyUnit.hp = Math.max(0, enemyUnit.hp - unit.attackDamage);
+          if (enemyUnit.hp <= 0) {
+            groundUnits.delete(enemyUnit.id);
+            ctx.diplomacy.pushEvent(ctx.tick, `⚔ ${enemyUnit.name} gefallen!`);
+          }
+        }
+        unit.attackCooldown = unit.attackCooldownTicks;
         unit.isAttackingTicks = 8;
         unit.actionCode = UNIT_ACTION_CODE.WORK;
         changed = true;
-        if (enemyUnit.hp <= 0) {
-          groundUnits.delete(enemyUnit.id);
-          ctx.diplomacy.pushEvent(ctx.tick, `⚔ ${enemyUnit.name} gefallen!`);
-        }
         continue;
       }
 
-      // 2. Check explicit or adjacent enemy buildings in melee siege range
+      // 2. Check explicit or adjacent enemy buildings in attack/siege range
+      const buildingRange = isRanged ? unitRange : 1.85;
+      const explicitBuildingRange = isRanged ? unitRange + 0.5 : 2.1;
       let targetBuilding: BuildingInstanceData | undefined;
       if (unit.targetBuildingId > 0) {
         const explicitB = ctx.buildings.get(unit.targetBuildingId);
@@ -595,7 +650,7 @@ export class CombatManager {
           explicitB.ownerId > 0 &&
           (explicitB.maxHp ?? 0) > 0 &&
           ctx.diplomacy.areEnemies(unit.ownerId, explicitB.ownerId) &&
-          distanceToFootprint(unit.x, unit.y, explicitB) <= 2.1
+          distanceToFootprint(unit.x, unit.y, explicitB) <= explicitBuildingRange
         ) {
           targetBuilding = explicitB;
         }
@@ -604,7 +659,7 @@ export class CombatManager {
         for (const b of ctx.buildings.values()) {
           if (b.ownerId <= 0 || b.ownerId === unit.ownerId || (b.maxHp ?? 0) <= 0) continue;
           if (!ctx.diplomacy.areEnemies(unit.ownerId, b.ownerId)) continue;
-          if (distanceToFootprint(unit.x, unit.y, b) <= 1.85) {
+          if (distanceToFootprint(unit.x, unit.y, b) <= buildingRange) {
             targetBuilding = b;
             break;
           }
@@ -612,6 +667,20 @@ export class CombatManager {
       }
 
       if (targetBuilding) {
+        if (isRanged) {
+          this.spawnBuildingProjectile(
+            unit.ownerId,
+            unit.x,
+            unit.y,
+            targetBuilding,
+            Math.max(10, unit.attackDamage - 4),
+          );
+          unit.attackCooldown = unit.attackCooldownTicks + 2;
+          unit.isAttackingTicks = 8;
+          unit.actionCode = UNIT_ACTION_CODE.WORK;
+          changed = true;
+          continue;
+        }
         const maxHp = targetBuilding.maxHp ?? defaultMaxHpForBuilding(targetBuilding.buildingId);
         const curHp = targetBuilding.hp ?? maxHp;
         targetBuilding.maxHp = maxHp;

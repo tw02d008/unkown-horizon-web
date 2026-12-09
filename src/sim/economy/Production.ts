@@ -97,6 +97,8 @@ export function getConstructionDurationSeconds(buildingId: number, def?: Buildin
   ) {
     return 5;
   }
+  if (buildingId === BUILDINGS.MONUMENT) return 12;
+  if (buildingId === BUILDINGS.BARRIER) return 3;
   if (
     buildingId === BUILDINGS.WAREHOUSE ||
     buildingId === BUILDINGS.BARRACKS ||
@@ -120,6 +122,7 @@ export interface ServiceCoverage {
   getTogether: boolean;
   hygiene: boolean;
   doctor: boolean;
+  monumentBonus?: number;
 }
 
 const MONTH_TICKS = 30 * TICK_RATE;
@@ -138,6 +141,7 @@ export const SERVICE_BUILDINGS = new Set<number>([
   BUILDINGS.FIRE_STATION,
   BUILDINGS.DOCTOR,
   BUILDINGS.WAREHOUSE,
+  BUILDINGS.MONUMENT,
   BUILDINGS.STORAGE,
   BUILDINGS.BOAT_BUILDER,
   BUILDINGS.RESIDENTIAL,
@@ -447,7 +451,7 @@ function stepResidentialBuilding(
   getCoverage: (house: EconomyBuilding) => ServiceCoverage,
   updatedOut: BuildingInstanceData[],
   happyGrow: number,
-  happyUpgrade: number,
+  _happyUpgrade: number,
   happyMax: number,
   happyMin: number,
   taxRate: number,
@@ -527,6 +531,9 @@ function stepResidentialBuilding(
 
     if (!eb.onFire && eb.diseaseTicksRemaining <= 0) {
       delta += getTaxHappinessModifier(taxRate);
+      if (cov.monumentBonus && cov.monumentBonus > 0) {
+        delta += Math.max(1, Math.round(cov.monumentBonus / 8));
+      }
     }
 
     eb.happiness = Math.max(happyMin, Math.min(happyMax, eb.happiness + delta));
@@ -555,73 +562,9 @@ function stepResidentialBuilding(
 
     if (
       !upgradesLocked &&
-      !eb.onFire &&
-      eb.diseaseTicksRemaining <= 0 &&
-      eb.happiness >= happyUpgrade
+      tryUpgradeResidentialHouse(eb, settlement, cov, gameData, prng, updatedOut)
     ) {
-      let upgraded = false;
-      if (level === TIER.SAILORS && hasFood && cov.community && settlement.consume(RES.BOARDS, 3)) {
-        upgraded = true;
-      } else if (
-        level === TIER.PIONEERS &&
-        cov.faith &&
-        hasTextile &&
-        settlement.get(RES.BOARDS) >= 3 &&
-        settlement.get(RES.BRICKS) >= 3
-      ) {
-        settlement.consume(RES.BOARDS, 3);
-        settlement.consume(RES.BRICKS, 3);
-        upgraded = true;
-      } else if (
-        level === TIER.SETTLERS &&
-        cov.education &&
-        hasTextile &&
-        (hasSalt || hasTobacco) &&
-        settlement.get(RES.BOARDS) >= 3 &&
-        settlement.get(RES.BRICKS) >= 4
-      ) {
-        settlement.consume(RES.BOARDS, 3);
-        settlement.consume(RES.BRICKS, 4);
-        upgraded = true;
-      } else if (
-        level === TIER.CITIZENS &&
-        cov.hygiene &&
-        cov.education &&
-        (hasCondiments || (hasSalt && hasTobacco)) &&
-        settlement.get(RES.BOARDS) >= 3 &&
-        settlement.get(RES.BRICKS) >= 5
-      ) {
-        settlement.consume(RES.BOARDS, 3);
-        settlement.consume(RES.BRICKS, 5);
-        upgraded = true;
-      } else if (
-        level === TIER.MERCHANTS &&
-        cov.education &&
-        cov.hygiene &&
-        cov.doctor &&
-        hasConfectionery &&
-        settlement.get(RES.BOARDS) >= 4 &&
-        settlement.get(RES.BRICKS) >= 6
-      ) {
-        settlement.consume(RES.BOARDS, 4);
-        settlement.consume(RES.BRICKS, 6);
-        upgraded = true;
-      }
-
-      if (upgraded) {
-        const nextLevel = level + 1;
-        eb.instance.level = nextLevel;
-        // Reset happiness after advancing so each tier requires establishing its own supply chains
-        eb.happiness = UPGRADE_RESET_HAPPINESS;
-        const nextSet = pickActionSetForTier(eb.def, nextLevel, prng);
-        if (nextSet) eb.instance.actionSetId = nextSet;
-        const nextTierDef = gameData.tiers[nextLevel];
-        if (nextTierDef && eb.inhabitants < nextTierDef.inhabitantsMax) {
-          eb.inhabitants = Math.min(nextTierDef.inhabitantsMax, eb.inhabitants + 1);
-        }
-        updatedOut.push({ ...eb.instance });
-        changed = true;
-      }
+      changed = true;
     }
   }
 
@@ -637,6 +580,100 @@ function stepResidentialBuilding(
   }
 
   return changed;
+}
+
+/**
+ * Attempts to upgrade a single ready residential building by one tier, consuming
+ * settlement upgrade materials and resetting happiness to `UPGRADE_RESET_HAPPINESS`.
+ * Used by both automatic tier advancement and the manual mass-upgrade button.
+ */
+export function tryUpgradeResidentialHouse(
+  eb: EconomyBuilding,
+  settlement: SettlementInventory,
+  cov: ServiceCoverage,
+  gameData: GameData,
+  prng: SeededPRNG,
+  updatedOut: BuildingInstanceData[],
+): boolean {
+  if (eb.instance.buildingId !== BUILDINGS.RESIDENTIAL) return false;
+  if (eb.onFire || eb.diseaseTicksRemaining > 0 || eb.underConstruction) return false;
+  const happyUpgrade = gameData.balance.values['happiness_level_up_requirement'] ?? 80;
+  if (eb.happiness < happyUpgrade) return false;
+
+  const level = eb.instance.level;
+  const hasFood = eb.foodTicksLeft > 0 || eb.storage.get(RES.FOOD) > 0;
+  const hasTextile = (eb.needTicksLeft[RES.TEXTILE] ?? 0) > 0 || eb.storage.get(RES.TEXTILE) > 0;
+  const hasSalt = (eb.needTicksLeft[RES.SALT] ?? 0) > 0 || eb.storage.get(RES.SALT) > 0;
+  const hasTobacco =
+    (eb.needTicksLeft[RES.TOBACCO_PRODUCTS] ?? 0) > 0 || eb.storage.get(RES.TOBACCO_PRODUCTS) > 0;
+  const hasCondiments =
+    (eb.needTicksLeft[RES.CONDIMENTS] ?? 0) > 0 || eb.storage.get(RES.CONDIMENTS) > 0;
+  const hasConfectionery =
+    (eb.needTicksLeft[RES.CONFECTIONERY] ?? 0) > 0 || eb.storage.get(RES.CONFECTIONERY) > 0;
+
+  let upgraded = false;
+  if (level === TIER.SAILORS && hasFood && cov.community && settlement.consume(RES.BOARDS, 3)) {
+    upgraded = true;
+  } else if (
+    level === TIER.PIONEERS &&
+    cov.faith &&
+    hasTextile &&
+    settlement.get(RES.BOARDS) >= 3 &&
+    settlement.get(RES.BRICKS) >= 3
+  ) {
+    settlement.consume(RES.BOARDS, 3);
+    settlement.consume(RES.BRICKS, 3);
+    upgraded = true;
+  } else if (
+    level === TIER.SETTLERS &&
+    cov.education &&
+    hasTextile &&
+    (hasSalt || hasTobacco) &&
+    settlement.get(RES.BOARDS) >= 3 &&
+    settlement.get(RES.BRICKS) >= 4
+  ) {
+    settlement.consume(RES.BOARDS, 3);
+    settlement.consume(RES.BRICKS, 4);
+    upgraded = true;
+  } else if (
+    level === TIER.CITIZENS &&
+    cov.hygiene &&
+    cov.education &&
+    (hasCondiments || (hasSalt && hasTobacco)) &&
+    settlement.get(RES.BOARDS) >= 3 &&
+    settlement.get(RES.BRICKS) >= 5
+  ) {
+    settlement.consume(RES.BOARDS, 3);
+    settlement.consume(RES.BRICKS, 5);
+    upgraded = true;
+  } else if (
+    level === TIER.MERCHANTS &&
+    cov.education &&
+    cov.hygiene &&
+    cov.doctor &&
+    hasConfectionery &&
+    settlement.get(RES.BOARDS) >= 4 &&
+    settlement.get(RES.BRICKS) >= 6
+  ) {
+    settlement.consume(RES.BOARDS, 4);
+    settlement.consume(RES.BRICKS, 6);
+    upgraded = true;
+  }
+
+  if (!upgraded) return false;
+
+  const nextLevel = level + 1;
+  eb.instance.level = nextLevel;
+  // Reset happiness after advancing so each tier requires establishing its own supply chains
+  eb.happiness = UPGRADE_RESET_HAPPINESS;
+  const nextSet = pickActionSetForTier(eb.def, nextLevel, prng);
+  if (nextSet) eb.instance.actionSetId = nextSet;
+  const nextTierDef = gameData.tiers[nextLevel];
+  if (nextTierDef && eb.inhabitants < nextTierDef.inhabitantsMax) {
+    eb.inhabitants = Math.min(nextTierDef.inhabitantsMax, eb.inhabitants + 1);
+  }
+  updatedOut.push({ ...eb.instance });
+  return true;
 }
 
 /**

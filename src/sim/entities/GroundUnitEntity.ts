@@ -9,8 +9,11 @@ export class GroundUnitEntity {
   readonly ownerId: number;
   readonly unitTypeId: number;
   readonly name: string;
-  readonly maxHp: number = 120;
-  hp: number = 120;
+  readonly maxHp: number;
+  readonly attackRange: number;
+  readonly attackDamage: number;
+  readonly attackCooldownTicks: number;
+  hp: number;
 
   x: number;
   y: number;
@@ -46,6 +49,18 @@ export class GroundUnitEntity {
     this.name = name;
     this.x = startX;
     this.y = startY;
+    if (unitTypeId === UNITS.MUSKETEER) {
+      this.maxHp = 75;
+      this.attackRange = 6.5;
+      this.attackDamage = 16;
+      this.attackCooldownTicks = 22;
+    } else {
+      this.maxHp = 120;
+      this.attackRange = 1.85;
+      this.attackDamage = 18;
+      this.attackCooldownTicks = 18;
+    }
+    this.hp = this.maxHp;
   }
 
   setPath(path: Array<[number, number]>): void {

@@ -39,6 +39,10 @@ export class ShipEntity {
   routeStopIndex = 0;
   tradeWaitTicks = 0;
   tradeWaitRetries = 0;
+  escortShipId: number | null = null;
+  patrolOrigin: { x: number; y: number } | null = null;
+  patrolTarget: { x: number; y: number } | null = null;
+  patrolGoingToTarget = true;
   patrolWaypoints: Array<[number, number]> = [];
   patrolIndex = 0;
   raidCooldown = 0;
@@ -183,6 +187,8 @@ export class ShipEntity {
             })),
           }
         : null,
+      ...(this.escortShipId !== null ? { escortShipId: this.escortShipId } : {}),
+      ...(this.patrolOrigin && this.patrolTarget ? { patrolActive: true } : {}),
       ...(this.repairing ? { repairing: true, repairProgress } : {}),
       ...(this.troopCapacity > 0
         ? { embarkedCount: this.embarkedSoldiers.length, troopCapacity: this.troopCapacity }
@@ -245,6 +251,14 @@ export class ShipEntity {
         : null,
       routeStopIndex: this.routeStopIndex,
       tradeWaitTicks: this.tradeWaitTicks,
+      ...(this.escortShipId !== null ? { escortShipId: this.escortShipId } : {}),
+      ...(this.patrolOrigin && this.patrolTarget
+        ? {
+            patrolOrigin: { ...this.patrolOrigin },
+            patrolTarget: { ...this.patrolTarget },
+            patrolGoingToTarget: this.patrolGoingToTarget,
+          }
+        : {}),
       patrolWaypoints: this.patrolWaypoints.map((w) => [w[0], w[1]]),
       patrolIndex: this.patrolIndex,
       raidCooldown: this.raidCooldown,
@@ -297,6 +311,10 @@ export class ShipEntity {
       : null;
     ship.routeStopIndex = saved.routeStopIndex;
     ship.tradeWaitTicks = saved.tradeWaitTicks;
+    ship.escortShipId = saved.escortShipId ?? null;
+    ship.patrolOrigin = saved.patrolOrigin ? { ...saved.patrolOrigin } : null;
+    ship.patrolTarget = saved.patrolTarget ? { ...saved.patrolTarget } : null;
+    ship.patrolGoingToTarget = saved.patrolGoingToTarget ?? true;
     ship.patrolWaypoints = saved.patrolWaypoints ? saved.patrolWaypoints.map((w) => [w[0], w[1]]) : [];
     ship.patrolIndex = saved.patrolIndex ?? 0;
     ship.raidCooldown = saved.raidCooldown ?? 0;

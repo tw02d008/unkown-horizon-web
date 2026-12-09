@@ -510,6 +510,7 @@ export class MapRenderer {
       if (tex) {
         rec.sprite.texture = tex;
         rec.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
+        rec.sprite.tint = slot.unitTypeId === UNITS.MUSKETEER ? 0x93c5fd : 0xffffff;
         rec.sprite.visible = true;
       } else {
         rec.sprite.visible = false;

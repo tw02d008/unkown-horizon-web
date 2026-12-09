@@ -1,4 +1,5 @@
 import { BUILDINGS, FACTIONS, GROUND_ID } from '../shared/constants';
+import { FOG_CELL_SIZE, type FogOfWarGrid } from '../shared/fogOfWar';
 import type { ActiveFireInfo, BuildingInstanceData, MapData, ShipSummary } from '../shared/types';
 
 export interface MinimapCallbacks {
@@ -7,7 +8,7 @@ export interface MinimapCallbacks {
 
 /**
  * Interactive 2D tactical minimap rendering cached terrain, settlement territories,
- * buildings, ships, fires, and current camera viewport center with click/drag navigation.
+ * buildings, ships, fires, Fog of War, and current camera viewport center with click/drag navigation.
  */
 export class Minimap {
   private readonly boxEl = document.getElementById('minimap-box');
@@ -17,6 +18,7 @@ export class Minimap {
   private readonly baseCanvas: HTMLCanvasElement | null;
   private readonly baseCtx: CanvasRenderingContext2D | null;
   private map: MapData | null = null;
+  private fogGrid: FogOfWarGrid | null = null;
   private buildings: ReadonlyMap<number, BuildingInstanceData> | null = null;
   private ships: readonly ShipSummary[] = [];
   private activeFires: readonly ActiveFireInfo[] = [];
@@ -38,6 +40,11 @@ export class Minimap {
       this.baseCanvas = null;
       this.baseCtx = null;
     }
+  }
+
+  setFogGrid(fog: FogOfWarGrid | null): void {
+    this.fogGrid = fog;
+    this.render();
   }
 
   setCollapsed(collapsed: boolean): void {
@@ -212,6 +219,23 @@ export class Minimap {
                 ? '#fb923c'
                 : '#ffffff';
       this.ctx.fillRect(px - 2, py - 2, 4, 4);
+    }
+
+    // Fog of War shroud hides unexplored islands, rival buildings, and ships
+    if (this.fogGrid && this.fogGrid.enabled) {
+      const g = this.fogGrid;
+      const cellPxW = Math.ceil(FOG_CELL_SIZE * scaleX) + 1;
+      const cellPxH = Math.ceil(FOG_CELL_SIZE * scaleY) + 1;
+      this.ctx.fillStyle = '#071320';
+      for (let cy = 0; cy < g.rows; cy++) {
+        const rowOff = cy * g.cols;
+        const py = Math.floor((g.minY + cy * FOG_CELL_SIZE - this.map.bounds.minY) * scaleY);
+        for (let cx = 0; cx < g.cols; cx++) {
+          if (g.cells[rowOff + cx] === 1) continue;
+          const px = Math.floor((g.minX + cx * FOG_CELL_SIZE - this.map.bounds.minX) * scaleX);
+          this.ctx.fillRect(px, py, cellPxW, cellPxH);
+        }
+      }
     }
 
     // Camera reticle

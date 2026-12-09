@@ -48,7 +48,10 @@ import {
 import { BuildPreview, collectSameTypeRangeCircles } from './render/BuildPreview';
 import { CameraController } from './render/CameraController';
 import { MapRenderer } from './render/MapRenderer';
+import { FogOfWarLayer } from './render/FogOfWarLayer';
+import { StatusBadgeOverlay } from './render/StatusBadgeOverlay';
 import { TerritoryBorderOverlay } from './render/TerritoryBorderOverlay';
+import { FogOfWarGrid } from './shared/fogOfWar';
 import { ViewSync } from './render/ViewSync';
 import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
@@ -242,6 +245,8 @@ async function bootstrap(): Promise<void> {
 
   const mapRenderer = new MapRenderer(layers, assets, rawGameData);
   const territoryOverlay = new TerritoryBorderOverlay(layers.territory);
+  const fogOverlay = new FogOfWarLayer(layers.overlay);
+  const statusBadgeOverlay = new StatusBadgeOverlay(layers.overlay);
   const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
@@ -251,6 +256,7 @@ async function bootstrap(): Promise<void> {
   let initialBootCompleted = false;
   let currentMap: MapData | null = null;
   let worldMirror: WorldMirror | null = null;
+  let clientFog: FogOfWarGrid | null = null;
   let buildRotation: CameraRotation = 45;
   let hoverGrid: IsoPoint | null = null;
   let roadDragStart: IsoPoint | null = null;
@@ -286,6 +292,7 @@ async function bootstrap(): Promise<void> {
     aiCount: 1,
     enablePirates: true,
     enableDisasters: true,
+    enableFogOfWar: true,
     startResources: 'standard',
   };
   let currentIslandFertilities: Record<number, string[]> = {};
@@ -423,6 +430,7 @@ async function bootstrap(): Promise<void> {
   let isTouchUiActive = detectedTouchDevice;
   let touchRoadDrawMode = true;
   let touchShipCommandId: number | null = null;
+  let patrolCommandShipId: number | null = null;
   let longPressTimer: number | null = null;
 
   const clearLongPressTimer = (): void => {
@@ -775,7 +783,8 @@ async function bootstrap(): Promise<void> {
         const nearWh = ship.nearWarehouseId
           ? currentWarehouses.find((w) => w.id === ship.nearWarehouseId)
           : undefined;
-        statsPanel.showShipInspector(ship, landSoldiers.length, nearWh?.resources);
+        const friendlyShips = currentShips.filter((s) => s.ownerId === FACTIONS.PLAYER);
+        statsPanel.showShipInspector(ship, landSoldiers.length, nearWh?.resources, friendlyShips);
       } else {
         selectedShipInspectorId = null;
         statsPanel.showInspector(null);
@@ -870,7 +879,12 @@ async function bootstrap(): Promise<void> {
       camRot,
     );
     if (tool.buildingId === BUILDINGS.WAREHOUSE) {
-      const hoverIsland = check.islandId >= 0 ? check.islandId : worldMirror.grid.getIslandId(hoverGrid.x, hoverGrid.y);
+      const hoverExplored = !clientFog || clientFog.isExplored(hoverGrid.x, hoverGrid.y);
+      const hoverIsland = hoverExplored
+        ? check.islandId >= 0
+          ? check.islandId
+          : worldMirror.grid.getIslandId(hoverGrid.x, hoverGrid.y)
+        : -1;
       if (hoverIsland >= 0) {
         const islData = buildIslandInspectorData(hoverIsland, true);
         if (islData) {
@@ -990,6 +1004,10 @@ async function bootstrap(): Promise<void> {
     lastAutoSaveTick = 0;
     worldMirror = new WorldMirror(mapData, rawGameData);
     territoryOverlay.clear();
+    fogOverlay.clear();
+    clientFog = null;
+    minimap.setFogGrid(null);
+    statusBadgeOverlay.clear();
     eventLogPanel.reset();
     viewSync.clear();
     unitsDirty = false;
@@ -1088,6 +1106,10 @@ async function bootstrap(): Promise<void> {
     startOverlay.syncSelections(mapData.id, activeScenarioId, activeDifficulty, activeMatchSettings);
     worldMirror = new WorldMirror(mapData, rawGameData);
     territoryOverlay.clear();
+    fogOverlay.clear();
+    clientFog = null;
+    minimap.setFogGrid(null);
+    statusBadgeOverlay.clear();
     viewSync.clear();
     unitsDirty = false;
     selectedGroundUnitId = null;
@@ -1436,6 +1458,23 @@ async function bootstrap(): Promise<void> {
       if (s) camera.centerOnGrid(s.x, s.y);
     },
     onCommandShip: (shipId) => startShipCommand(shipId),
+    onSetShipEscort: (shipId, targetShipId) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      worker.postMessage({ type: 'SET_SHIP_ESCORT', shipId, targetShipId } satisfies MainToSimMessage);
+    },
+    onStartShipPatrol: (shipId, cancel) => {
+      audio.unlock();
+      audio.playUiSfx('click');
+      if (cancel) {
+        patrolCommandShipId = null;
+        worker.postMessage({ type: 'SET_SHIP_PATROL', shipId } satisfies MainToSimMessage);
+      } else {
+        patrolCommandShipId = shipId;
+        buildMenu.setActiveTool({ kind: 'none' });
+        resourceBar.showMessage('🔁 Klicke/Tippe auf eine Wasserstelle für den Patrouillen-Endpunkt (ESC zum Abbrechen).');
+      }
+    },
     onEmbarkSoldiers: (shipId) => {
       audio.unlock();
       audio.playUiSfx('click');
@@ -1476,6 +1515,17 @@ async function bootstrap(): Promise<void> {
         type: 'TRANSFER_SHIP_CARGO',
         shipId,
         warehouseId,
+        resourceId,
+        amount,
+      } satisfies MainToSimMessage);
+    },
+    onTradeShipWithPartner: (shipId, partnerKind, partnerId, resourceId, amount) => {
+      audio.unlock();
+      worker.postMessage({
+        type: 'TRADE_SHIP_WITH_PARTNER',
+        shipId,
+        partnerKind,
+        partnerId,
         resourceId,
         amount,
       } satisfies MainToSimMessage);
@@ -1521,6 +1571,7 @@ async function bootstrap(): Promise<void> {
         selectedGroundUnitId = null;
         armyCommandMode = false;
         touchShipCommandId = null;
+        patrolCommandShipId = null;
         statsPanel.showInspector(null);
         refreshRangeOverlays();
         syncTouchActionBar();
@@ -1533,9 +1584,14 @@ async function bootstrap(): Promise<void> {
         audio.playUiSfx('build');
         worker.postMessage({ type: 'UPGRADE_BUILDING', buildingInstanceId } satisfies MainToSimMessage);
       },
-      onRecruitSoldier: (barracksId) => {
+      onUpgradeAllHouses: () => {
+        audio.unlock();
+        audio.playUiSfx('build');
+        worker.postMessage({ type: 'UPGRADE_ALL_HOUSES', islandId: activeIslandId } satisfies MainToSimMessage);
+      },
+      onRecruitSoldier: (barracksId, unitTypeId) => {
         audio.playUiSfx('click');
-        worker.postMessage({ type: 'RECRUIT_SOLDIER', barracksId } satisfies MainToSimMessage);
+        worker.postMessage({ type: 'RECRUIT_SOLDIER', barracksId, unitTypeId } satisfies MainToSimMessage);
       },
       onTogglePauseBuilding: (buildingInstanceId) => {
         audio.playUiSfx('click');
@@ -1550,6 +1606,23 @@ async function bootstrap(): Promise<void> {
         worker.postMessage({ type: 'SET_UPGRADE_LOCK', locked } satisfies MainToSimMessage);
       },
       onCommandShip: (shipId) => startShipCommand(shipId),
+      onSetShipEscort: (shipId, targetShipId) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'SET_SHIP_ESCORT', shipId, targetShipId } satisfies MainToSimMessage);
+      },
+      onStartShipPatrol: (shipId, cancel) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        if (cancel) {
+          patrolCommandShipId = null;
+          worker.postMessage({ type: 'SET_SHIP_PATROL', shipId } satisfies MainToSimMessage);
+        } else {
+          patrolCommandShipId = shipId;
+          buildMenu.setActiveTool({ kind: 'none' });
+          resourceBar.showMessage('🔁 Klicke/Tippe auf eine Wasserstelle für den Patrouillen-Endpunkt (ESC zum Abbrechen).');
+        }
+      },
       onEmbarkSoldiers: (shipId) => {
         audio.unlock();
         audio.playUiSfx('click');
@@ -1570,6 +1643,17 @@ async function bootstrap(): Promise<void> {
           type: 'TRANSFER_SHIP_CARGO',
           shipId,
           warehouseId,
+          resourceId,
+          amount,
+        } satisfies MainToSimMessage);
+      },
+      onTradeShipWithPartner: (shipId, partnerKind, partnerId, resourceId, amount) => {
+        audio.unlock();
+        worker.postMessage({
+          type: 'TRADE_SHIP_WITH_PARTNER',
+          shipId,
+          partnerKind,
+          partnerId,
           resourceId,
           amount,
         } satisfies MainToSimMessage);
@@ -1691,6 +1775,8 @@ async function bootstrap(): Promise<void> {
   camera.setOnRotate((rotation) => {
     mapRenderer.setRotation(rotation);
     if (worldMirror) territoryOverlay.rebuild(worldMirror.grid, rotation);
+    fogOverlay.setRotation(rotation);
+    statusBadgeOverlay.setRotation(rotation);
     if (currentMap) atmosphereLayer.setMapBounds(currentMap, rotation);
     atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, rotation);
     hud.setCamera(rotation, camera.getZoom());
@@ -1823,6 +1909,19 @@ async function bootstrap(): Promise<void> {
     isTouchInteraction: boolean,
   ): void => {
     if (!worldMirror) return;
+    if (patrolCommandShipId !== null) {
+      const shipId = patrolCommandShipId;
+      patrolCommandShipId = null;
+      audio.playUiSfx('ships_bell');
+      worker.postMessage({
+        type: 'SET_SHIP_PATROL',
+        shipId,
+        targetX: gx,
+        targetY: gy,
+      } satisfies MainToSimMessage);
+      touchActionBar.showRipple(clientX, clientY, 'command');
+      return;
+    }
     const tool = buildMenu.getActiveTool();
 
     if (tool.kind === 'none') {
@@ -1921,6 +2020,19 @@ async function bootstrap(): Promise<void> {
         }
         touchShipCommandId = null;
         syncTouchActionBar();
+      }
+
+      const tileExplored = !clientFog || clientFog.isExplored(gx, gy);
+      if (!tileExplored) {
+        inspectedBuildingId = null;
+        inspectedIslandId = null;
+        selectedShipInspectorId = null;
+        selectedGroundUnitId = null;
+        armyCommandMode = false;
+        statsPanel.showInspector(null);
+        refreshRangeOverlays();
+        resourceBar.showMessage('🌫 Unbekanntes Gebiet — erkunde es zuerst mit einem Schiff!');
+        return;
       }
 
       if (b && (!isRoadBuildingId(b.buildingId) || (b.buildingId === BUILDINGS.TRAIL && b.ownerId === FACTIONS.PLAYER))) {
@@ -2186,6 +2298,7 @@ async function bootstrap(): Promise<void> {
       selectedShipInspectorId = null;
       armyCommandMode = false;
       touchShipCommandId = null;
+      patrolCommandShipId = null;
       closeAllLeftPanels();
       if (isTouchUiActive || window.innerWidth <= 1180) shipPanel.setVisible(false);
       inspectedBuildingId = null;
@@ -2255,6 +2368,13 @@ async function bootstrap(): Promise<void> {
       currentWarehouses = msg.warehouses;
       activeFires = msg.activeFires;
       activePlagues = msg.activePlagues ?? [];
+      if (msg.statusBadges) statusBadgeOverlay.setBadges(msg.statusBadges, camera.getRotation());
+      if (currentMap && msg.fogOfWar) {
+        clientFog = new FogOfWarGrid(currentMap.bounds, msg.fogOfWar.enabled);
+        clientFog.applyRevealedIndices(msg.fogOfWar.exploredCells);
+        fogOverlay.setGrid(clientFog, camera.getRotation());
+        minimap.setFogGrid(clientFog);
+      }
       currentProjectiles = msg.projectiles;
       viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
@@ -2350,6 +2470,11 @@ async function bootstrap(): Promise<void> {
       currentWarehouses = msg.warehouses;
       activeFires = msg.activeFires;
       activePlagues = msg.activePlagues ?? [];
+      if (msg.statusBadges) statusBadgeOverlay.setBadges(msg.statusBadges, camera.getRotation());
+      if (msg.revealedFogCells && msg.revealedFogCells.length > 0 && clientFog) {
+        fogOverlay.applyRevealed(msg.revealedFogCells);
+        minimap.setFogGrid(clientFog);
+      }
       currentProjectiles = msg.projectiles;
       viewSync.onProjectileSnapshot(msg.projectiles, performance.now());
       currentFlotsam = msg.flotsam;
@@ -2567,6 +2692,7 @@ async function bootstrap(): Promise<void> {
       camera.getRotation(),
     );
     buildPreview.updateDisasterOverlays(activeFires, activePlagues, camera.getRotation(), elapsedMs);
+    statusBadgeOverlay.animate(elapsedMs, camera.getZoom());
     buildPreview.updateCombatVisuals(
       interpolatedProjectiles.length > 0 ? interpolatedProjectiles : currentProjectiles,
       currentFlotsam,
