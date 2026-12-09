@@ -339,6 +339,16 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
       }
       break;
     }
+    case 'TRANSFER_SHIP_CARGO': {
+      if (!world) return;
+      const res = world.transferShipCargo(msg.shipId, msg.warehouseId, msg.resourceId, msg.amount);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
     case 'RECRUIT_SOLDIER': {
       if (!world) return;
       const res = world.recruitSoldier(msg.barracksId);

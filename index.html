@@ -1518,6 +1518,58 @@
         justify-content: space-between;
         gap: 6px;
       }
+      #ship-cargo-box {
+        display: none;
+        flex-direction: column;
+        gap: 5px;
+        padding: 6px;
+        border-radius: 6px;
+        background: rgba(15, 29, 48, 0.72);
+        border: 1px solid rgba(96, 165, 250, 0.28);
+      }
+      .ship-cargo-btn-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 4px;
+      }
+      .ship-cargo-btn-row button {
+        padding: 4px 3px !important;
+        font-size: 10px !important;
+        font-weight: 600;
+        min-height: 25px;
+      }
+      .ship-cargo-load-btn {
+        background: rgba(20, 83, 45, 0.78) !important;
+        border-color: rgba(74, 222, 128, 0.45) !important;
+        color: #dcfce7 !important;
+      }
+      .ship-cargo-load-btn:hover:not(:disabled) {
+        background: rgba(22, 101, 52, 0.92) !important;
+      }
+      .ship-cargo-unload-btn {
+        background: rgba(30, 58, 138, 0.7) !important;
+        border-color: rgba(96, 165, 250, 0.45) !important;
+        color: #dbeafe !important;
+      }
+      .ship-cargo-unload-btn:hover:not(:disabled) {
+        background: rgba(37, 99, 235, 0.85) !important;
+      }
+      #ship-cargo-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .ship-cargo-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 6px !important;
+        border-radius: 999px !important;
+        font-size: 10px !important;
+        background: rgba(30, 41, 59, 0.9) !important;
+        border: 1px solid rgba(244, 211, 94, 0.36) !important;
+        color: #fef08a !important;
+      }
       #trade-route-box {
         display: none;
         flex-direction: column;
@@ -2796,6 +2848,25 @@
       <div id="ship-hp">TP: -</div>
       <div id="ship-state">Vor Anker</div>
       <div id="ship-cargo">Ladung: -</div>
+      <div id="ship-cargo-box">
+        <div id="ship-cargo-status" class="diplo-meta">⚓ Segle nah an ein eigenes Kontor zum Be-/Entladen.</div>
+        <div id="ship-cargo-controls" style="display: none; flex-direction: column; gap: 4px">
+          <select id="ship-cargo-res" title="Ware zum Be- oder Entladen wählen"></select>
+          <div class="ship-cargo-btn-row">
+            <button id="btn-cargo-load-1" type="button" class="ship-cargo-load-btn" title="1 Einheit vom Kontor aufs Schiff laden">⬆ +1</button>
+            <button id="btn-cargo-load-5" type="button" class="ship-cargo-load-btn" title="5 Einheiten vom Kontor aufs Schiff laden">⬆ +5</button>
+            <button id="btn-cargo-load-10" type="button" class="ship-cargo-load-btn" title="10 Einheiten vom Kontor aufs Schiff laden">⬆ +10</button>
+            <button id="btn-cargo-load-max" type="button" class="ship-cargo-load-btn" title="So viel wie möglich laden">⬆ Max</button>
+          </div>
+          <div class="ship-cargo-btn-row">
+            <button id="btn-cargo-unload-1" type="button" class="ship-cargo-unload-btn" title="1 Einheit ins Kontor abladen">⬇ -1</button>
+            <button id="btn-cargo-unload-5" type="button" class="ship-cargo-unload-btn" title="5 Einheiten ins Kontor abladen">⬇ -5</button>
+            <button id="btn-cargo-unload-10" type="button" class="ship-cargo-unload-btn" title="10 Einheiten ins Kontor abladen">⬇ -10</button>
+            <button id="btn-cargo-unload-all" type="button" class="ship-cargo-unload-btn" title="Alle Waren an Bord ins Kontor abladen">⬇ Alle</button>
+          </div>
+          <div id="ship-cargo-list"></div>
+        </div>
+      </div>
       <div id="ship-troops" class="diplo-meta">⚔ Truppen an Bord: 0 / 4</div>
       <div class="ship-row">
         <button id="btn-embark-soldiers" type="button" style="flex: 1; display: none" title="Nahe eigene Soldaten (≤ 10 Felder) an Bord nehmen">

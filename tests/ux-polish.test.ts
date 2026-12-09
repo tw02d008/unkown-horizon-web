@@ -803,6 +803,72 @@ describe('UX & Bugfix verification suite', () => {
       sorted.findIndex((m) => m.id === 'full-house'),
     );
   });
+
+  it('manually loads and unloads goods between a player ship and a nearby warehouse', () => {
+    const { gameData, mapData } = createSyntheticFixtures();
+    const world = new SimWorld(1707, mapData, gameData, false, null, false);
+
+    // Place player warehouse on coast (x=4 is coastline, x=5,6 is grass)
+    const whRes = world.placeBuilding(BUILDINGS.WAREHOUSE, 4, 8, 45);
+    expect(whRes.ok).toBe(true);
+    if (!whRes.ok) return;
+    const whId = whRes.diff.addedBuildings[0]!.id;
+
+    const ship = [...world.ships.values()].find((s) => s.ownerId === FACTIONS.PLAYER);
+    expect(ship).toBeDefined();
+    if (!ship) return;
+
+    // Move ship near warehouse (<= 14 tiles)
+    ship.x = 2;
+    ship.y = 8;
+    const summaryNear = world.getShipSummaries().find((s) => s.id === ship.id);
+    expect(summaryNear?.nearWarehouseId).toBe(whId);
+    expect(summaryNear?.capacity).toBeGreaterThan(0);
+
+    const whSummary = world.getWarehouseSummaries().find((w) => w.id === whId);
+    const initialBoards = whSummary?.resources?.[RES.BOARDS] ?? 0;
+    expect(initialBoards).toBeGreaterThanOrEqual(10);
+
+    // Load 10 boards onto ship
+    const loadRes = world.transferShipCargo(ship.id, whId, RES.BOARDS, 10);
+    expect(loadRes.ok).toBe(true);
+    if (loadRes.ok) {
+      expect(loadRes.moved).toBe(10);
+      expect(loadRes.direction).toBe('load');
+    }
+    expect(ship.getCargo(RES.BOARDS)).toBe(10);
+    expect(world.getWarehouseSummaries().find((w) => w.id === whId)?.resources?.[RES.BOARDS]).toBe(
+      initialBoards - 10,
+    );
+
+    // Load 5 tools as well
+    const initialTools = world.getWarehouseSummaries().find((w) => w.id === whId)?.resources?.[RES.TOOLS] ?? 0;
+    expect(world.transferShipCargo(ship.id, whId, RES.TOOLS, 5).ok).toBe(true);
+    expect(ship.getCargo(RES.TOOLS)).toBe(5);
+
+    // Unload 4 boards back into warehouse
+    const unloadPart = world.transferShipCargo(ship.id, whId, RES.BOARDS, -4);
+    expect(unloadPart.ok).toBe(true);
+    expect(ship.getCargo(RES.BOARDS)).toBe(6);
+
+    // Unload ALL remaining cargo (6 boards + 5 tools = 11) in one click
+    const unloadAll = world.transferShipCargo(ship.id, whId, 0, -999);
+    expect(unloadAll.ok).toBe(true);
+    if (unloadAll.ok) {
+      expect(unloadAll.moved).toBe(11);
+      expect(unloadAll.direction).toBe('unload');
+    }
+    expect(ship.getTotalCargo()).toBe(0);
+    expect(world.getWarehouseSummaries().find((w) => w.id === whId)?.resources?.[RES.BOARDS]).toBe(initialBoards);
+    expect(world.getWarehouseSummaries().find((w) => w.id === whId)?.resources?.[RES.TOOLS]).toBe(initialTools);
+
+    // Move ship far away (> 14 tiles) -> transfer must be rejected cleanly
+    ship.x = 25;
+    ship.y = 25;
+    const farRes = world.transferShipCargo(ship.id, whId, RES.BOARDS, 5);
+    expect(farRes.ok).toBe(false);
+    expect(world.getShipSummaries().find((s) => s.id === ship.id)?.nearWarehouseId).toBeUndefined();
+  });
 });
 
 

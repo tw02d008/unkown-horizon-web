@@ -220,6 +220,7 @@ export interface WarehouseInfo {
   readonly x: number;
   readonly y: number;
   readonly level?: number;
+  readonly resources?: Record<number, number>;
   tradeOffers?: Record<number, WarehouseTradeOffer>;
 }
 
@@ -315,7 +316,10 @@ export interface ShipSummary {
   readonly hp: number;
   readonly maxHp: number;
   readonly state: string;
+  readonly capacity: number;
   readonly cargo: Record<number, number>;
+  readonly nearWarehouseId?: number;
+  readonly nearWarehouseName?: string;
   readonly tradeRoute: TradeRouteConfig | null;
   readonly repairing?: boolean;
   readonly repairProgress?: number;
@@ -993,6 +997,14 @@ export type MainToSimMessage =
     }
   | { type: 'EMBARK_SOLDIERS'; shipId: number }
   | { type: 'DISEMBARK_SOLDIERS'; shipId: number }
+  | {
+      type: 'TRANSFER_SHIP_CARGO';
+      shipId: number;
+      warehouseId: number;
+      resourceId: number;
+      /** Positive = load from warehouse onto ship, negative = unload from ship into warehouse. */
+      amount: number;
+    }
   | { type: 'RECRUIT_SOLDIER'; barracksId: number }
   | { type: 'MOVE_GROUND_UNIT'; unitId: number; targetX: number; targetY: number }
   | { type: 'ATTACK_GROUND_TARGET'; attackerUnitId: number; targetUnitId?: number; targetBuildingId?: number }

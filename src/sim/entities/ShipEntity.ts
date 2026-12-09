@@ -172,6 +172,7 @@ export class ShipEntity {
       hp: this.hp,
       maxHp: this.maxHp,
       state: this.state,
+      capacity: this.capacity,
       cargo: cargoObj,
       tradeRoute: this.tradeRoute
         ? {

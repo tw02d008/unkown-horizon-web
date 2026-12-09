@@ -615,12 +615,26 @@ export class SimWorld {
   }
 
   getWarehouseSummaries(): WarehouseInfo[] {
-    return [...this.warehouses.values()].map((w) => ({
-      ...w,
-      ...(w.tradeOffers
-        ? { tradeOffers: Object.fromEntries(Object.entries(w.tradeOffers).map(([k, v]) => [k, { ...v }])) }
-        : {}),
-    }));
+    return [...this.warehouses.values()].map((w) => {
+      let resources: Record<number, number> | undefined;
+      if (w.ownerId === HUMAN_PLAYER_ID) {
+        const inv = this.settlements.get(w.islandId);
+        if (inv) {
+          resources = {};
+          for (const [k, v] of Object.entries(inv.resources)) {
+            const rid = Number.parseInt(k, 10);
+            if (rid !== RES.GOLD && v > 0) resources[rid] = Math.floor(v);
+          }
+        }
+      }
+      return {
+        ...w,
+        ...(resources ? { resources } : {}),
+        ...(w.tradeOffers
+          ? { tradeOffers: Object.fromEntries(Object.entries(w.tradeOffers).map(([k, v]) => [k, { ...v }])) }
+          : {}),
+      };
+    });
   }
 
   setWarehouseTrade(
@@ -640,8 +654,145 @@ export class SimWorld {
     return true;
   }
 
+  findNearestPlayerWarehouseForShip(ship: ShipEntity, maxDist = 14): WarehouseInfo | null {
+    let best: WarehouseInfo | null = null;
+    let bestDist = maxDist + 0.001;
+    for (const wh of this.warehouses.values()) {
+      if (wh.ownerId !== HUMAN_PLAYER_ID) continue;
+      const b = this.buildings.get(wh.id);
+      if (b?.underConstruction) continue;
+      const d = Math.hypot(wh.x - ship.x, wh.y - ship.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = wh;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Manually transfers goods between a player's ship and a nearby player warehouse (≤ 14 tiles).
+   * - `amount > 0`: load from warehouse onto ship
+   * - `amount < 0`: unload from ship into warehouse
+   * - `resourceId === 0` & `amount < 0`: unload ALL cargo from ship into warehouse
+   */
+  transferShipCargo(
+    shipId: number,
+    warehouseId: number,
+    resourceId: number,
+    amount: number,
+  ): { ok: true; moved: number; direction: 'load' | 'unload'; warehouseName: string } | { ok: false; reason: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship || ship.ownerId !== HUMAN_PLAYER_ID) {
+      return { ok: false, reason: 'Schiff nicht gefunden.' };
+    }
+    const wh =
+      (warehouseId > 0 ? this.warehouses.get(warehouseId) : undefined) ??
+      this.findNearestPlayerWarehouseForShip(ship, 14);
+    if (!wh || wh.ownerId !== HUMAN_PLAYER_ID) {
+      return {
+        ok: false,
+        reason: 'Kein eigenes Kontor in Reichweite — segle näher ans Kontor (≤ 14 Felder).',
+      };
+    }
+    const whBuilding = this.buildings.get(wh.id);
+    if (whBuilding?.underConstruction) {
+      return { ok: false, reason: 'Das Kontor befindet sich noch im Bau.' };
+    }
+    const dist = Math.hypot(wh.x - ship.x, wh.y - ship.y);
+    if (dist > 14.5) {
+      return {
+        ok: false,
+        reason: `Zu weit von „${wh.name}“ entfernt — segle näher ans Kontor zum Be-/Entladen.`,
+      };
+    }
+    const inv = this.settlements.get(wh.islandId);
+    if (!inv) {
+      return { ok: false, reason: 'Siedlungslager nicht gefunden.' };
+    }
+
+    // Special case: unload ALL goods from ship into warehouse
+    if (resourceId === 0 && amount < 0) {
+      let totalMoved = 0;
+      for (const [rid, onBoard] of [...ship.cargo.entries()]) {
+        if (onBoard <= 0) continue;
+        const freeWh = inv.getFree(rid);
+        const take = Math.min(onBoard, freeWh);
+        if (take <= 0) continue;
+        const removed = ship.removeCargo(rid, take);
+        if (removed > 0) {
+          inv.add(rid, removed);
+          totalMoved += removed;
+        }
+      }
+      if (totalMoved <= 0) {
+        return {
+          ok: false,
+          reason:
+            ship.getTotalCargo() === 0
+              ? 'Das Schiff hat keine Ladung an Bord.'
+              : `Kein freier Lagerplatz in „${wh.name}“.`,
+        };
+      }
+      this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+      return { ok: true, moved: totalMoved, direction: 'unload', warehouseName: wh.name };
+    }
+
+    if (!Number.isFinite(resourceId) || resourceId <= 0 || resourceId === RES.GOLD || amount === 0) {
+      return { ok: false, reason: 'Ungültige Ware oder Menge.' };
+    }
+
+    if (amount > 0) {
+      // Load: warehouse -> ship
+      const freeShip = ship.getFreeCargoSpace();
+      if (freeShip <= 0) {
+        return { ok: false, reason: `Laderaum von ${ship.name} ist voll (${ship.capacity}/${ship.capacity}).` };
+      }
+      const avail = Math.floor(inv.get(resourceId));
+      if (avail <= 0) {
+        return { ok: false, reason: `Nicht genug Vorrat in „${wh.name}“.` };
+      }
+      const want = Math.min(Math.floor(amount), avail, freeShip);
+      if (want <= 0 || !inv.consume(resourceId, want)) {
+        return { ok: false, reason: `Nicht genug Vorrat in „${wh.name}“.` };
+      }
+      const added = ship.addCargo(resourceId, want);
+      if (added < want) inv.add(resourceId, want - added);
+      this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+      return { ok: true, moved: added, direction: 'load', warehouseName: wh.name };
+    }
+
+    // Unload: ship -> warehouse
+    const onBoard = ship.getCargo(resourceId);
+    if (onBoard <= 0) {
+      return { ok: false, reason: 'Diese Ware befindet sich nicht an Bord.' };
+    }
+    const freeWh = Math.floor(inv.getFree(resourceId));
+    if (freeWh <= 0) {
+      return { ok: false, reason: `Lager in „${wh.name}“ ist für diese Ware voll.` };
+    }
+    const want = Math.min(Math.floor(Math.abs(amount)), onBoard, freeWh);
+    const removed = ship.removeCargo(resourceId, want);
+    if (removed <= 0) {
+      return { ok: false, reason: 'Entladen nicht möglich.' };
+    }
+    inv.add(resourceId, removed);
+    this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+    return { ok: true, moved: removed, direction: 'unload', warehouseName: wh.name };
+  }
+
   getShipSummaries(): ShipSummary[] {
-    return [...this.ships.values()].map((s) => s.toSummary());
+    return [...this.ships.values()].map((s) => {
+      const summary = s.toSummary();
+      if (s.ownerId !== HUMAN_PLAYER_ID) return summary;
+      const nearWh = this.findNearestPlayerWarehouseForShip(s, 14);
+      if (!nearWh) return summary;
+      return {
+        ...summary,
+        nearWarehouseId: nearWh.id,
+        nearWarehouseName: nearWh.name,
+      };
+    });
   }
 
   getGroundUnitSummaries(): GroundUnitSummary[] {

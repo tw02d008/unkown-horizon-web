@@ -772,7 +772,10 @@ async function bootstrap(): Promise<void> {
     if (selectedShipInspectorId !== null) {
       const ship = currentShips.find((s) => s.id === selectedShipInspectorId && s.ownerId === FACTIONS.PLAYER);
       if (ship) {
-        statsPanel.showShipInspector(ship, landSoldiers.length);
+        const nearWh = ship.nearWarehouseId
+          ? currentWarehouses.find((w) => w.id === ship.nearWarehouseId)
+          : undefined;
+        statsPanel.showShipInspector(ship, landSoldiers.length, nearWh?.resources);
       } else {
         selectedShipInspectorId = null;
         statsPanel.showInspector(null);
@@ -1467,6 +1470,16 @@ async function bootstrap(): Promise<void> {
     onSetTradeRoute: (shipId, route) => {
       worker.postMessage({ type: 'SET_TRADE_ROUTE', shipId, route } satisfies MainToSimMessage);
     },
+    onTransferShipCargo: (shipId, warehouseId, resourceId, amount) => {
+      audio.unlock();
+      worker.postMessage({
+        type: 'TRANSFER_SHIP_CARGO',
+        shipId,
+        warehouseId,
+        resourceId,
+        amount,
+      } satisfies MainToSimMessage);
+    },
     onSetWarehouseTrade: (warehouseId, resourceId, mode, limit) => {
       audio.playUiSfx('click');
       worker.postMessage({
@@ -1550,6 +1563,16 @@ async function bootstrap(): Promise<void> {
       onRepairShip: (shipId) => {
         audio.playUiSfx('build');
         worker.postMessage({ type: 'REPAIR_SHIP', shipId } satisfies MainToSimMessage);
+      },
+      onTransferShipCargo: (shipId, warehouseId, resourceId, amount) => {
+        audio.unlock();
+        worker.postMessage({
+          type: 'TRANSFER_SHIP_CARGO',
+          shipId,
+          warehouseId,
+          resourceId,
+          amount,
+        } satisfies MainToSimMessage);
       },
       onCommandArmy: () => startArmyCommand(),
       onSetArmyStance: (stance) => {

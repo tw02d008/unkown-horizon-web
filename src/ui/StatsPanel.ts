@@ -52,6 +52,7 @@ export interface StatsPanelCallbacks {
   onEmbarkSoldiers?: (shipId: number) => void;
   onDisembarkSoldiers?: (shipId: number) => void;
   onRepairShip?: (shipId: number) => void;
+  onTransferShipCargo?: (shipId: number, warehouseId: number, resourceId: number, amount: number) => void;
   onCommandArmy?: () => void;
   onSetArmyStance?: (stance: ArmyStance) => void;
 }
@@ -242,19 +243,30 @@ export class StatsPanel {
     return tile;
   }
 
-  showShipInspector(ship: ShipSummary, playerSoldiersOnLand: number): void {
+  showShipInspector(
+    ship: ShipSummary,
+    playerSoldiersOnLand: number,
+    nearWarehouseResources?: Record<number, number>,
+  ): void {
     if (!this.inspectorEl) return;
-    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
+    const whResSig = nearWarehouseResources
+      ? `${nearWarehouseResources[RES.BOARDS] ?? 0},${nearWarehouseResources[RES.TOOLS] ?? 0},${nearWarehouseResources[RES.BRICKS] ?? 0},${nearWarehouseResources[RES.FOOD] ?? 0}`
+      : '';
+    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.capacity}:${ship.nearWarehouseId ?? 0}:${whResSig}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
     if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
     this.inspectorGuard.runOrDefer(() => {
       if (!this.inspectorEl) return;
       if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
       this.lastInspectorSig = sig;
-      this.renderShipInspectorNow(ship, playerSoldiersOnLand);
+      this.renderShipInspectorNow(ship, playerSoldiersOnLand, nearWarehouseResources);
     });
   }
 
-  private renderShipInspectorNow(ship: ShipSummary, playerSoldiersOnLand: number): void {
+  private renderShipInspectorNow(
+    ship: ShipSummary,
+    playerSoldiersOnLand: number,
+    nearWarehouseResources?: Record<number, number>,
+  ): void {
     if (!this.inspectorEl) return;
     this.inspectorEl.style.display = 'flex';
     this.inspectorEl.dataset['category'] = 'unit';
@@ -293,11 +305,14 @@ export class StatsPanel {
           ? '📦 Verlädt Waren am Kontor'
           : ship.tradeRoute?.enabled
             ? '🔄 Automatische Handelsroute aktiv'
-            : '⚓ Vor Anker — bereit für Befehle';
+            : ship.nearWarehouseName
+              ? `⚓ Am Kontor „${ship.nearWarehouseName}“ — bereit zum Beladen`
+              : '⚓ Vor Anker — bereit für Befehle';
     this.inspectorEl.appendChild(statePill);
 
     const embarked = ship.embarkedCount ?? 0;
     const cap = ship.troopCapacity ?? 0;
+    const totalCargo = Object.values(ship.cargo).reduce((sum, v) => sum + (v > 0 ? v : 0), 0);
     const cargoEntries = Object.entries(ship.cargo)
       .filter(([, amt]) => amt > 0)
       .map(([k, amt]) => `${amt} ${getGermanResourceName(Number(k), this.lastGameData ?? undefined)}`);
@@ -305,9 +320,56 @@ export class StatsPanel {
     kpiGrid.className = 'insp-kpi-grid';
     kpiGrid.append(
       this.createKpiTile('⚔ Truppen an Bord', `${embarked} / ${cap}`, cap > 0 ? 'Landungsfähig' : 'Kein Transport'),
-      this.createKpiTile('📦 Ladung', cargoEntries.length > 0 ? `${cargoEntries.length} Arten` : 'Leer', cargoEntries.slice(0, 2).join(', ') || 'Keine Fracht'),
+      this.createKpiTile(
+        '📦 Laderaum',
+        `${totalCargo} / ${ship.capacity}`,
+        cargoEntries.slice(0, 2).join(', ') || 'Leer',
+      ),
     );
     this.inspectorEl.appendChild(kpiGrid);
+
+    if (ship.nearWarehouseId) {
+      const whId = ship.nearWarehouseId;
+      const freeSpace = Math.max(0, ship.capacity - totalCargo);
+      const cargoHead = document.createElement('div');
+      cargoHead.className = 'insp-section-label';
+      cargoHead.textContent = `📦 Schnell-Verladung (${ship.nearWarehouseName ?? 'Kontor'})`;
+      this.inspectorEl.appendChild(cargoHead);
+
+      const quickRow = document.createElement('div');
+      quickRow.className = 'insp-actions';
+      const quickRes: ReadonlyArray<{ id: number; label: string }> = [
+        { id: RES.BOARDS, label: 'Bretter' },
+        { id: RES.TOOLS, label: 'Werkzeug' },
+        { id: RES.BRICKS, label: 'Ziegel' },
+        { id: RES.FOOD, label: 'Nahrung' },
+      ];
+      for (const r of quickRes) {
+        const inWh = nearWarehouseResources?.[r.id] ?? 0;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'insp-btn success';
+        btn.style.minWidth = '72px';
+        btn.disabled = freeSpace <= 0 || inWh <= 0;
+        btn.textContent = `⬆ +5 ${r.label}`;
+        btn.title = `${r.label} laden (im Kontor: ${inWh})`;
+        btn.onclick = () => this.callbacks?.onTransferShipCargo?.(ship.id, whId, r.id, 5);
+        quickRow.appendChild(btn);
+      }
+      this.inspectorEl.appendChild(quickRow);
+
+      if (totalCargo > 0) {
+        const unloadRow = document.createElement('div');
+        unloadRow.className = 'insp-actions';
+        const unloadAllBtn = document.createElement('button');
+        unloadAllBtn.type = 'button';
+        unloadAllBtn.className = 'insp-btn primary';
+        unloadAllBtn.textContent = `⬇ Gesamte Ladung (${totalCargo}) im Kontor abladen`;
+        unloadAllBtn.onclick = () => this.callbacks?.onTransferShipCargo?.(ship.id, whId, 0, -999);
+        unloadRow.appendChild(unloadAllBtn);
+        this.inspectorEl.appendChild(unloadRow);
+      }
+    }
 
     const actions = document.createElement('div');
     actions.className = 'insp-actions';
