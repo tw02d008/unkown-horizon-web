@@ -1712,12 +1712,6 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  const inviteCode = parseInviteRoomCodeFromHash();
-  if (inviteCode) {
-    multiplayerOverlay.prefillRoomCode(inviteCode);
-    startOverlay.show('mp');
-  }
-
   const openMap = async (entry: MapIndexEntry): Promise<void> => {
     const displayMap = getGermanMapName(entry.id, entry.name);
     hud.setStatus(`Lade Karte "${displayMap}"...`);
@@ -1911,6 +1905,15 @@ async function bootstrap(): Promise<void> {
     },
   });
   startOverlay.renderSaveSlots(initialSlots);
+
+  const applyInviteRoomFromUrl = (): void => {
+    const inviteCode = parseInviteRoomCodeFromHash();
+    if (!inviteCode) return;
+    multiplayerOverlay.prefillRoomCode(inviteCode);
+    startOverlay.show('mp');
+  };
+  applyInviteRoomFromUrl();
+  window.addEventListener('hashchange', applyInviteRoomFromUrl);
 
   hud.bind(sortedMaps, initialEntry.id, {
     onSelectMap: (mapId) => {

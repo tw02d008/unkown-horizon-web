@@ -34,11 +34,20 @@ export function getDefaultMultiplayerServerUrl(): string {
   return '';
 }
 
-export function parseInviteRoomCodeFromHash(): string | null {
+export function parseInviteRoomCodeFromHash(
+  hashOverride?: string,
+  searchOverride?: string,
+): string | null {
   try {
-    const hash = globalThis.location?.hash ?? '';
-    const match = hash.match(/room=([A-Za-z0-9]{2,8})/i);
-    return match?.[1] ? match[1].toUpperCase() : null;
+    const hash = hashOverride ?? globalThis.location?.hash ?? '';
+    const hashMatch = hash.match(/(?:^|[#&?])(?:room|mp)=([A-Za-z0-9]{2,8})/i);
+    if (hashMatch?.[1]) return hashMatch[1].toUpperCase();
+
+    const search = searchOverride ?? globalThis.location?.search ?? '';
+    const searchMatch = search.match(/(?:^|[?&])(?:room|mp)=([A-Za-z0-9]{2,8})/i);
+    if (searchMatch?.[1]) return searchMatch[1].toUpperCase();
+
+    return null;
   } catch {
     return null;
   }
@@ -279,7 +288,15 @@ export class MultiplayerOverlay {
   }
 
   prefillRoomCode(code: string): void {
-    if (this.codeInput) this.codeInput.value = code.toUpperCase();
+    const clean = code.trim().toUpperCase();
+    if (!clean) return;
+    if (this.lastRoom?.roomCode === clean) return;
+    this.showConnectView();
+    if (this.codeInput) this.codeInput.value = clean;
+    this.setStatus(`🔗 Einladung zu Raum ${clean} — Name prüfen & „Beitreten“ klicken!`, false);
+    if (this.joinBtn) {
+      setTimeout(() => this.joinBtn?.focus(), 0);
+    }
   }
 
   getServerUrl(): string {

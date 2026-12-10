@@ -10,6 +10,7 @@ import {
 import { ensureSyntheticBuildingDefs } from '../src/shared/syntheticBuildings';
 import type { BuildingDef, GameData, MapData, MapTileTuple } from '../src/shared/types';
 import { SimWorld } from '../src/sim/world/SimWorld';
+import { parseInviteRoomCodeFromHash } from '../src/ui/MultiplayerOverlay';
 
 function makeBuildingDef(id: number, key: string, opts: Partial<BuildingDef> = {}): BuildingDef {
   return {
@@ -388,5 +389,14 @@ describe('Multiplayer Lockstep & Room Coordinator End-to-End (Etappe 2 & 3)', ()
     expect(p1.world!.getPlayerState(FACTIONS.PLAYER_2).aiTakeover).toBe(false);
     expect(p2.world!.getPlayerState(FACTIONS.PLAYER_2).aiTakeover).toBe(false);
     expect(p1.world!.computeStateHash()).toBe(p2.world!.computeStateHash());
+  });
+
+  it('parses multiplayer invite room codes reliably from both hash and query URLs', () => {
+    expect(parseInviteRoomCodeFromHash('#room=ab12', '')).toBe('AB12');
+    expect(parseInviteRoomCodeFromHash('#mp=wxyz', '')).toBe('WXYZ');
+    expect(parseInviteRoomCodeFromHash('', '?room=7x6e')).toBe('7X6E');
+    expect(parseInviteRoomCodeFromHash('', '?foo=1&room=Q9K2')).toBe('Q9K2');
+    expect(parseInviteRoomCodeFromHash('#other=1234', '')).toBeNull();
+    expect(parseInviteRoomCodeFromHash('', '')).toBeNull();
   });
 });
