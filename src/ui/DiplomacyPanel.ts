@@ -177,6 +177,11 @@ export class DiplomacyPanel {
           if (f.kind === 'ai') {
             const persLabel = f.personality === 'martial' ? 'Expansiv' : 'Händler';
             stats.textContent = `${persLabel} · Ruf: ${f.reputation} · Inseln: ${f.islands} · Einw: ${f.inhabitants} · Gold: ${f.gold}`;
+          } else if (f.kind === 'human') {
+            stats.textContent = `👤 Mitspieler · Inseln: ${f.islands} · Einw: ${f.inhabitants}`;
+          } else if (f.kind === 'pirate') {
+            const fortText = f.islands > 0 ? ` · 🏴‍☠️ Korsaren-Festung aktiv` : ' · Keine Festung';
+            stats.textContent = `Ruf: ${f.reputation}${fortText}`;
           } else {
             stats.textContent = `Ruf: ${f.reputation}`;
           }
@@ -198,13 +203,16 @@ export class DiplomacyPanel {
             actions.appendChild(btn);
           };
 
-          addActionBtn('Geschenk (250G)', 'tribute', false);
-          addActionBtn('Frieden', 'neutral', f.stanceWithPlayer === 'neutral');
-          if (f.kind !== 'pirate') {
+          if (f.kind === 'pirate') {
+            addActionBtn('🪙 Schutzgeld (350G)', 'neutral', f.stanceWithPlayer === 'neutral');
+            addActionBtn('⚔ Kaperkrieg', 'war', f.stanceWithPlayer === 'war');
+          } else {
+            addActionBtn('Geschenk (250G)', 'tribute', false);
+            addActionBtn('Frieden', 'neutral', f.stanceWithPlayer === 'neutral');
             addActionBtn('Handel', 'trade', f.stanceWithPlayer === 'trade');
             addActionBtn('Allianz', 'alliance', f.stanceWithPlayer === 'alliance' || f.stanceWithPlayer === 'war');
+            addActionBtn('Krieg', 'war', f.stanceWithPlayer === 'war');
           }
-          addActionBtn('Krieg', 'war', f.stanceWithPlayer === 'war');
 
           card.append(header, stats, actions);
           this.listEl.appendChild(card);

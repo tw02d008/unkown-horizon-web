@@ -16,6 +16,15 @@ import {
   isScenarioDef,
   isScenarioIndex,
 } from './shared/guards';
+import {
+  CAMPAIGN_SCENARIO_ENTRIES,
+  CAMPAIGN_SCENARIOS,
+  computeCampaignMedal,
+  getCampaignChapter,
+  getNextCampaignChapter,
+  recordCampaignCompletion,
+  type CampaignChapterMeta,
+} from './shared/campaign';
 import { BUILTIN_SCENARIO_ENTRIES, BUILTIN_SCENARIOS } from './shared/customScenarios';
 import { getBuildingRadiusInfo, getRequiredBuildingTier, getTierNameDe, TIER_UNLOCK_HINTS_DE } from './shared/progression';
 import { generateRandomMap } from './shared/RandomMapGenerator';
@@ -63,6 +72,7 @@ import { FogOfWarGrid } from './shared/fogOfWar';
 import { ViewSync } from './render/ViewSync';
 import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
+import type { ActiveWorldEventView } from './shared/worldEvents';
 import { AtmosphereLayer, type WeatherMoodMode } from './render/layers/AtmosphereLayer';
 import { LivingWorldLayer } from './render/layers/LivingWorldLayer';
 import { WaterLayer } from './render/layers/WaterLayer';
@@ -233,7 +243,7 @@ async function bootstrap(): Promise<void> {
   if (!isMapIndex(rawMapIndex)) throw new Error('Invalid maps/index.json');
   if (!isAudioManifest(rawAudioManifest)) throw new Error('Invalid audio/manifest.json');
   if (!isScenarioIndex(rawScenarioIndex)) throw new Error('Invalid scenarios/index.json');
-  const allScenarioIndex = [...BUILTIN_SCENARIO_ENTRIES, ...rawScenarioIndex];
+  const allScenarioIndex = [...CAMPAIGN_SCENARIO_ENTRIES, ...BUILTIN_SCENARIO_ENTRIES, ...rawScenarioIndex];
   audio.setManifest(rawAudioManifest);
 
   loadingOverlay.setStage('data', 'done');
@@ -531,6 +541,12 @@ async function bootstrap(): Promise<void> {
   let currentIslandSpecializations: Record<number, IslandSpecializationId> = {};
   let currentIslandItems: Record<number, ExpansionItemId> = {};
   let currentWind: WindState = { angleDeg: 45, strength: 0.65, compassDe: 'SO', labelDe: 'Frische Brise' };
+  let currentWorldEvent: ActiveWorldEventView | null = null;
+  let lastAnnouncedWorldEventKey = '';
+  let idleShipCycleIdx = 0;
+  let bottleneckCycleIdx = 0;
+  const prevProjectilePos = new Map<number, { x: number; y: number }>();
+  const prevShipHp = new Map<number, number>();
   let currentExpeditions: ActiveExpeditionView[] = [];
   let currentOwnedItems: OwnedItemEntry[] = [];
   let activeControlGroupSlot: ControlGroupSlot | null = null;
@@ -1839,7 +1855,7 @@ async function bootstrap(): Promise<void> {
     }
     const entry = allScenarioIndex.find((s) => s.id === scenarioId);
     if (!entry) return;
-    const raw: unknown = BUILTIN_SCENARIOS[scenarioId] ?? (await fetchJson(`./${entry.file}`));
+    const raw: unknown = CAMPAIGN_SCENARIOS[scenarioId] ?? BUILTIN_SCENARIOS[scenarioId] ?? (await fetchJson(`./${entry.file}`));
     if (!isScenarioDef(raw)) return;
     activeScenario = raw;
     startOverlay.syncSelections(raw.mapId, activeScenarioId, activeDifficulty, activeMatchSettings);
@@ -1854,6 +1870,25 @@ async function bootstrap(): Promise<void> {
     worker.postMessage({ type: 'SET_SCENARIO', scenario: raw } satisfies MainToSimMessage);
   };
 
+  const startCampaignChapter = async (chapter: CampaignChapterMeta): Promise<void> => {
+    audio.unlock();
+    audio.playUiSfx('flippage');
+    activeDifficulty = chapter.difficulty;
+    activeMatchSettings = { ...chapter.matchSettings };
+    activeScenarioId = chapter.id;
+    activeScenario = chapter.scenario;
+    startOverlay.syncSelections(chapter.mapId, chapter.id, activeDifficulty, activeMatchSettings);
+    const targetMap = rawMapIndex.find((m) => m.id === chapter.mapId) ?? initialEntry;
+    hud.setSelectedMap(targetMap.id);
+    await openMap(targetMap);
+    advisorBanner.push({
+      role: chapter.chapterNumber === 3 ? 'admiral' : chapter.chapterNumber === 2 ? 'treasurer' : 'governor',
+      title: `${chapter.speakerIcon} Kapitel ${chapter.romanNumeral}: ${chapter.title}`,
+      text: chapter.storyBlurb,
+      severity: 'info',
+    });
+  };
+
   const initialSlots = await listSaveSlots().catch(() => []);
   const hasQuickSave = initialSlots.length > 0;
 
@@ -1864,6 +1899,9 @@ async function bootstrap(): Promise<void> {
   });
 
   startOverlay.bind(rawMapIndex, allScenarioIndex, initialEntry.id, hasQuickSave, {
+    onStartCampaignChapter: (chapter) => {
+      void startCampaignChapter(chapter).catch((err: unknown) => console.error(err));
+    },
     onStartOrResume: async (mapId, scenarioId, difficulty, matchSettings) => {
       audio.unlock();
       audio.playUiSfx('click');
@@ -2019,6 +2057,59 @@ async function bootstrap(): Promise<void> {
       }
     },
   });
+
+  const getIdlePlayerShips = (): ShipSummary[] =>
+    currentShips.filter(
+      (s) =>
+        s.ownerId === localPlayerId &&
+        !s.onExpedition &&
+        s.state === 'IDLE' &&
+        !s.tradeRoute?.enabled,
+    );
+
+  const refreshQuickJumpCounts = (): void => {
+    const idleCount = getIdlePlayerShips().length;
+    const bnCount = lastEconomyStats?.bottlenecks?.length ?? 0;
+    hud.setQuickJumpCounts(idleCount, bnCount);
+  };
+
+  const cycleIdleShip = (): void => {
+    const idle = getIdlePlayerShips();
+    if (idle.length === 0) {
+      resourceBar.showMessage('Alle Schiffe sind beschäftigt oder auf Handelsroute.');
+      return;
+    }
+    const target = idle[idleShipCycleIdx % idle.length]!;
+    idleShipCycleIdx = (idleShipCycleIdx + 1) % idle.length;
+    shipPanel.setSelectedShipId(target.id);
+    shipPanel.setVisible(true);
+    camera.centerOnGrid(target.x, target.y);
+    audio.playUiSfx('click');
+    resourceBar.showMessage(`⛵ Untätiges Schiff: ${target.name} (${idle.length} verfügbar)`);
+  };
+
+  const cycleBottleneck = (): void => {
+    const bns = lastEconomyStats?.bottlenecks ?? [];
+    if (bns.length === 0) {
+      resourceBar.showMessage('✓ Keine Produktionsengpässe — alle Betriebe laufen rund!');
+      return;
+    }
+    const bn = bns[bottleneckCycleIdx % bns.length]!;
+    bottleneckCycleIdx = (bottleneckCycleIdx + 1) % bns.length;
+    camera.centerOnGrid(bn.x, bn.y);
+    inspectedBuildingId = bn.buildingId;
+    worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: bn.buildingId } satisfies MainToSimMessage);
+    audio.playUiSfx('click');
+    const reasonDe =
+      bn.reason === 'NO_ROAD'
+        ? 'Keine Straßenanbindung'
+        : bn.reason === 'STORAGE_FULL'
+          ? 'Lager voll'
+          : 'Fehlender Rohstoff';
+    resourceBar.showMessage(`⚠ Engpass: ${bn.label} — ${reasonDe}`);
+  };
+
+  hud.bindQuickJumps(cycleIdleShip, cycleBottleneck);
 
   syncTouchUiMode();
   window.addEventListener('resize', () => {
@@ -2647,7 +2738,12 @@ async function bootstrap(): Promise<void> {
     onNewGame: () => {
       audio.playUiSfx('flippage');
       worker.postMessage({ type: 'ACKNOWLEDGE_VICTORY' } satisfies MainToSimMessage);
+      startOverlay.refreshCampaignUI();
       startOverlay.show();
+    },
+    onNextCampaignChapter: (nextChapter) => {
+      worker.postMessage({ type: 'ACKNOWLEDGE_VICTORY' } satisfies MainToSimMessage);
+      void startCampaignChapter(nextChapter).catch((err: unknown) => console.error(err));
     },
   });
 
@@ -3395,6 +3491,10 @@ async function bootstrap(): Promise<void> {
       toggleLeftPanel('scenario');
     } else if (e.code === 'KeyU' && !e.repeat) {
       toggleLeftPanel('diplomacy');
+    } else if (e.code === 'KeyN' && !e.repeat) {
+      cycleIdleShip();
+    } else if (e.code === 'KeyF' && !e.repeat) {
+      cycleBottleneck();
     } else if (e.code === 'KeyM' && !e.repeat) {
       hud.setAudioMuted(audio.toggleMuted());
     } else if (e.code === 'Space' && !e.repeat) {
@@ -3469,6 +3569,14 @@ async function bootstrap(): Promise<void> {
         hud.setWind(currentWind, camera.getRotation());
         livingWorld.setWind(currentWind.angleDeg, currentWind.strength);
       }
+      currentWorldEvent = msg.worldEvent ?? null;
+      lastAnnouncedWorldEventKey = currentWorldEvent ? `${currentWorldEvent.id}:${currentWorldEvent.titleDe}` : '';
+      hud.setWorldEvent(currentWorldEvent);
+      prevProjectilePos.clear();
+      for (const p of msg.projectiles) prevProjectilePos.set(p.id, { x: p.x, y: p.y });
+      prevShipHp.clear();
+      for (const s of msg.ships) prevShipHp.set(s.id, s.hp);
+      refreshQuickJumpCounts();
       statsPanel.setExpansionState(currentExpeditions, currentOwnedItems);
       controlGroups.clearAll();
       activeControlGroupSlot = null;
@@ -3631,6 +3739,7 @@ async function bootstrap(): Promise<void> {
           const wh = currentWarehouses.find((w) => w.ownerId === localPlayerId);
           if (wh) {
             livingWorld.triggerFireworks(wh.x, wh.y, 4);
+            livingWorld.spawnFloatingText(wh.x, wh.y, `★ ${getTierNameDe(unlockedTier)}!`, '#fde047');
           }
         }
       }
@@ -3643,6 +3752,56 @@ async function bootstrap(): Promise<void> {
         hud.setWind(currentWind, camera.getRotation());
         livingWorld.setWind(currentWind.angleDeg, currentWind.strength);
       }
+      const nextWorldEvent = msg.worldEvent ?? null;
+      const nextWorldEventKey = nextWorldEvent ? `${nextWorldEvent.id}:${nextWorldEvent.titleDe}` : '';
+      if (nextWorldEvent && nextWorldEventKey !== lastAnnouncedWorldEventKey) {
+        lastAnnouncedWorldEventKey = nextWorldEventKey;
+        advisorBanner.push({
+          role: 'treasurer',
+          title: `${nextWorldEvent.icon} ${nextWorldEvent.titleDe}`,
+          text: `${nextWorldEvent.descriptionDe} (${nextWorldEvent.shortEffectDe})`,
+          severity: nextWorldEvent.severity === 'warn' ? 'warn' : 'good',
+        });
+      } else if (!nextWorldEvent) {
+        lastAnnouncedWorldEventKey = '';
+      }
+      currentWorldEvent = nextWorldEvent;
+      hud.setWorldEvent(currentWorldEvent);
+
+      // Combat VFX: cannon muzzle smoke on newly spawned projectiles & water/hit splash on impact
+      const currentProjIds = new Set<number>();
+      for (const p of msg.projectiles) {
+        currentProjIds.add(p.id);
+        if (!prevProjectilePos.has(p.id)) {
+          livingWorld.spawnMuzzleSmoke(p.x, p.y);
+        }
+        prevProjectilePos.set(p.id, { x: p.x, y: p.y });
+      }
+      for (const [pid, pos] of prevProjectilePos) {
+        if (!currentProjIds.has(pid)) {
+          livingWorld.spawnImpactSplash(pos.x, pos.y);
+          prevProjectilePos.delete(pid);
+        }
+      }
+
+      // Floating HP damage text on visible ships
+      const seenShipIds = new Set<number>();
+      for (const s of msg.ships) {
+        seenShipIds.add(s.id);
+        const prevHp = prevShipHp.get(s.id);
+        if (prevHp !== undefined && s.hp < prevHp) {
+          const dmg = Math.round(prevHp - s.hp);
+          if (dmg >= 2 && (!clientFog || !clientFog.enabled || s.ownerId === localPlayerId || clientFog.isExplored(Math.round(s.x), Math.round(s.y)))) {
+            livingWorld.spawnFloatingText(s.x, s.y, `−${dmg} TP`, '#f87171');
+          }
+        }
+        prevShipHp.set(s.id, s.hp);
+      }
+      for (const sid of prevShipHp.keys()) {
+        if (!seenShipIds.has(sid)) prevShipHp.delete(sid);
+      }
+
+      refreshQuickJumpCounts();
       statsPanel.setExpansionState(currentExpeditions, currentOwnedItems);
 
       // Trigger fireworks when a Cathedral Monument completes an upgrade phase
@@ -3712,7 +3871,23 @@ async function bootstrap(): Promise<void> {
         (lastVictoryState === null || lastVictoryState.achievedTick !== nextVictory.achievedTick);
       lastVictoryState = nextVictory;
       if (shouldShowVictory && nextVictory) {
-        victoryOverlay.show(nextVictory);
+        const chapter =
+          nextVictory.isVictory && nextVictory.kind === 'scenario_win'
+            ? getCampaignChapter(msg.scenarioProgress.scenarioId)
+            : undefined;
+        if (chapter) {
+          const medal = computeCampaignMedal(chapter.id, nextVictory.stats.elapsedSeconds);
+          recordCampaignCompletion(chapter.id, nextVictory.stats.elapsedSeconds);
+          startOverlay.refreshCampaignUI();
+          const nextChapter = getNextCampaignChapter(chapter.id);
+          victoryOverlay.show(nextVictory, {
+            chapter,
+            medal,
+            ...(nextChapter ? { nextChapter } : {}),
+          });
+        } else {
+          victoryOverlay.show(nextVictory);
+        }
       }
       scenarioPanel.update(
         msg.scenarioProgress,
@@ -3762,6 +3937,20 @@ async function bootstrap(): Promise<void> {
     } else if (msg.type === 'ACTION_NOTICE') {
       if (msg.isError) audio.playUiSfx('invalid');
       resourceBar.showMessage(msg.text, Boolean(msg.isError));
+      if (!msg.isError) {
+        const goldMatch = /\+([\d.,]+)\s*G\b/.exec(msg.text);
+        if (goldMatch?.[1]) {
+          const selShipId = shipPanel.getSelectedShipId();
+          const anchorShip = selShipId !== null ? currentShips.find((s) => s.id === selShipId) : undefined;
+          const anchorWh = currentWarehouses.find((w) => w.ownerId === localPlayerId && w.islandId === activeIslandId)
+            ?? currentWarehouses.find((w) => w.ownerId === localPlayerId);
+          const fx = anchorShip?.x ?? anchorWh?.x;
+          const fy = anchorShip?.y ?? anchorWh?.y;
+          if (fx !== undefined && fy !== undefined) {
+            livingWorld.spawnFloatingText(fx, fy, `+${goldMatch[1]} G`, '#fde047');
+          }
+        }
+      }
     } else if (msg.type === 'BUILD_REJECTED') {
       audio.playUiSfx('invalid');
       resourceBar.showRejection(msg.reason);

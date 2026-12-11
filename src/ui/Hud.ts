@@ -268,6 +268,37 @@ export class Hud {
   private readonly windArrowEl = document.getElementById('hud-wind-arrow');
   private readonly windLabelEl = document.getElementById('hud-wind-label');
   private readonly windPillEl = document.getElementById('hud-wind-pill');
+  private readonly eventPillEl = document.getElementById('hud-event-pill');
+  private readonly btnIdleShip = document.getElementById('btn-idle-ship') as HTMLButtonElement | null;
+  private readonly btnNextBottleneck = document.getElementById('btn-next-bottleneck') as HTMLButtonElement | null;
+
+  bindQuickJumps(onIdleShip: () => void, onNextBottleneck: () => void): void {
+    if (this.btnIdleShip) this.btnIdleShip.onclick = onIdleShip;
+    if (this.btnNextBottleneck) this.btnNextBottleneck.onclick = onNextBottleneck;
+  }
+
+  setQuickJumpCounts(idleShipCount: number, bottleneckCount: number): void {
+    if (this.btnIdleShip) {
+      this.btnIdleShip.textContent = idleShipCount > 0 ? `⛵ Untätig (${idleShipCount})` : '⛵ Untätig';
+      this.btnIdleShip.classList.toggle('quest-highlight', idleShipCount > 0);
+    }
+    if (this.btnNextBottleneck) {
+      this.btnNextBottleneck.textContent = bottleneckCount > 0 ? `⚠ Engpass (${bottleneckCount})` : '⚠ Engpass';
+      this.btnNextBottleneck.classList.toggle('quest-highlight', bottleneckCount > 0);
+    }
+  }
+
+  setWorldEvent(ev: import('../shared/worldEvents').ActiveWorldEventView | null): void {
+    if (!this.eventPillEl) return;
+    if (!ev) {
+      this.eventPillEl.style.display = 'none';
+      return;
+    }
+    this.eventPillEl.style.display = 'inline-flex';
+    this.eventPillEl.dataset['severity'] = ev.severity;
+    this.eventPillEl.textContent = `${ev.icon} ${ev.titleDe} · ${ev.remainingSec}s`;
+    this.eventPillEl.title = `${ev.descriptionDe} (${ev.shortEffectDe})`;
+  }
 
   setWind(wind: import('../shared/expansion').WindState, cameraRotation: CameraRotation = 45): void {
     if (this.windArrowEl) {

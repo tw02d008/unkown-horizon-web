@@ -2075,6 +2075,26 @@ export class StatsPanel {
           this.bottlenecksEl.appendChild(btn);
         }
       }
+      if (this.ownedItems.length > 0) {
+        const vaultHead = document.createElement('div');
+        vaultHead.className = 'insp-section-label';
+        vaultHead.style.marginTop = '8px';
+        vaultHead.textContent = `✨ Schatztruhe / Expeditions-Items (${this.ownedItems.reduce((sum, e) => sum + e.count, 0)})`;
+        this.bottlenecksEl.appendChild(vaultHead);
+
+        const vaultWrap = document.createElement('div');
+        vaultWrap.className = 'insp-fert-chips';
+        for (const entry of this.ownedItems) {
+          const def = EXPANSION_ITEM_BY_ID[entry.itemId];
+          const chip = document.createElement('span');
+          chip.className = 'insp-fert-chip';
+          const scopeTag = def.scope === 'ship' ? '⛵' : '🏝';
+          chip.textContent = `${def.icon} ${def.nameDe} ×${entry.count} (${scopeTag})`;
+          chip.title = `${def.shortBonusDe} — ${def.descriptionDe}`;
+          vaultWrap.appendChild(chip);
+        }
+        this.bottlenecksEl.appendChild(vaultWrap);
+      }
     }
   }
 

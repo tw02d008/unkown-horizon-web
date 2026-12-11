@@ -68,6 +68,7 @@ export interface SerializableWorldView {
   readonly wind?: import('../../shared/expansion').SavedWindState;
   readonly islandSpecializations?: ReadonlyMap<number, import('../../shared/expansion').IslandSpecializationId>;
   readonly expeditions?: import('../../shared/expansion').SavedExpeditionManagerState;
+  readonly worldEvent?: import('../../shared/worldEvents').SavedWorldEventState;
 }
 
 export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot {
@@ -221,6 +222,7 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
       ? { islandSpecializations: Object.fromEntries(view.islandSpecializations.entries()) }
       : {}),
     ...(view.expeditions ? { expeditions: view.expeditions } : {}),
+    ...(view.worldEvent ? { worldEvent: { ...view.worldEvent } } : {}),
   };
 }
 

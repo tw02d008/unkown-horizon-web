@@ -146,10 +146,51 @@ export class BuildPreview {
         .fill({ color: 0xfbbf24, alpha: 0.9 });
     }
 
+    // Active player trade route lines on the main map (animated dashed sea lanes)
+    if (buildings) {
+      for (let i = 0; i < ships.length; i++) {
+        const s = ships[i];
+        if (!s || s.ownerId !== this.localPlayerId || !s.tradeRoute?.enabled || s.tradeRoute.stops.length < 2) {
+          continue;
+        }
+        const stops = s.tradeRoute.stops;
+        for (let k = 0; k < stops.length; k++) {
+          const stopA = stops[k]!;
+          const stopB = stops[(k + 1) % stops.length]!;
+          const bA = buildings.get(stopA.warehouseId);
+          const bB = buildings.get(stopB.warehouseId);
+          if (!bA || !bB) continue;
+          footprintScreenCenter(bA.x, bA.y, bA.sizeX, bA.sizeY, camRotation, this.p0);
+          footprintScreenCenter(bB.x, bB.y, bB.sizeX, bB.sizeY, camRotation, this.p1);
+          const dx = this.p1.x - this.p0.x;
+          const dy = this.p1.y - this.p0.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 12) continue;
+          const dashLen = 14 * ASSET_SCALE;
+          const gapLen = 12 * ASSET_SCALE;
+          const step = dashLen + gapLen;
+          const phase = ((elapsedMs * 0.032) % step);
+          const ux = dx / len;
+          const uy = dy / len;
+          for (let d = phase; d < len; d += step) {
+            const dEnd = Math.min(len, d + dashLen);
+            this.combatGfx
+              .moveTo(this.p0.x + ux * d, this.p0.y + uy * d)
+              .lineTo(this.p0.x + ux * dEnd, this.p0.y + uy * dEnd)
+              .stroke({ width: 2.2 * ASSET_SCALE, color: 0xf4d35e, alpha: 0.62 });
+          }
+          // Stop ring at Kontor A
+          this.combatGfx
+            .ellipse(this.p0.x, this.p0.y, 12 * ASSET_SCALE, 6 * ASSET_SCALE)
+            .stroke({ width: 1.8 * ASSET_SCALE, color: 0x38bdf8, alpha: 0.72 });
+        }
+      }
+    }
+
+    // Crisp faction pennant flags on ships (plus HP bars when damaged or rival)
     for (let i = 0; i < ships.length; i++) {
       const s = ships[i];
-      if (!s || (s.hp >= s.maxHp && s.ownerId === this.localPlayerId)) continue;
-      if (s.ownerId === FACTIONS.FREE_TRADER && s.hp >= s.maxHp) continue;
+      if (!s || s.onExpedition) continue;
       let sx = s.x;
       let sy = s.y;
       for (let j = 0; j < unitSlots.length; j++) {
@@ -161,23 +202,58 @@ export class BuildPreview {
         }
       }
       gridToScreen(sx, sy, camRotation, this.tempPt);
-      const ratio = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
-      const fillCol =
+      const flagCol =
         s.ownerId === FACTIONS.PIRATES
           ? 0xef4444
-          : s.ownerId === FACTIONS.AI_OPPONENT
-            ? 0xc084fc
-            : s.ownerId === FACTIONS.AI_OPPONENT_2
-              ? 0xfb923c
-              : s.ownerId === this.localPlayerId
-                ? 0x22c55e
+          : s.ownerId === FACTIONS.FREE_TRADER
+            ? 0xfacc15
+            : s.ownerId === FACTIONS.AI_OPPONENT
+              ? 0xc084fc
+              : s.ownerId === FACTIONS.AI_OPPONENT_2
+                ? 0xfb923c
                 : s.ownerId === FACTIONS.PLAYER_2
-                  ? 0xe63946
+                  ? 0x34d399
                   : s.ownerId === FACTIONS.PLAYER_3
-                    ? 0x2a9d8f
+                    ? 0xfbbf24
                     : s.ownerId === FACTIONS.PLAYER_4
-                      ? 0xa855f7
-                      : 0x3a86ff;
+                      ? 0xfb7185
+                      : 0x38bdf8;
+      // Tiny fluttering pennant above ship mast
+      const wave = Math.sin(elapsedMs * 0.008 + s.id) * 1.6 * ASSET_SCALE;
+      const fx = this.tempPt.x + 2 * ASSET_SCALE;
+      const fy = this.tempPt.y - 36 * ASSET_SCALE;
+      this.combatGfx
+        .moveTo(fx, fy + 6 * ASSET_SCALE)
+        .lineTo(fx, fy)
+        .stroke({ width: 1.2 * ASSET_SCALE, color: 0xf8fafc, alpha: 0.85 })
+        .poly([
+          fx,
+          fy,
+          fx + 9 * ASSET_SCALE,
+          fy + 2.2 * ASSET_SCALE + wave,
+          fx,
+          fy + 4.8 * ASSET_SCALE,
+        ])
+        .fill({ color: flagCol, alpha: 0.94 });
+
+      if (s.hp >= s.maxHp && (s.ownerId === this.localPlayerId || s.ownerId === FACTIONS.FREE_TRADER)) {
+        // Still draw embarked soldier pips for player transport ships even at full HP
+        const embarkedFull = s.embarkedCount ?? 0;
+        if (embarkedFull > 0) {
+          const pipGap = 6 * ASSET_SCALE;
+          const startX = this.tempPt.x - ((embarkedFull - 1) * pipGap) * 0.5;
+          for (let p = 0; p < embarkedFull; p++) {
+            this.combatGfx
+              .circle(startX + p * pipGap, this.tempPt.y - 46 * ASSET_SCALE, 2.5 * ASSET_SCALE)
+              .fill({ color: 0x38bdf8, alpha: 0.95 })
+              .stroke({ width: 1 * ASSET_SCALE, color: 0x0f172a, alpha: 0.9 });
+          }
+        }
+        continue;
+      }
+
+      const ratio = s.maxHp > 0 ? Math.max(0, Math.min(1, s.hp / s.maxHp)) : 0;
+      const fillCol = s.ownerId === this.localPlayerId ? 0x22c55e : flagCol;
       this.drawHpBar(this.tempPt.x, this.tempPt.y - 44 * ASSET_SCALE, 32 * ASSET_SCALE, ratio, fillCol);
       const embarked = s.embarkedCount ?? 0;
       if (embarked > 0) {
@@ -201,17 +277,53 @@ export class BuildPreview {
           this.drawHpBar(this.tempPt.x, this.tempPt.y - 36 * ASSET_SCALE, 40 * ASSET_SCALE, prog, 0xf4d35e);
           continue;
         }
+        // Faction pennant on Kontor / Warehouse roofs
+        if (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId > 0) {
+          footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
+          const wfCol =
+            b.ownerId === FACTIONS.PIRATES
+              ? 0xef4444
+              : b.ownerId === FACTIONS.AI_OPPONENT
+                ? 0xc084fc
+                : b.ownerId === FACTIONS.AI_OPPONENT_2
+                  ? 0xfb923c
+                  : b.ownerId === FACTIONS.PLAYER_2
+                    ? 0x34d399
+                    : b.ownerId === FACTIONS.PLAYER_3
+                      ? 0xfbbf24
+                      : b.ownerId === FACTIONS.PLAYER_4
+                        ? 0xfb7185
+                        : 0x38bdf8;
+          const wave = Math.sin(elapsedMs * 0.006 + b.id) * 1.8 * ASSET_SCALE;
+          const fx = this.tempPt.x;
+          const fy = this.tempPt.y - 46 * ASSET_SCALE;
+          this.combatGfx
+            .moveTo(fx, fy + 10 * ASSET_SCALE)
+            .lineTo(fx, fy)
+            .stroke({ width: 1.5 * ASSET_SCALE, color: 0xf8fafc, alpha: 0.9 })
+            .poly([
+              fx,
+              fy,
+              fx + 12 * ASSET_SCALE,
+              fy + 3 * ASSET_SCALE + wave,
+              fx,
+              fy + 6 * ASSET_SCALE,
+            ])
+            .fill({ color: wfCol, alpha: 0.95 });
+        }
         if (!b.maxHp || b.maxHp <= 0 || b.hp === undefined || b.hp >= b.maxHp) continue;
         footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
         const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));
         const fillCol =
-          b.ownerId === FACTIONS.AI_OPPONENT
-            ? 0xc084fc
-            : b.ownerId === FACTIONS.AI_OPPONENT_2
-              ? 0xfb923c
-              : b.ownerId === this.localPlayerId
-                ? 0x22c55e
-                : 0xf59e0b;
+          b.ownerId === FACTIONS.PIRATES
+            ? 0xef4444
+            : b.ownerId === FACTIONS.AI_OPPONENT
+              ? 0xc084fc
+              : b.ownerId === FACTIONS.AI_OPPONENT_2
+                ? 0xfb923c
+                : b.ownerId === this.localPlayerId
+                  ? 0x22c55e
+                  : 0xf59e0b;
         this.drawHpBar(this.tempPt.x, this.tempPt.y - 38 * ASSET_SCALE, 36 * ASSET_SCALE, ratio, fillCol);
       }
     }

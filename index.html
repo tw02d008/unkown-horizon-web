@@ -2967,6 +2967,30 @@
         transition: transform 0.6s ease;
         line-height: 1;
       }
+      #hud-event-pill {
+        display: none;
+        align-items: center;
+        gap: 5px;
+        background: rgba(24, 38, 60, 0.94);
+        border: 1px solid rgba(56, 189, 248, 0.5);
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #e0f2fe;
+        white-space: nowrap;
+        cursor: help;
+      }
+      #hud-event-pill[data-severity='good'] {
+        background: rgba(20, 62, 42, 0.94);
+        border-color: rgba(74, 222, 128, 0.65);
+        color: #dcfce7;
+      }
+      #hud-event-pill[data-severity='warn'] {
+        background: rgba(88, 46, 16, 0.94);
+        border-color: rgba(251, 191, 36, 0.7);
+        color: #fef3c7;
+      }
       #control-groups-bar {
         display: flex;
         align-items: center;
@@ -3021,6 +3045,140 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      .campaign-header-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 11px;
+        border-radius: 8px;
+        background: rgba(20, 36, 58, 0.88);
+        border: 1px solid rgba(244, 211, 94, 0.35);
+      }
+      .campaign-header-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #f4d35e;
+      }
+      .campaign-header-prog {
+        font-size: 11px;
+        color: #cbd5e1;
+      }
+      #campaign-chapters-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-height: 46dvh;
+        overflow-y: auto;
+        padding-right: 2px;
+      }
+      .campaign-card {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: rgba(16, 28, 46, 0.9);
+        border: 1px solid rgba(224, 225, 221, 0.16);
+        border-left: 3px solid #38bdf8;
+      }
+      .campaign-card.recommended {
+        border-color: rgba(244, 211, 94, 0.48);
+        border-left-color: #f4d35e;
+        background: rgba(28, 39, 58, 0.95);
+      }
+      .campaign-card.completed {
+        border-left-color: #4ade80;
+      }
+      .campaign-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .campaign-card-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+      .campaign-card-sub {
+        font-size: 11px;
+        color: #93c5fd;
+      }
+      .campaign-card-blurb {
+        font-size: 11px;
+        color: #cbd5e1;
+        line-height: 1.4;
+      }
+      .campaign-card-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 2px;
+      }
+      .campaign-medal-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        background: rgba(30, 41, 59, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.35);
+        color: #cbd5e1;
+      }
+      .campaign-medal-badge[data-medal='gold'] {
+        background: rgba(113, 63, 18, 0.65);
+        border-color: #facc15;
+        color: #fef08a;
+      }
+      .campaign-medal-badge[data-medal='silver'] {
+        background: rgba(51, 65, 85, 0.85);
+        border-color: #cbd5e1;
+        color: #f1f5f9;
+      }
+      .campaign-medal-badge[data-medal='bronze'] {
+        background: rgba(92, 42, 18, 0.72);
+        border-color: #fb923c;
+        color: #fed7aa;
+      }
+      .campaign-play-btn {
+        background: #2c4b6e;
+        color: #f4d35e;
+        border: 1px solid #f4d35e;
+        border-radius: 6px;
+        padding: 5px 12px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .campaign-play-btn:hover {
+        background: #365c86;
+      }
+      #victory-campaign-banner {
+        width: 100%;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: rgba(113, 63, 18, 0.32);
+        border: 1px solid rgba(250, 204, 21, 0.6);
+        box-sizing: border-box;
+      }
+      .victory-medal-title {
+        font-size: 15px;
+        font-weight: 800;
+        color: #fde047;
+      }
+      .victory-medal-sub {
+        font-size: 12px;
+        color: #e2e8f0;
       }
     </style>
   </head>
@@ -3085,6 +3243,8 @@
         <button id="btn-scenario" type="button" title="Dynamische Nebenaufträge, Siegpfade &amp; Szenario-Logbuch (J)">📜 Aufträge</button>
         <button id="btn-diplomacy" type="button" title="Diplomatie &amp; Fraktionen (U)">⚖ Diplomatie</button>
         <button id="btn-ships" type="button" title="Flotte, Siedlungen &amp; Handelsrouten öffnen">⛵ Flotte</button>
+        <button id="btn-idle-ship" type="button" title="Nächstes untätiges Schiff fokussieren (N)">⛵ Untätig</button>
+        <button id="btn-next-bottleneck" type="button" title="Nächsten Produktionsengpass fokussieren (F)">⚠ Engpass</button>
         <button id="btn-territory" type="button" class="active" title="Siedlungsgrenzen ein-/ausblenden (G)">🗺 Gebiet</button>
         <button id="btn-weather" type="button" title="Wetter &amp; Tageszeit wechseln (Auto, Tag, Abend, Nacht, Regen, Sturm)">🌤 Auto</button>
         <span class="hud-divider" aria-hidden="true"></span>
@@ -3102,6 +3262,7 @@
           <span id="hud-wind-arrow">➤</span>
           <span id="hud-wind-label">NO · Brise</span>
         </span>
+        <span id="hud-event-pill" style="display: none" title="Aktives Weltereignis im Archipel"></span>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="btn-help" type="button" title="Online-Hilfe &amp; Spielhandbuch (F1)">❓ Hilfe</button>
         <button id="btn-main-menu" type="button" title="Spiel-, Speicher- &amp; Einstellungsmenü (Esc)">☰ Menü</button>
@@ -3522,6 +3683,7 @@
                   <tr><td><span class="kbd">B</span> / <span class="kbd">V</span> / <span class="kbd">G</span></td><td>Baumenü ein-/ausblenden · Alle Leisten ausblenden (Freie Sicht) · Siedlungsgrenzen umschalten</td></tr>
                   <tr><td><span class="kbd">K</span> / <span class="kbd">L</span> / <span class="kbd">J</span> / <span class="kbd">U</span></td><td>Wirtschaft · Chronik · Aufträge &amp; Szenario · Diplomatie</td></tr>
                   <tr><td><span class="kbd">Strg+1..5</span> / <span class="kbd">1..5</span></td><td><strong>Kontrollgruppen:</strong> Ausgewähltes Schiff, Soldat, Gebäude oder Kamera-Ort speichern &amp; abrufen (Doppeltippen zentriert Kamera)</td></tr>
+                  <tr><td><span class="kbd">N</span> / <span class="kbd">F</span></td><td><strong>Schnellsprung:</strong> Nächstes untätiges Schiff (<span class="kbd">N</span>) oder nächsten Produktionsengpass (<span class="kbd">F</span>) direkt fokussieren</td></tr>
                   <tr><td><span class="kbd">Space</span> / <span class="kbd">+</span> <span class="kbd">−</span></td><td>Pause · Spieltempo erhöhen / verringern (1× / 2× / 4×)</td></tr>
                   <tr><td><span class="kbd">F1</span> / <span class="kbd">M</span> / <span class="kbd">Esc</span></td><td>Online-Hilfe · Ton stumm · Werkzeug/Fenster schließen</td></tr>
                 </tbody>
@@ -3540,8 +3702,10 @@
         <div id="victory-icon" class="victory-icon">🏆</div>
         <h1 id="victory-title" class="victory-title">Sieg errungen!</h1>
         <p id="victory-subtitle" class="victory-sub"></p>
+        <div id="victory-campaign-banner"></div>
         <div id="victory-stats" class="victory-stats-grid"></div>
         <div class="victory-actions">
+          <button id="btn-victory-next-chapter" type="button" class="start-primary" style="display: none">▶ Nächstes Kapitel</button>
           <button id="btn-victory-continue" type="button" class="start-primary">▶ Endlos weiterspielen</button>
           <button id="btn-victory-newgame" type="button" class="start-secondary">🗺 Neue Partie starten</button>
         </div>
@@ -3564,9 +3728,21 @@
 
         <div class="start-tabs" role="tablist">
           <button id="start-tab-play" type="button" class="start-tab-btn active" role="tab">⛵ Spielen</button>
+          <button id="start-tab-campaign" type="button" class="start-tab-btn" role="tab">📜 Kampagne</button>
           <button id="start-tab-mp" type="button" class="start-tab-btn" role="tab">🌐 Multiplayer</button>
           <button id="start-tab-saves" type="button" class="start-tab-btn" role="tab">💾 Spielstände</button>
           <button id="start-tab-settings" type="button" class="start-tab-btn" role="tab">⚙ Einstellungen</button>
+        </div>
+
+        <div id="start-pane-campaign" class="start-pane" style="display: none">
+          <div class="campaign-header-bar">
+            <div>
+              <div class="campaign-header-title">📜 Chroniken des Archipels</div>
+              <div class="campaign-header-prog">4-Kapitel-Story-Kampagne mit Bronze-, Silber- &amp; Gold-Medaillen</div>
+            </div>
+            <strong id="campaign-progress-summary" class="campaign-header-prog">0 / 4 Kapitel</strong>
+          </div>
+          <div id="campaign-chapters-list"></div>
         </div>
 
         <div id="start-pane-play" class="start-pane">
@@ -3745,6 +3921,10 @@
                 <label class="start-check-row">
                   <input id="mp-fog-chk" type="checkbox" checked />
                   <span>🌫 Nebel des Krieges</span>
+                </label>
+                <label class="start-check-row" title="Alle menschlichen Spieler starten verbündet mit geteilter Sicht">
+                  <input id="mp-coop-chk" type="checkbox" />
+                  <span>🤝 Koop-Team (Allianz)</span>
                 </label>
               </div>
             </div>

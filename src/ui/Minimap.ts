@@ -197,6 +197,8 @@ export class Minimap {
           this.ctx.fillStyle = '#c084fc';
         } else if (b.ownerId === FACTIONS.AI_OPPONENT_2) {
           this.ctx.fillStyle = '#fb923c';
+        } else if (b.ownerId === FACTIONS.PIRATES) {
+          this.ctx.fillStyle = '#ef4444';
         } else if (b.buildingId === BUILDINGS.MOUNTAIN) {
           this.ctx.fillStyle = '#64748b';
         } else if (b.buildingId === BUILDINGS.TREE) {
@@ -206,6 +208,38 @@ export class Minimap {
         }
         this.ctx.fillRect(px, py, bw, bh);
       }
+    }
+
+    // Active player trade routes as dashed gold sea-lane lines
+    if (this.buildings) {
+      this.ctx.save();
+      this.ctx.strokeStyle = 'rgba(244, 211, 94, 0.72)';
+      this.ctx.lineWidth = 1.4;
+      this.ctx.setLineDash([3, 3]);
+      for (let i = 0; i < this.ships.length; i++) {
+        const s = this.ships[i];
+        if (!s || s.ownerId !== this.localPlayerId || !s.tradeRoute?.enabled || s.tradeRoute.stops.length < 2) {
+          continue;
+        }
+        const stops = s.tradeRoute.stops;
+        this.ctx.beginPath();
+        let moved = false;
+        for (let k = 0; k <= stops.length; k++) {
+          const st = stops[k % stops.length]!;
+          const b = this.buildings.get(st.warehouseId);
+          if (!b) continue;
+          const rx = (b.x + b.sizeX * 0.5 - this.map.bounds.minX) * scaleX;
+          const ry = (b.y + b.sizeY * 0.5 - this.map.bounds.minY) * scaleY;
+          if (!moved) {
+            this.ctx.moveTo(rx, ry);
+            moved = true;
+          } else {
+            this.ctx.lineTo(rx, ry);
+          }
+        }
+        if (moved) this.ctx.stroke();
+      }
+      this.ctx.restore();
     }
 
     for (let i = 0; i < this.activeFires.length; i++) {
@@ -219,7 +253,7 @@ export class Minimap {
 
     for (let i = 0; i < this.ships.length; i++) {
       const s = this.ships[i];
-      if (!s) continue;
+      if (!s || s.onExpedition) continue;
       const px = Math.floor((s.x - this.map.bounds.minX) * scaleX);
       const py = Math.floor((s.y - this.map.bounds.minY) * scaleY);
       this.ctx.fillStyle =

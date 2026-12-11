@@ -1,9 +1,21 @@
+import {
+  formatMedalDe,
+  type CampaignChapterMeta,
+  type CampaignMedal,
+} from '../shared/campaign';
 import { getTierNameDe } from '../shared/progression';
 import type { VictoryInfo } from '../shared/types';
+
+export interface VictoryCampaignResult {
+  readonly chapter: CampaignChapterMeta;
+  readonly medal: CampaignMedal;
+  readonly nextChapter?: CampaignChapterMeta;
+}
 
 export interface VictoryOverlayCallbacks {
   onContinueEndless: () => void;
   onNewGame: () => void;
+  onNextCampaignChapter?: (nextChapter: CampaignChapterMeta) => void;
 }
 
 function formatDurationDe(totalSeconds: number): string {
@@ -32,19 +44,31 @@ function iconForVictoryKind(info: VictoryInfo): string {
 
 /**
  * Full-screen celebratory Victory / Defeat modal with match KPI summary,
- * Endless-mode continuation, and New-Game shortcut.
+ * Story Campaign medals + next-chapter launch, Endless-mode continuation, and New-Game shortcut.
  */
 export class VictoryOverlay {
   private readonly overlayEl = document.getElementById('victory-overlay');
   private readonly iconEl = document.getElementById('victory-icon');
   private readonly titleEl = document.getElementById('victory-title');
   private readonly subEl = document.getElementById('victory-subtitle');
+  private readonly campaignBannerEl = document.getElementById('victory-campaign-banner');
   private readonly statsEl = document.getElementById('victory-stats');
+  private readonly nextChapterBtn = document.getElementById('btn-victory-next-chapter') as HTMLButtonElement | null;
   private readonly continueBtn = document.getElementById('btn-victory-continue') as HTMLButtonElement | null;
   private readonly newGameBtn = document.getElementById('btn-victory-newgame') as HTMLButtonElement | null;
   private visible = false;
+  private pendingNextChapter: CampaignChapterMeta | null = null;
+  private onNextCampaignChapter?: (nextChapter: CampaignChapterMeta) => void;
 
   bind(callbacks: VictoryOverlayCallbacks): void {
+    this.onNextCampaignChapter = callbacks.onNextCampaignChapter;
+    if (this.nextChapterBtn) {
+      this.nextChapterBtn.onclick = () => {
+        const next = this.pendingNextChapter;
+        this.hide();
+        if (next) this.onNextCampaignChapter?.(next);
+      };
+    }
     if (this.continueBtn) {
       this.continueBtn.onclick = () => {
         this.hide();
@@ -63,15 +87,55 @@ export class VictoryOverlay {
     return this.visible;
   }
 
-  show(info: VictoryInfo): void {
+  show(info: VictoryInfo, campaignResult?: VictoryCampaignResult | null): void {
     if (!this.overlayEl) return;
     this.visible = true;
     this.overlayEl.dataset['outcome'] = info.isVictory ? 'win' : 'loss';
     this.overlayEl.style.display = 'flex';
 
-    if (this.iconEl) this.iconEl.textContent = iconForVictoryKind(info);
-    if (this.titleEl) this.titleEl.textContent = info.title;
+    if (this.iconEl) {
+      this.iconEl.textContent = campaignResult
+        ? campaignResult.medal === 'gold'
+          ? '🥇'
+          : campaignResult.medal === 'silver'
+            ? '🥈'
+            : '🥉'
+        : iconForVictoryKind(info);
+    }
+    if (this.titleEl) {
+      this.titleEl.textContent = campaignResult
+        ? `Kapitel ${campaignResult.chapter.romanNumeral} gemeistert!`
+        : info.title;
+    }
     if (this.subEl) this.subEl.textContent = info.subtitle;
+
+    this.pendingNextChapter = campaignResult?.nextChapter ?? null;
+    if (this.campaignBannerEl) {
+      if (campaignResult) {
+        this.campaignBannerEl.style.display = 'flex';
+        this.campaignBannerEl.replaceChildren();
+        const t = document.createElement('div');
+        t.className = 'victory-medal-title';
+        t.textContent = `${formatMedalDe(campaignResult.medal)}-Medaille — ${campaignResult.chapter.title}`;
+        const s = document.createElement('div');
+        s.className = 'victory-medal-sub';
+        s.textContent = campaignResult.nextChapter
+          ? `Nächstes Kapitel bereit: Kapitel ${campaignResult.nextChapter.romanNumeral} — ${campaignResult.nextChapter.title}`
+          : '👑 Du hast alle 4 Kapitel der Chroniken des Archipels vollendet!';
+        this.campaignBannerEl.append(t, s);
+      } else {
+        this.campaignBannerEl.style.display = 'none';
+      }
+    }
+
+    if (this.nextChapterBtn) {
+      if (campaignResult?.nextChapter) {
+        this.nextChapterBtn.style.display = 'inline-block';
+        this.nextChapterBtn.textContent = `▶ Kapitel ${campaignResult.nextChapter.romanNumeral}: ${campaignResult.nextChapter.title}`;
+      } else {
+        this.nextChapterBtn.style.display = 'none';
+      }
+    }
 
     if (this.continueBtn) {
       this.continueBtn.textContent = info.isVictory ? '▶ Endlos weiterspielen' : '▶ Karte weiter ansehen';
@@ -104,9 +168,10 @@ export class VictoryOverlay {
         },
         {
           label: 'Ausgang',
-          value: info.isVictory ? 'Triumph' : 'Niederlage',
-          sub:
-            info.kind === 'metropolis'
+          value: campaignResult ? `${formatMedalDe(campaignResult.medal)}` : info.isVictory ? 'Triumph' : 'Niederlage',
+          sub: campaignResult
+            ? `Chroniken · Kap. ${campaignResult.chapter.romanNumeral}`
+            : info.kind === 'metropolis'
               ? 'Metropolen-Sieg'
               : info.kind === 'domination'
                 ? 'Vorherrschaft'

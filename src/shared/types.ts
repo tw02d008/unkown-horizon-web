@@ -180,6 +180,7 @@ export interface MatchSettings {
   readonly enableFogOfWar?: boolean;
   readonly startResources: StartResourcesPreset;
   readonly randomMapConfig?: RandomMapConfig;
+  readonly coopTeamMode?: boolean;
 }
 
 export interface EmbarkedSoldierData {
@@ -989,6 +990,7 @@ export interface SaveGameSnapshot {
   wind?: import('./expansion').SavedWindState;
   islandSpecializations?: Record<number, import('./expansion').IslandSpecializationId>;
   expeditions?: import('./expansion').SavedExpeditionManagerState;
+  worldEvent?: import('./worldEvents').SavedWorldEventState;
 }
 
 export type BuildRejectionReason =
@@ -1202,6 +1204,7 @@ export type SimToMainMessage =
       islandSpecializations?: Record<number, import('./expansion').IslandSpecializationId>;
       islandItems?: Record<number, import('./expansion').ExpansionItemId>;
       wind?: import('./expansion').WindState;
+      worldEvent?: import('./worldEvents').ActiveWorldEventView | null;
       expeditions?: import('./expansion').ActiveExpeditionView[];
       ownedItems?: import('./expansion').OwnedItemEntry[];
       projectiles: ProjectileView[];
@@ -1244,6 +1247,7 @@ export type SimToMainMessage =
       islandSpecializations?: Record<number, import('./expansion').IslandSpecializationId>;
       islandItems?: Record<number, import('./expansion').ExpansionItemId>;
       wind?: import('./expansion').WindState;
+      worldEvent?: import('./worldEvents').ActiveWorldEventView | null;
       expeditions?: import('./expansion').ActiveExpeditionView[];
       ownedItems?: import('./expansion').OwnedItemEntry[];
       projectiles: ProjectileView[];

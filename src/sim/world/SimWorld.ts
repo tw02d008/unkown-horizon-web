@@ -95,6 +95,7 @@ import {
   type WindState,
 } from '../../shared/expansion';
 import { ExpeditionManager } from '../economy/ExpeditionManager';
+import { WorldEventManager, type ActiveWorldEventView } from '../../shared/worldEvents';
 
 export interface MutationDiff {
   addedBuildings: BuildingInstanceData[];
@@ -247,6 +248,7 @@ export class SimWorld {
   readonly islandNames = new Map<number, string>();
   readonly islandSpecializations = new Map<number, IslandSpecializationId>();
   readonly expeditions = new ExpeditionManager();
+  readonly worldEvents = new WorldEventManager();
   windAngleDeg = 45;
   windStrength = 0.65;
   private nextWindShiftTick = 45 * TICK_RATE;
@@ -357,6 +359,13 @@ export class SimWorld {
         this.takeoverAis.set(pInit.factionId, new AiOpponent(pInit.factionId, 'mercantile'));
       }
     }
+    if (this.matchSettings.coopTeamMode && humanIds.length > 1) {
+      for (let i = 0; i < humanIds.length; i++) {
+        for (let j = i + 1; j < humanIds.length; j++) {
+          this.diplomacy.setStance(humanIds[i]!, humanIds[j]!, 'alliance', 0, 'Koop-Team');
+        }
+      }
+    }
     const localState = this.getPlayerState(this.localPlayerId);
     this.wallet = localState.wallet;
     this.fog = localState.fog;
@@ -458,6 +467,9 @@ export class SimWorld {
         this.ships,
         this.matchSettings.enablePirates,
       );
+      if (this.matchSettings.enablePirates) {
+        this.spawnPirateFortress(mapData);
+      }
     }
     this.syncActiveResources();
     this.refreshEconomyStats();
@@ -556,6 +568,8 @@ export class SimWorld {
       mix(ex.shipId);
       mix(ex.bonusGoldAccum);
     }
+    mix(this.worldEvents.activeId ? this.worldEvents.activeId.charCodeAt(0) : 0);
+    mix(this.worldEvents.endsTick);
     return h >>> 0;
   }
 
@@ -846,6 +860,17 @@ export class SimWorld {
 
     if (action === 'war') {
       return this.diplomacy.setStance(actorId, factionId, 'war', tick, 'Kriegserklärung');
+    }
+
+    // Pirate protection pact: pay 350 Gold for immediate ceasefire/truce
+    if (factionId === FACTIONS.PIRATES && action === 'neutral') {
+      if (this.diplomacy.getStance(actorId, FACTIONS.PIRATES) === 'neutral') return false;
+      if (actorWallet.gold < 350) return false;
+      actorWallet.gold -= 350;
+      this.diplomacy.adjustReputation(actorId, FACTIONS.PIRATES, 25);
+      this.diplomacy.setStance(actorId, FACTIONS.PIRATES, 'neutral', tick, 'Schutzgeld 350 G');
+      this.syncActiveResources();
+      return true;
     }
 
     // Human-to-Human diplomatic proposals require the target player's consent
@@ -1371,7 +1396,11 @@ export class SimWorld {
       let totalGold = 0;
       for (const [rid, onBoard] of [...ship.cargo.entries()]) {
         if (onBoard <= 0) continue;
-        const unitPrice = Math.max(1, Math.round(this.getDirectTradeUnitPrices(rid, stance).sell * tradeRevMult));
+        const eventMult = this.worldEvents.getSellPriceMultiplier(rid);
+        const unitPrice = Math.max(
+          1,
+          Math.round(this.getDirectTradeUnitPrices(rid, stance).sell * tradeRevMult * eventMult),
+        );
         const maxPartnerCanBuy =
           partnerKind === 'ai' && partnerWallet ? Math.floor(partnerWallet.gold / unitPrice) : onBoard;
         const qty = Math.min(onBoard, Math.max(0, maxPartnerCanBuy));
@@ -1819,6 +1848,7 @@ export class SimWorld {
       },
       islandSpecializations: this.islandSpecializations,
       expeditions: this.expeditions.exportState(),
+      worldEvent: this.worldEvents.exportState(),
     });
   }
 
@@ -2694,6 +2724,7 @@ export class SimWorld {
       }
     }
     world.expeditions.importState(snapshot.expeditions);
+    world.worldEvents.importState(snapshot.worldEvent);
     world.syncSettlementStorageCapacities();
     world.syncUnlockedTier();
     world.syncActiveResources();
@@ -3134,6 +3165,21 @@ export class SimWorld {
       windChanged = true;
     }
 
+    const weRes = this.worldEvents.step(tick, this.loop.prng);
+    const worldEventChanged = weRes.changed;
+    if (weRes.started) {
+      this.diplomacy.pushEvent(
+        tick,
+        `${weRes.started.icon} Weltereignis: ${weRes.started.titleDe} — ${weRes.started.shortEffectDe}`,
+        { kind: weRes.started.severity === 'warn' ? 'warn' : 'success' },
+      );
+      this.pendingSoundCues.push({ key: 'events_new_settlement', x: 0, y: 0 });
+    } else if (weRes.ended) {
+      this.diplomacy.pushEvent(tick, `${weRes.ended.icon} ${weRes.ended.titleDe} ist abgeklungen.`, { kind: 'info' });
+    }
+    const effectiveWindStrength =
+      this.worldEvents.activeId === 'trade_winds' ? 1.0 : this.windStrength;
+
     const expRes = this.expeditions.step(tick, this.loop.prng, this.ships, (ownerId) => this.getWallet(ownerId));
     const expeditionChanged = expRes.changed || (this.expeditions.active.length > 0 && tick % 16 === 0);
     for (const notice of expRes.notices) {
@@ -3158,7 +3204,7 @@ export class SimWorld {
       areAllies: (ownerA, ownerB) => this.diplomacy.areAllies(ownerA, ownerB),
       gameData: this.gameData,
       windAngleDeg: this.windAngleDeg,
-      windStrength: this.windStrength,
+      windStrength: effectiveWindStrength,
     });
 
     const repairChanged = this.stepRepairs(tick);
@@ -3264,6 +3310,7 @@ export class SimWorld {
       tierUnlocked ||
       shipChanged ||
       windChanged ||
+      worldEventChanged ||
       expeditionChanged ||
       neutralChanged ||
       aiChanged ||
@@ -3291,6 +3338,7 @@ export class SimWorld {
         tierUnlocked ||
         shipChanged ||
         windChanged ||
+        worldEventChanged ||
         expeditionChanged ||
         neutralChanged ||
         aiChanged ||
@@ -5154,6 +5202,17 @@ export class SimWorld {
     this.settlementOwners.set(islandId, newOwnerId);
     this.settledIslands.add(islandId);
 
+    if (oldOwnerId === FACTIONS.PIRATES && isHumanFaction(newOwnerId)) {
+      newWallet.gold += 1500;
+      this.expeditions.grantItem(newOwnerId, 'cannon_master', 1);
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `🏴‍☠️ Korsaren-Festung erobert! +1.500 G Piratenschatz & 💣 Kanonenmeister erbeutet!`,
+        { kind: 'success', x: warehouseInst.x, y: warehouseInst.y },
+      );
+      this.pendingSoundCues.push({ key: 'events_new_era', x: warehouseInst.x, y: warehouseInst.y });
+    }
+
     // Stop conquering faction's ships & ground units from attacking their newly captured buildings
     for (const ship of this.ships.values()) {
       if (ship.ownerId === newOwnerId && capturedIds.has(ship.attackTargetBuildingId)) {
@@ -5495,12 +5554,153 @@ export class SimWorld {
   }
 
   getWindState(): WindState {
+    const strength = this.worldEvents.activeId === 'trade_winds' ? 1.0 : this.windStrength;
     return {
       angleDeg: this.windAngleDeg,
-      strength: this.windStrength,
+      strength,
       compassDe: windAngleToCompassDe(this.windAngleDeg),
-      labelDe: windStrengthLabelDe(this.windStrength),
+      labelDe: windStrengthLabelDe(strength),
     };
+  }
+
+  getWorldEventView(): ActiveWorldEventView | null {
+    return this.worldEvents.getActiveView(this.loop.getTick());
+  }
+
+  private spawnPirateFortress(mapData: MapData): void {
+    // Only spawn a dedicated Pirate Fortress on maps with >= 3 islands so human & AI players keep plenty of room
+    const reservedCount = this.humanPlayers.size + this.aiOpponents.length;
+    if (mapData.islands.length < 3 || reservedCount >= mapData.islands.length) return;
+    const pirateIsland = mapData.islands[mapData.islands.length - 1];
+    if (!pirateIsland || this.settledIslands.has(pirateIsland.id)) return;
+
+    const whDef = this.gameData.buildings[BUILDINGS.WAREHOUSE];
+    if (!whDef) return;
+
+    // Scan pirate island coastline for a clean 3×3 Warehouse spot
+    let placedWh: BuildingInstanceData | null = null;
+    for (let y = pirateIsland.minY; y <= pirateIsland.maxY - whDef.sizeY + 1 && !placedWh; y++) {
+      for (let x = pirateIsland.minX; x <= pirateIsland.maxX - whDef.sizeX + 1 && !placedWh; x++) {
+        const check = validateBuildingPlacement(
+          this.grid,
+          this.gameData,
+          this.buildings,
+          { [RES.GOLD]: 99_999, [RES.BOARDS]: 999, [RES.TOOLS]: 999 },
+          this.settledIslands,
+          FACTIONS.PIRATES,
+          BUILDINGS.WAREHOUSE,
+          x,
+          y,
+          45,
+          true,
+        );
+        if (!check.valid || check.islandId !== pirateIsland.id) continue;
+        const dummyDiff: MutationDiff = {
+          addedBuildings: [],
+          updatedBuildings: [],
+          removedBuildingIds: [],
+          claimedTiles: [],
+        };
+        for (const tearId of check.tearIds) {
+          this.removeBuildingInternal(tearId, dummyDiff);
+        }
+        const id = this.nextInstanceId++;
+        const choices = whDef.actionsets[TIER.SAILORS] ?? [];
+        const actionSetId = choices[0]?.setId ?? 'as_warehouse0';
+        const inst: BuildingInstanceData = {
+          id,
+          buildingId: BUILDINGS.WAREHOUSE,
+          x,
+          y,
+          sizeX: check.sizeX,
+          sizeY: check.sizeY,
+          rotation: check.rotation,
+          actionSetId,
+          action: 'idle',
+          level: TIER.SAILORS,
+          ownerId: FACTIONS.PIRATES,
+          hp: 650,
+          maxHp: 650,
+        };
+        this.buildings.set(id, inst);
+        this.grid.setBuildingFootprint(x, y, check.sizeX, check.sizeY, id, false);
+        this.claimSettlementRadius(
+          x,
+          y,
+          check.sizeX,
+          check.sizeY,
+          Math.max(12, whDef.radius),
+          pirateIsland.id,
+          FACTIONS.PIRATES,
+          dummyDiff,
+        );
+        this.settledIslands.add(pirateIsland.id);
+        this.settlementOwners.set(pirateIsland.id, FACTIONS.PIRATES);
+        const pirateWallet: PlayerWallet = { gold: 1500 };
+        this.settlements.set(
+          pirateIsland.id,
+          new SettlementInventory(pirateWallet, { [RES.BOARDS]: 24, [RES.TOOLS]: 8, [RES.BRICKS]: 12, [RES.CANNON]: 6 }),
+        );
+        this.islandNames.set(pirateIsland.id, '🏴‍☠️ Korsaren-Festung');
+        this.warehouses.set(id, {
+          id,
+          islandId: pirateIsland.id,
+          ownerId: FACTIONS.PIRATES,
+          name: '🏴‍☠️ Korsaren-Festung',
+          x: x + 1,
+          y: y + 1,
+          resources: {},
+        });
+        placedWh = inst;
+      }
+    }
+
+    if (!placedWh) return;
+
+    // Add a guarding coastal cannon tower nearby
+    const towerDef = this.gameData.buildings[BUILDINGS.WOODEN_TOWER];
+    if (!towerDef) return;
+    for (let dy = -6; dy <= 6; dy++) {
+      for (let dx = -6; dx <= 6; dx++) {
+        if (Math.abs(dx) < 3 && Math.abs(dy) < 3) continue;
+        const tx = placedWh.x + dx;
+        const ty = placedWh.y + dy;
+        const check = validateBuildingPlacement(
+          this.grid,
+          this.gameData,
+          this.buildings,
+          { [RES.GOLD]: 99_999, [RES.BOARDS]: 999, [RES.TOOLS]: 999, [RES.CANNON]: 999 },
+          this.settledIslands,
+          FACTIONS.PIRATES,
+          BUILDINGS.WOODEN_TOWER,
+          tx,
+          ty,
+          45,
+          true,
+        );
+        if (!check.valid || check.islandId !== pirateIsland.id) continue;
+        const tid = this.nextInstanceId++;
+        const tChoices = towerDef.actionsets[TIER.SAILORS] ?? [];
+        const tInst: BuildingInstanceData = {
+          id: tid,
+          buildingId: BUILDINGS.WOODEN_TOWER,
+          x: tx,
+          y: ty,
+          sizeX: check.sizeX,
+          sizeY: check.sizeY,
+          rotation: check.rotation,
+          actionSetId: tChoices[0]?.setId ?? 'as_wooden_tower0',
+          action: 'idle',
+          level: TIER.SAILORS,
+          ownerId: FACTIONS.PIRATES,
+          hp: 280,
+          maxHp: 280,
+        };
+        this.buildings.set(tid, tInst);
+        this.grid.setBuildingFootprint(tx, ty, check.sizeX, check.sizeY, tid, false);
+        return;
+      }
+    }
   }
 
   getIslandSpecializationsSnapshot(): Record<number, IslandSpecializationId> {
@@ -5549,6 +5749,7 @@ export class SimWorld {
     if (item === 'fertile_compost' && (isFoodOrFarm || bid === BUILDINGS.LUMBERJACK)) {
       mult += 0.25;
     }
+    mult *= this.worldEvents.getProductionSpeedMultiplier(bid);
     return mult;
   }
 

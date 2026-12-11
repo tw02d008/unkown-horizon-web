@@ -1,3 +1,10 @@
+import {
+  CAMPAIGN_CHAPTERS,
+  formatCampaignDuration,
+  formatMedalDe,
+  loadCampaignProgress,
+  type CampaignChapterMeta,
+} from '../shared/campaign';
 import { getGermanDifficultyLabel, getGermanMapName } from '../shared/deNames';
 import type {
   DifficultyLevel,
@@ -49,7 +56,7 @@ export function sortMapsForMenu(maps: readonly MapIndexEntry[]): MapIndexEntry[]
   return [...maps].sort((a, b) => rank(a) - rank(b) || b.islandCount - a.islandCount);
 }
 
-export type StartMenuTab = 'play' | 'mp' | 'saves' | 'settings';
+export type StartMenuTab = 'play' | 'campaign' | 'mp' | 'saves' | 'settings';
 
 export interface StartOverlayCallbacks {
   onStartOrResume: (
@@ -58,6 +65,7 @@ export interface StartOverlayCallbacks {
     difficulty: DifficultyLevel,
     matchSettings: MatchSettings,
   ) => void;
+  onStartCampaignChapter?: (chapter: CampaignChapterMeta) => void;
   onLoadSaved: (slotId?: string) => void;
   onSaveNamed?: (name: string) => void;
   onDeleteSave?: (slotId: string) => void;
@@ -95,20 +103,25 @@ function formatSavedTime(iso: string): string {
 /**
  * Clean, tabbed start & pause modal overlay keeping the initial play screen uncluttered:
  * - Tab 1 ("Spielen"): Map, Difficulty, collapsible advanced options, Start & Quick-Resume.
- * - Tab 2 ("Multiplayer"): Online 2-4 player lobby, room code & invite link.
- * - Tab 3 ("Spielstände"): Named saves, auto-saves, quick save/load, JSON import/export.
- * - Tab 4 ("Einstellungen"): Touch/Desktop mode, graphics quality, audio & controls reference.
+ * - Tab 2 ("Kampagne"): 4-chapter German Story Campaign with Bronze/Silver/Gold medals.
+ * - Tab 3 ("Multiplayer"): Online 2-4 player lobby, room code & invite link.
+ * - Tab 4 ("Spielstände"): Named saves, auto-saves, quick save/load, JSON import/export.
+ * - Tab 5 ("Einstellungen"): Touch/Desktop mode, graphics quality, audio & controls reference.
  */
 export class StartOverlay {
   private readonly root = document.getElementById('start-overlay');
   private readonly tabPlayBtn = document.getElementById('start-tab-play') as HTMLButtonElement | null;
+  private readonly tabCampaignBtn = document.getElementById('start-tab-campaign') as HTMLButtonElement | null;
   private readonly tabMpBtn = document.getElementById('start-tab-mp') as HTMLButtonElement | null;
   private readonly tabSavesBtn = document.getElementById('start-tab-saves') as HTMLButtonElement | null;
   private readonly tabSettingsBtn = document.getElementById('start-tab-settings') as HTMLButtonElement | null;
   private readonly panePlay = document.getElementById('start-pane-play');
+  private readonly paneCampaign = document.getElementById('start-pane-campaign');
   private readonly paneMp = document.getElementById('start-pane-mp');
   private readonly paneSaves = document.getElementById('start-pane-saves');
   private readonly paneSettings = document.getElementById('start-pane-settings');
+  private readonly campaignListEl = document.getElementById('campaign-chapters-list');
+  private readonly campaignSummaryEl = document.getElementById('campaign-progress-summary');
   private readonly advSummaryEl = document.getElementById('start-advanced-summary');
 
   private readonly mapSel = document.getElementById('start-map-select') as HTMLSelectElement | null;
@@ -150,9 +163,17 @@ export class StartOverlay {
     const sortedMaps = sortMapsForMenu(maps);
 
     if (this.tabPlayBtn) this.tabPlayBtn.onclick = () => this.setActiveTab('play');
+    if (this.tabCampaignBtn) {
+      this.tabCampaignBtn.onclick = () => {
+        this.refreshCampaignUI();
+        this.setActiveTab('campaign');
+      };
+    }
     if (this.tabMpBtn) this.tabMpBtn.onclick = () => this.setActiveTab('mp');
     if (this.tabSavesBtn) this.tabSavesBtn.onclick = () => this.setActiveTab('saves');
     if (this.tabSettingsBtn) this.tabSettingsBtn.onclick = () => this.setActiveTab('settings');
+
+    this.refreshCampaignUI();
 
     if (this.mapSel) {
       this.mapSel.replaceChildren();
@@ -263,13 +284,80 @@ export class StartOverlay {
 
   setActiveTab(tab: StartMenuTab): void {
     this.tabPlayBtn?.classList.toggle('active', tab === 'play');
+    this.tabCampaignBtn?.classList.toggle('active', tab === 'campaign');
     this.tabMpBtn?.classList.toggle('active', tab === 'mp');
     this.tabSavesBtn?.classList.toggle('active', tab === 'saves');
     this.tabSettingsBtn?.classList.toggle('active', tab === 'settings');
     if (this.panePlay) this.panePlay.style.display = tab === 'play' ? 'flex' : 'none';
+    if (this.paneCampaign) this.paneCampaign.style.display = tab === 'campaign' ? 'flex' : 'none';
     if (this.paneMp) this.paneMp.style.display = tab === 'mp' ? 'flex' : 'none';
     if (this.paneSaves) this.paneSaves.style.display = tab === 'saves' ? 'flex' : 'none';
     if (this.paneSettings) this.paneSettings.style.display = tab === 'settings' ? 'flex' : 'none';
+  }
+
+  refreshCampaignUI(): void {
+    const progress = loadCampaignProgress();
+    const completedCount = CAMPAIGN_CHAPTERS.filter((ch) => progress[ch.id]?.completed).length;
+    if (this.campaignSummaryEl) {
+      const golds = CAMPAIGN_CHAPTERS.filter((ch) => progress[ch.id]?.medal === 'gold').length;
+      this.campaignSummaryEl.textContent =
+        golds > 0
+          ? `${completedCount} / ${CAMPAIGN_CHAPTERS.length} Kapitel · 🥇 ${golds}`
+          : `${completedCount} / ${CAMPAIGN_CHAPTERS.length} Kapitel`;
+    }
+    if (!this.campaignListEl) return;
+    this.campaignListEl.replaceChildren();
+
+    const firstUnfinishedId = CAMPAIGN_CHAPTERS.find((ch) => !progress[ch.id]?.completed)?.id ?? null;
+
+    for (const ch of CAMPAIGN_CHAPTERS) {
+      const rec = progress[ch.id];
+      const isRecommended = ch.id === firstUnfinishedId;
+      const card = document.createElement('div');
+      card.className = 'campaign-card' + (rec?.completed ? ' completed' : '') + (isRecommended ? ' recommended' : '');
+
+      const head = document.createElement('div');
+      head.className = 'campaign-card-head';
+      const titleWrap = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'campaign-card-title';
+      title.textContent = `${ch.speakerIcon} Kapitel ${ch.romanNumeral}: ${ch.title}${isRecommended ? ' ★' : ''}`;
+      const sub = document.createElement('div');
+      sub.className = 'campaign-card-sub';
+      sub.textContent = `${ch.speakerName} · ${ch.subtitle}`;
+      titleWrap.append(title, sub);
+
+      const medal = document.createElement('span');
+      medal.className = 'campaign-medal-badge';
+      medal.dataset['medal'] = rec?.medal ?? 'none';
+      medal.textContent = rec?.completed
+        ? `${formatMedalDe(rec.medal)} · ${formatCampaignDuration(rec.bestTimeSec)}`
+        : '○ Offen';
+      head.append(titleWrap, medal);
+
+      const blurb = document.createElement('div');
+      blurb.className = 'campaign-card-blurb';
+      blurb.textContent = ch.storyBlurb;
+
+      const foot = document.createElement('div');
+      foot.className = 'campaign-card-foot';
+      const targets = document.createElement('span');
+      targets.className = 'diplo-meta';
+      targets.textContent = `🥇 ≤ ${Math.round(ch.goldTimeSec / 60)} Min. · 🥈 ≤ ${Math.round(ch.silverTimeSec / 60)} Min.`;
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'campaign-play-btn';
+      playBtn.textContent = rec?.completed ? '↻ Erneut spielen' : '▶ Kapitel starten';
+      playBtn.onclick = () => {
+        this.hide();
+        this.callbacks?.onStartCampaignChapter?.(ch);
+      };
+
+      foot.append(targets, playBtn);
+      card.append(head, blurb, foot);
+      this.campaignListEl.appendChild(card);
+    }
   }
 
   private readMatchSettings(chosenMap: string): MatchSettings {

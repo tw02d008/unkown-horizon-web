@@ -1,9 +1,19 @@
-import { Container, Sprite, Texture } from 'pixi.js';
+import { Container, Sprite, Text, Texture } from 'pixi.js';
 import { ASSET_SCALE, BUILDINGS, type CameraRotation } from '../../shared/constants';
 import type { FogOfWarGrid } from '../../shared/fogOfWar';
 import type { BuildingInstanceData, ShipSummary } from '../../shared/types';
 import { gridToScreen, type IsoPoint } from '../iso/IsoMath';
 import type { GraphicsQuality } from './WaterLayer';
+
+interface FloatingTextRecord {
+  readonly label: Text;
+  active: boolean;
+  age: number;
+  life: number;
+  x: number;
+  y: number;
+  vy: number;
+}
 
 interface WakeParticle {
   readonly sprite: Sprite;
@@ -168,6 +178,7 @@ export class LivingWorldLayer {
   private readonly damageSmokes: DamageSmokeParticle[] = [];
   private readonly fireworks: FireworkParticle[] = [];
   private readonly citizens: CitizenStroller[] = [];
+  private readonly floatingTexts: FloatingTextRecord[] = [];
 
   private readonly shipTracks = new Map<number, ShipTrackState>();
   private readonly roadTiles: Array<[number, number]> = [];
@@ -178,6 +189,7 @@ export class LivingWorldLayer {
   private wakeCursor = 0;
   private smokeCursor = 0;
   private fireworkCursor = 0;
+  private floatingTextCursor = 0;
   private rngState = 133791;
   private lastMs = 0;
   private camRot: CameraRotation = 45;
@@ -254,6 +266,31 @@ export class LivingWorldLayer {
       });
     }
 
+    for (let i = 0; i < 18; i++) {
+      const label = new Text({
+        text: '',
+        style: {
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          fontSize: 13 * ASSET_SCALE,
+          fontWeight: '700',
+          fill: '#f4d35e',
+          stroke: { color: '#0b1628', width: 3 * ASSET_SCALE },
+        },
+      });
+      label.anchor.set(0.5, 0.5);
+      label.visible = false;
+      this.fxContainer.addChild(label);
+      this.floatingTexts.push({
+        label,
+        active: false,
+        age: 0,
+        life: 1.4,
+        x: 0,
+        y: 0,
+        vy: -24 * ASSET_SCALE,
+      });
+    }
+
     for (let i = 0; i < MAX_CITIZENS; i++) {
       const sprite = new Sprite(this.citizenTexture);
       sprite.anchor.set(0.5, 0.88);
@@ -324,6 +361,10 @@ export class LivingWorldLayer {
     for (const c of this.citizens) {
       c.active = false;
       c.sprite.visible = false;
+    }
+    for (const ft of this.floatingTexts) {
+      ft.active = false;
+      ft.label.visible = false;
     }
   }
 
@@ -454,6 +495,73 @@ export class LivingWorldLayer {
         p.sprite.tint = color;
         p.sprite.visible = false;
       }
+    }
+  }
+
+  /** Spawns a crisp rising & fading world-space feedback label (e.g. "+250 G", "-36 TP", "★ Aufstieg!"). */
+  spawnFloatingText(gridX: number, gridY: number, text: string, colorHex = '#f4d35e'): void {
+    if (this.floatingTexts.length === 0) return;
+    if (this.fogGrid && this.fogGrid.enabled && !this.fogGrid.isExplored(Math.round(gridX), Math.round(gridY))) {
+      return;
+    }
+    gridToScreen(gridX, gridY, this.camRot, this.tempPt);
+    const rec = this.floatingTexts[this.floatingTextCursor % this.floatingTexts.length]!;
+    this.floatingTextCursor++;
+    rec.active = true;
+    rec.age = 0;
+    rec.life = 1.45;
+    rec.x = this.tempPt.x + (this.nextRand() - 0.5) * 16 * ASSET_SCALE;
+    rec.y = this.tempPt.y - 34 * ASSET_SCALE;
+    rec.vy = -26 * ASSET_SCALE;
+    rec.label.text = text;
+    rec.label.style.fill = colorHex;
+    rec.label.position.set(rec.x, rec.y);
+    rec.label.alpha = 1;
+    rec.label.visible = true;
+  }
+
+  /** Spawns a white cannon muzzle smoke & orange flash burst at a firing origin. */
+  spawnMuzzleSmoke(gridX: number, gridY: number): void {
+    if (this.quality === 'low') return;
+    gridToScreen(gridX, gridY, this.camRot, this.tempPt);
+    for (let i = 0; i < 3; i++) {
+      const p = this.damageSmokes[this.smokeCursor % MAX_DAMAGE_SMOKE]!;
+      this.smokeCursor++;
+      p.active = true;
+      p.age = 0;
+      p.life = 0.55 + this.nextRand() * 0.25;
+      p.x = this.tempPt.x + (this.nextRand() - 0.5) * 12 * ASSET_SCALE;
+      p.y = this.tempPt.y - 18 * ASSET_SCALE;
+      p.vx = (this.nextRand() - 0.5) * 28 * ASSET_SCALE;
+      p.vy = -(12 + this.nextRand() * 14) * ASSET_SCALE;
+      p.baseScale = (i === 0 ? 0.34 : 0.48) * ASSET_SCALE;
+      p.isEmber = i === 0;
+      p.sprite.texture = i === 0 ? this.sparkTexture : this.smokeTexture;
+      p.sprite.tint = i === 0 ? 0xfbbf24 : 0xe2e8f0;
+      p.sprite.visible = true;
+    }
+  }
+
+  /** Spawns a foam water splash / splinter burst when a cannonball lands. */
+  spawnImpactSplash(gridX: number, gridY: number): void {
+    if (this.quality === 'low') return;
+    gridToScreen(gridX, gridY, this.camRot, this.tempPt);
+    for (let i = 0; i < 5; i++) {
+      const f = this.fireworks[this.fireworkCursor % MAX_FIREWORK_PARTICLES]!;
+      this.fireworkCursor++;
+      const ang = -Math.PI * 0.25 - this.nextRand() * Math.PI * 0.5;
+      const spd = (32 + this.nextRand() * 44) * ASSET_SCALE;
+      f.active = true;
+      f.age = 0;
+      f.life = 0.5 + this.nextRand() * 0.25;
+      f.x = this.tempPt.x;
+      f.y = this.tempPt.y - 6 * ASSET_SCALE;
+      f.vx = Math.cos(ang) * spd;
+      f.vy = Math.sin(ang) * spd;
+      f.gravity = 135 * ASSET_SCALE;
+      f.baseScale = (0.34 + this.nextRand() * 0.2) * ASSET_SCALE;
+      f.sprite.tint = i % 2 === 0 ? 0xe0f2fe : 0xfbbf24;
+      f.sprite.visible = true;
     }
   }
 
@@ -649,6 +757,22 @@ export class LivingWorldLayer {
       f.sprite.position.set(f.x, f.y);
       f.sprite.scale.set(f.baseScale * (1 - t * 0.55));
       f.sprite.alpha = Math.max(0, 1 - t * t);
+    }
+
+    // 3. Advance rising & fading floating feedback texts
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i]!;
+      if (!ft.active) continue;
+      ft.age += dtSec;
+      if (ft.age >= ft.life) {
+        ft.active = false;
+        ft.label.visible = false;
+        continue;
+      }
+      ft.y += ft.vy * dtSec;
+      const t = ft.age / ft.life;
+      ft.label.position.set(ft.x, ft.y);
+      ft.label.alpha = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
     }
   }
 

@@ -73,6 +73,7 @@ export class MultiplayerOverlay {
   private readonly aiSel = document.getElementById('mp-ai-count') as HTMLSelectElement | null;
   private readonly piratesChk = document.getElementById('mp-pirates-chk') as HTMLInputElement | null;
   private readonly fogChk = document.getElementById('mp-fog-chk') as HTMLInputElement | null;
+  private readonly coopChk = document.getElementById('mp-coop-chk') as HTMLInputElement | null;
   private readonly lobbyChatLog = document.getElementById('mp-lobby-chat-log');
   private readonly lobbyChatForm = document.getElementById('mp-lobby-chat-form') as HTMLFormElement | null;
   private readonly lobbyChatInput = document.getElementById('mp-lobby-chat-input') as HTMLInputElement | null;
@@ -245,13 +246,14 @@ export class MultiplayerOverlay {
           enablePirates: this.piratesChk?.checked ?? true,
           enableDisasters: true,
           enableFogOfWar: this.fogChk?.checked ?? true,
+          coopTeamMode: this.coopChk?.checked ?? false,
           startResources: 'standard',
         },
       };
       callbacks.onUpdateSettings(nextSettings);
     };
 
-    for (const ctrl of [this.mapSel, this.diffSel, this.aiSel, this.piratesChk, this.fogChk]) {
+    for (const ctrl of [this.mapSel, this.diffSel, this.aiSel, this.piratesChk, this.fogChk, this.coopChk]) {
       ctrl?.addEventListener('change', emitHostSettings);
     }
 
@@ -412,6 +414,10 @@ export class MultiplayerOverlay {
       if (this.fogChk) {
         this.fogChk.checked = room.settings.matchSettings.enableFogOfWar ?? true;
         this.fogChk.disabled = !isHost;
+      }
+      if (this.coopChk) {
+        this.coopChk.checked = Boolean(room.settings.matchSettings.coopTeamMode);
+        this.coopChk.disabled = !isHost;
       }
       this.syncingSettings = false;
 
