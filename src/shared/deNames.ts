@@ -68,6 +68,7 @@ export const BUILDING_DE_NAMES: Record<number, string> = {
   [BUILDINGS.SALINE]: 'Saline',
   [BUILDINGS.PUBLIC_BATH]: 'Badehaus',
   [BUILDINGS.MONUMENT]: 'Große Kathedrale',
+  [BUILDINGS.COASTAL_BATTERY]: 'Küstenbatterie',
 };
 
 export const BUILDING_DE_TOOLTIPS: Record<number, string> = {
@@ -137,6 +138,7 @@ export const BUILDING_DE_TOOLTIPS: Record<number, string> = {
   [BUILDINGS.SALINE]: 'Siedet aus Sole und Holzkohle reines Salz.',
   [BUILDINGS.PUBLIC_BATH]: 'Fördert die Hygiene und Zufriedenheit in großen Siedlungen.',
   [BUILDINGS.MONUMENT]: 'Mehrstufiges Prestige-Monument (4 Bauphasen). Erhöht die Zufriedenheit inselweit und vollendet den Metropol-Sieg.',
+  [BUILDINGS.COASTAL_BATTERY]: 'Schwere Küstenartillerie (420 TP, 11,5 Felder Reichweite, 36 Schaden). Sichert Häfen gegen feindliche Flotten.',
 };
 
 export const RESOURCE_DE_NAMES: Record<number, string> = {

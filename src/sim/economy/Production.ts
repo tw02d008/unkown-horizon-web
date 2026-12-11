@@ -57,6 +57,7 @@ export interface EconomyStepOptions {
   readonly upgradesLocked?: boolean;
   readonly consumptionMultiplier?: number;
   readonly onDepositDepleted?: (eb: EconomyBuilding) => void;
+  readonly getProductionSpeedMultiplier?: (eb: EconomyBuilding) => number;
 }
 
 export function getTaxHappinessModifier(taxRate: number): number {
@@ -306,6 +307,7 @@ function stepProductionBuilding(
   gameData: GameData,
   updatedOut: BuildingInstanceData[],
   onDepositDepleted?: (eb: EconomyBuilding) => void,
+  speedMultiplier = 1,
 ): boolean {
   const bid = eb.instance.buildingId;
   const lines = eb.def.productionLines;
@@ -378,7 +380,8 @@ function stepProductionBuilding(
       eb.producing = true;
       eb.recentActiveTicks++;
       eb.progressTicks = 0;
-      eb.totalTicks = Math.max(1, Math.round(line.time * TICK_RATE));
+      const effSpeed = Math.max(0.25, speedMultiplier);
+      eb.totalTicks = Math.max(1, Math.round((line.time * TICK_RATE) / effSpeed));
       if (eb.instance.action !== 'work' && gameData.actionSetIndex[eb.instance.actionSetId]?.['work']) {
         eb.instance.action = 'work';
         updatedOut.push({ ...eb.instance });
@@ -760,7 +763,8 @@ export function stepEconomyBuildings(
     }
 
     if (!SERVICE_BUILDINGS.has(bid)) {
-      if (stepProductionBuilding(eb, settlement, gameData, updatedOut, options?.onDepositDepleted)) {
+      const speedMult = options?.getProductionSpeedMultiplier?.(eb) ?? 1;
+      if (stepProductionBuilding(eb, settlement, gameData, updatedOut, options?.onDepositDepleted, speedMult)) {
         changed = true;
       }
     }

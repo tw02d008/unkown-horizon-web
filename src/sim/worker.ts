@@ -38,6 +38,11 @@ function emitDiff(currentWorld: SimWorld, diff: MutationDiff): void {
     diplomaticProposals: currentWorld.getDiplomaticProposals(),
     islandFertilities: currentWorld.getIslandFertilitiesSnapshot(),
     islandNames: currentWorld.getIslandNamesSnapshot(),
+    islandSpecializations: currentWorld.getIslandSpecializationsSnapshot(),
+    islandItems: currentWorld.getIslandItemsSnapshot(),
+    wind: currentWorld.getWindState(),
+    expeditions: currentWorld.getExpeditionViews(),
+    ownedItems: currentWorld.getOwnedItems(),
     projectiles: currentWorld.getProjectileViews(),
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
@@ -78,6 +83,11 @@ function emitReady(currentWorld: SimWorld): void {
     diplomaticProposals: currentWorld.getDiplomaticProposals(),
     islandFertilities: currentWorld.getIslandFertilitiesSnapshot(),
     islandNames: currentWorld.getIslandNamesSnapshot(),
+    islandSpecializations: currentWorld.getIslandSpecializationsSnapshot(),
+    islandItems: currentWorld.getIslandItemsSnapshot(),
+    wind: currentWorld.getWindState(),
+    expeditions: currentWorld.getExpeditionViews(),
+    ownedItems: currentWorld.getOwnedItems(),
     projectiles: currentWorld.getProjectileViews(),
     flotsam: currentWorld.getFlotsamViews(),
     economyStats: currentWorld.getEconomyStats(),
@@ -678,6 +688,61 @@ self.onmessage = (event: MessageEvent<MainToSimMessage>): void => {
         turn: snapshotTurn,
         snapshot: world.exportSnapshot(msg.mapId),
       });
+      break;
+    }
+    case 'SET_ISLAND_SPECIALIZATION': {
+      if (!world) return;
+      const res = world.setIslandSpecialization(msg.islandId, msg.specialization);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'START_EXPEDITION': {
+      if (!world) return;
+      const res = world.startExpedition(msg.shipId, msg.kind);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'RESOLVE_EXPEDITION_CHOICE': {
+      if (!world) return;
+      const res = world.resolveExpeditionChoice(msg.expeditionId, msg.choiceIndex);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'EQUIP_SHIP_ITEM': {
+      if (!world) return;
+      const res = world.equipShipItem(msg.shipId, msg.itemId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
+      break;
+    }
+    case 'EQUIP_ISLAND_ITEM': {
+      if (!world) return;
+      const res = world.equipIslandItem(msg.islandId, msg.itemId);
+      if (res.ok) {
+        emitDiff(world, { addedBuildings: [], updatedBuildings: [], removedBuildingIds: [], claimedTiles: [] });
+        post({ type: 'ACTION_NOTICE', text: res.message });
+      } else {
+        post({ type: 'ACTION_NOTICE', text: res.reason, isError: true });
+      }
       break;
     }
     case 'APPLY_MP_SNAPSHOT': {

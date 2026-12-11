@@ -118,7 +118,8 @@ export function validateBuildingPlacement(
     isWarehouse ||
     buildingId === BUILDINGS.FISHER ||
     buildingId === BUILDINGS.BOAT_BUILDER ||
-    buildingId === BUILDINGS.SALT_PONDS;
+    buildingId === BUILDINGS.SALT_PONDS ||
+    buildingId === BUILDINGS.COASTAL_BATTERY;
   const requiredDepositId =
     buildingId === BUILDINGS.CLAY_PIT
       ? BUILDINGS.CLAY_DEPOSIT

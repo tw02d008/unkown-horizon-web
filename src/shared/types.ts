@@ -361,6 +361,8 @@ export interface ShipSummary {
   readonly repairProgress?: number;
   readonly embarkedCount?: number;
   readonly troopCapacity?: number;
+  readonly equippedItemId?: import('./expansion').ExpansionItemId | null;
+  readonly onExpedition?: boolean;
 }
 
 export interface GroundUnitSummary {
@@ -831,6 +833,8 @@ export interface SavedShipState {
   stepToY: number;
   stepProgress: number;
   stepDuration: number;
+  equippedItemId?: import('./expansion').ExpansionItemId | null;
+  onExpedition?: boolean;
 }
 
 export type SideQuestKind = 'deliver_goods' | 'sink_pirates' | 'build_structure' | 'reach_population';
@@ -982,6 +986,9 @@ export interface SaveGameSnapshot {
   islandNames?: Record<number, string>;
   humanPlayers?: import('../sim/world/PlayerState').SavedHumanPlayerState[];
   upkeepTickCounter?: number;
+  wind?: import('./expansion').SavedWindState;
+  islandSpecializations?: Record<number, import('./expansion').IslandSpecializationId>;
+  expeditions?: import('./expansion').SavedExpeditionManagerState;
 }
 
 export type BuildRejectionReason =
@@ -1135,6 +1142,31 @@ export type MainToSimMessage =
       mapId: string;
     }
   | {
+      type: 'SET_ISLAND_SPECIALIZATION';
+      islandId: number;
+      specialization: import('./expansion').IslandSpecializationId;
+    }
+  | {
+      type: 'START_EXPEDITION';
+      shipId: number;
+      kind: import('./expansion').ExpeditionKind;
+    }
+  | {
+      type: 'RESOLVE_EXPEDITION_CHOICE';
+      expeditionId: number;
+      choiceIndex: 0 | 1;
+    }
+  | {
+      type: 'EQUIP_SHIP_ITEM';
+      shipId: number;
+      itemId: import('./expansion').ExpansionItemId | null;
+    }
+  | {
+      type: 'EQUIP_ISLAND_ITEM';
+      islandId: number;
+      itemId: import('./expansion').ExpansionItemId | null;
+    }
+  | {
       type: 'APPLY_MP_SNAPSHOT';
       snapshot: SaveGameSnapshot;
       mapData: MapData;
@@ -1167,6 +1199,11 @@ export type SimToMainMessage =
       diplomaticProposals?: DiplomaticProposal[];
       islandFertilities?: Record<number, string[]>;
       islandNames?: Record<number, string>;
+      islandSpecializations?: Record<number, import('./expansion').IslandSpecializationId>;
+      islandItems?: Record<number, import('./expansion').ExpansionItemId>;
+      wind?: import('./expansion').WindState;
+      expeditions?: import('./expansion').ActiveExpeditionView[];
+      ownedItems?: import('./expansion').OwnedItemEntry[];
       projectiles: ProjectileView[];
       flotsam: FlotsamView[];
       economyStats: EconomyStats;
@@ -1204,6 +1241,11 @@ export type SimToMainMessage =
       diplomaticProposals?: DiplomaticProposal[];
       islandFertilities?: Record<number, string[]>;
       islandNames?: Record<number, string>;
+      islandSpecializations?: Record<number, import('./expansion').IslandSpecializationId>;
+      islandItems?: Record<number, import('./expansion').ExpansionItemId>;
+      wind?: import('./expansion').WindState;
+      expeditions?: import('./expansion').ActiveExpeditionView[];
+      ownedItems?: import('./expansion').OwnedItemEntry[];
       projectiles: ProjectileView[];
       flotsam: FlotsamView[];
       economyStats: EconomyStats;

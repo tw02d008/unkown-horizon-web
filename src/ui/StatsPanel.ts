@@ -9,6 +9,18 @@ import {
   TIER_UNLOCK_HINTS_DE,
   type FertilityKey,
 } from '../shared/progression';
+import {
+  EXPANSION_ITEM_BY_ID,
+  EXPEDITION_DEFS,
+  ISLAND_SPECIALIZATIONS,
+  isIslandItemId,
+  isShipItemId,
+  type ActiveExpeditionView,
+  type ExpeditionKind,
+  type ExpansionItemId,
+  type IslandSpecializationId,
+  type OwnedItemEntry,
+} from '../shared/expansion';
 import { isPlayerBuildableId } from './BuildMenu';
 import { PanelRenderGuard } from './domStability';
 import type {
@@ -38,6 +50,8 @@ export interface IslandInspectorData {
   readonly centerX: number;
   readonly centerY: number;
   readonly isPreview?: boolean;
+  readonly specialization?: IslandSpecializationId;
+  readonly equippedIslandItem?: ExpansionItemId | null;
 }
 
 export interface StatsPanelCallbacks {
@@ -69,6 +83,11 @@ export interface StatsPanelCallbacks {
   onSetArmyStance?: (stance: ArmyStance) => void;
   onRenameIsland?: (islandId: number, name: string) => void;
   onRenameWarehouse?: (warehouseId: number, name: string) => void;
+  onSetIslandSpecialization?: (islandId: number, spec: IslandSpecializationId) => void;
+  onEquipIslandItem?: (islandId: number, itemId: ExpansionItemId | null) => void;
+  onStartExpedition?: (shipId: number, kind: ExpeditionKind) => void;
+  onResolveExpeditionChoice?: (expeditionId: number, choiceIndex: 0 | 1) => void;
+  onEquipShipItem?: (shipId: number, itemId: ExpansionItemId | null) => void;
 }
 
 const DIFFICULTY_LABELS: Record<string, string> = {
@@ -132,6 +151,16 @@ export class StatsPanel {
   private unlockedAchievements = new Set<string>();
   private lastInspectorSig = '';
   private lastStatsSig = '';
+  private activeExpeditions: ActiveExpeditionView[] = [];
+  private ownedItems: OwnedItemEntry[] = [];
+
+  setExpansionState(
+    expeditions: readonly ActiveExpeditionView[],
+    ownedItems: readonly OwnedItemEntry[],
+  ): void {
+    this.activeExpeditions = [...expeditions];
+    this.ownedItems = [...ownedItems];
+  }
 
   bind(callbacks: StatsPanelCallbacks, gameData: GameData): void {
     this.callbacks = callbacks;
@@ -346,7 +375,15 @@ export class StatsPanel {
         ? friendlyShips.find((s) => s.id === ship.escortShipId)?.name ?? ''
         : '';
     const otherCount = friendlyShips ? friendlyShips.filter((s) => s.id !== ship.id).length : 0;
-    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.capacity}:${ship.nearWarehouseId ?? 0}:${whResSig}:${tpSig}:${ship.escortShipId ?? 0}:${escortTarget}:${ship.patrolActive ? 1 : 0}:${otherCount}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
+    const activeExp = this.activeExpeditions.find((e) => e.shipId === ship.id);
+    const expSig = activeExp
+      ? `${activeExp.id}:${Math.round(activeExp.progress * 40)}:${activeExp.dilemma ? 1 : 0}:${activeExp.remainingSec}`
+      : 'none';
+    const itemsSig = this.ownedItems
+      .filter((it) => isShipItemId(it.itemId))
+      .map((it) => `${it.itemId}=${it.count}`)
+      .join(',');
+    const sig = `ship:${ship.id}:${ship.name}:${ship.hp}/${ship.maxHp}:${Math.round(ship.x)},${Math.round(ship.y)}:${ship.state}:${ship.capacity}:${ship.equippedItemId ?? ''}:${expSig}:${itemsSig}:${ship.nearWarehouseId ?? 0}:${whResSig}:${tpSig}:${ship.escortShipId ?? 0}:${escortTarget}:${ship.patrolActive ? 1 : 0}:${otherCount}:${ship.repairing ? Math.round((ship.repairProgress ?? 0) * 50) : 0}:${ship.embarkedCount ?? 0}/${ship.troopCapacity ?? 0}:${ship.tradeRoute?.enabled ? 1 : 0}:${playerSoldiersOnLand}:${JSON.stringify(ship.cargo)}`;
     if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
     this.inspectorGuard.runOrDefer(() => {
       if (!this.inspectorEl) return;
@@ -576,7 +613,7 @@ export class StatsPanel {
       disBtn.onclick = () => this.callbacks?.onDisembarkSoldiers?.(ship.id);
       actions.appendChild(disBtn);
     }
-    if (!ship.repairing && ship.hp < ship.maxHp) {
+    if (!ship.repairing && !ship.onExpedition && ship.hp < ship.maxHp) {
       const repBtn = document.createElement('button');
       repBtn.type = 'button';
       repBtn.className = 'insp-btn';
@@ -585,6 +622,117 @@ export class StatsPanel {
       actions.appendChild(repBtn);
     }
     this.inspectorEl.appendChild(actions);
+
+    // Overseas Expeditions section
+    const activeExp = this.activeExpeditions.find((e) => e.shipId === ship.id);
+    const expHead = document.createElement('div');
+    expHead.className = 'insp-section-label';
+    expHead.textContent = '🧭 Übersee-Expedition';
+    this.inspectorEl.appendChild(expHead);
+
+    if (activeExp) {
+      const expDef = EXPEDITION_DEFS[activeExp.kind];
+      const expCard = document.createElement('div');
+      expCard.className = 'quest-card';
+      const pct = Math.round(activeExp.progress * 100);
+      const header = document.createElement('div');
+      header.className = 'econ-kv';
+      header.innerHTML = `<span>${expDef.icon} ${expDef.nameDe}</span><strong>${pct}% · noch ${activeExp.remainingSec} s</strong>`;
+      const track = document.createElement('div');
+      track.className = 'mini-progress-track';
+      const fill = document.createElement('div');
+      fill.className = 'mini-progress-fill';
+      fill.style.width = `${pct}%`;
+      track.appendChild(fill);
+      expCard.append(header, track);
+
+      if (activeExp.dilemma) {
+        const dilTitle = document.createElement('div');
+        dilTitle.className = 'insp-status-banner warn';
+        dilTitle.textContent = `⚠ ${activeExp.dilemma.titleDe}: ${activeExp.dilemma.promptDe}`;
+        const dilActions = document.createElement('div');
+        dilActions.className = 'insp-actions';
+        const btn0 = document.createElement('button');
+        btn0.type = 'button';
+        btn0.className = 'insp-btn success';
+        btn0.textContent = activeExp.dilemma.choice0Label;
+        btn0.onclick = () => this.callbacks?.onResolveExpeditionChoice?.(activeExp.id, 0);
+        const btn1 = document.createElement('button');
+        btn1.type = 'button';
+        btn1.className = 'insp-btn primary';
+        btn1.textContent = activeExp.dilemma.choice1Label;
+        btn1.onclick = () => this.callbacks?.onResolveExpeditionChoice?.(activeExp.id, 1);
+        dilActions.append(btn0, btn1);
+        expCard.append(dilTitle, dilActions);
+      } else {
+        const note = document.createElement('div');
+        note.className = 'diplo-meta';
+        note.textContent = 'Schiff kehrt nach Abschluss automatisch mit Gold & seltenen Items zurück.';
+        expCard.appendChild(note);
+      }
+      this.inspectorEl.appendChild(expCard);
+    } else if (this.callbacks?.onStartExpedition) {
+      const expRow = document.createElement('div');
+      expRow.className = 'insp-actions';
+      for (const kind of ['treasure', 'spice_route', 'privateer'] as const) {
+        const def = EXPEDITION_DEFS[kind];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'insp-btn';
+        btn.textContent = `${def.icon} ${def.nameDe} (${def.costGold} G)`;
+        btn.title = `${def.shortDescDe} · Dauer: ~${def.durationSec} s`;
+        btn.onclick = () => this.callbacks?.onStartExpedition?.(ship.id, kind);
+        expRow.appendChild(btn);
+      }
+      this.inspectorEl.appendChild(expRow);
+    }
+
+    // Captain / Ship Equipment Item section
+    const ownedShipItems = this.ownedItems.filter((it) => isShipItemId(it.itemId));
+    if (ship.equippedItemId || ownedShipItems.length > 0) {
+      const itemHead = document.createElement('div');
+      itemHead.className = 'insp-section-label';
+      itemHead.textContent = '✨ Schiffs-Ausrüstung';
+      this.inspectorEl.appendChild(itemHead);
+
+      if (ship.equippedItemId) {
+        const curDef = EXPANSION_ITEM_BY_ID[ship.equippedItemId];
+        const curRow = document.createElement('div');
+        curRow.className = 'insp-status-banner ok';
+        curRow.style.display = 'flex';
+        curRow.style.justifyContent = 'space-between';
+        curRow.style.alignItems = 'center';
+        curRow.style.gap = '6px';
+        const txt = document.createElement('span');
+        txt.textContent = `${curDef.icon} ${curDef.nameDe} (${curDef.shortBonusDe})`;
+        const unequipBtn = document.createElement('button');
+        unequipBtn.type = 'button';
+        unequipBtn.className = 'insp-btn';
+        unequipBtn.style.padding = '2px 7px';
+        unequipBtn.style.flex = '0 0 auto';
+        unequipBtn.disabled = Boolean(ship.onExpedition);
+        unequipBtn.textContent = 'Ablegen';
+        unequipBtn.onclick = () => this.callbacks?.onEquipShipItem?.(ship.id, null);
+        curRow.append(txt, unequipBtn);
+        this.inspectorEl.appendChild(curRow);
+      }
+
+      if (ownedShipItems.length > 0 && !ship.onExpedition) {
+        const eqRow = document.createElement('div');
+        eqRow.className = 'insp-actions';
+        for (const entry of ownedShipItems) {
+          const def = EXPANSION_ITEM_BY_ID[entry.itemId];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'insp-btn success';
+          btn.textContent = `${def.icon} ${def.nameDe} ×${entry.count}`;
+          btn.title = `${def.descriptionDe}`;
+          btn.onclick = () => this.callbacks?.onEquipShipItem?.(ship.id, entry.itemId);
+          eqRow.appendChild(btn);
+        }
+        this.inspectorEl.appendChild(eqRow);
+      }
+    }
   }
 
   showSoldierInspector(
@@ -694,7 +842,11 @@ export class StatsPanel {
 
   showIslandInspector(data: IslandInspectorData): void {
     if (!this.inspectorEl) return;
-    const sig = `island:${data.islandId}:${data.title}:${data.ownerKind}:${data.ownerName ?? ''}:${data.fertilities.join(',')}:${data.deposits.trees}:${data.deposits.clay}:${data.deposits.iron}:${data.deposits.stone}:${data.deposits.fish}:${data.isPreview ? 1 : 0}`;
+    const ownedIslSig = this.ownedItems
+      .filter((it) => isIslandItemId(it.itemId))
+      .map((it) => `${it.itemId}=${it.count}`)
+      .join(',');
+    const sig = `island:${data.islandId}:${data.title}:${data.ownerKind}:${data.ownerName ?? ''}:${data.specialization ?? 'none'}:${data.equippedIslandItem ?? ''}:${ownedIslSig}:${data.fertilities.join(',')}:${data.deposits.trees}:${data.deposits.clay}:${data.deposits.iron}:${data.deposits.stone}:${data.deposits.fish}:${data.isPreview ? 1 : 0}`;
     if (sig === this.lastInspectorSig && this.inspectorEl.style.display === 'flex') return;
     this.inspectorGuard.runOrDefer(() => {
       if (!this.inspectorEl) return;
@@ -751,6 +903,82 @@ export class StatsPanel {
       status.textContent = `⚑ Besiedelt von ${data.ownerName ?? 'fremder Partei'}`;
     }
     this.inspectorEl.appendChild(status);
+
+    // Island Specialization & Island Item (owned player islands only)
+    if (!data.isPreview && data.ownerKind === 'player' && this.callbacks?.onSetIslandSpecialization) {
+      const curSpec = data.specialization ?? 'none';
+      const specHead = document.createElement('div');
+      specHead.className = 'insp-section-label';
+      specHead.textContent = '⭐ Insel-Spezialisierung (400 G)';
+      this.inspectorEl.appendChild(specHead);
+
+      const specRow = document.createElement('div');
+      specRow.className = 'insp-actions';
+      for (const spec of ISLAND_SPECIALIZATIONS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = spec.id === curSpec ? 'insp-btn success' : 'insp-btn';
+        btn.disabled = spec.id === curSpec;
+        btn.textContent = `${spec.icon} ${spec.nameDe}`;
+        btn.title = `${spec.descriptionDe}${spec.costGold > 0 ? ` (Kosten: ${spec.costGold} G)` : ''}`;
+        btn.onclick = () => this.callbacks?.onSetIslandSpecialization?.(data.islandId, spec.id);
+        specRow.appendChild(btn);
+      }
+      this.inspectorEl.appendChild(specRow);
+
+      const activeSpecDef = ISLAND_SPECIALIZATIONS.find((s) => s.id === curSpec);
+      if (activeSpecDef && curSpec !== 'none') {
+        const specNote = document.createElement('div');
+        specNote.className = 'diplo-meta';
+        specNote.textContent = `Aktiv: ${activeSpecDef.icon} ${activeSpecDef.nameDe} — ${activeSpecDef.shortEffectDe}`;
+        this.inspectorEl.appendChild(specNote);
+      }
+
+      const ownedIslandItems = this.ownedItems.filter((it) => isIslandItemId(it.itemId));
+      if (data.equippedIslandItem || ownedIslandItems.length > 0) {
+        const itemHead = document.createElement('div');
+        itemHead.className = 'insp-section-label';
+        itemHead.textContent = '✨ Insel-Privileg (Expeditions-Item)';
+        this.inspectorEl.appendChild(itemHead);
+
+        if (data.equippedIslandItem) {
+          const curDef = EXPANSION_ITEM_BY_ID[data.equippedIslandItem];
+          const curRow = document.createElement('div');
+          curRow.className = 'insp-status-banner ok';
+          curRow.style.display = 'flex';
+          curRow.style.justifyContent = 'space-between';
+          curRow.style.alignItems = 'center';
+          curRow.style.gap = '6px';
+          const txt = document.createElement('span');
+          txt.textContent = `${curDef.icon} ${curDef.nameDe} (${curDef.shortBonusDe})`;
+          const unequipBtn = document.createElement('button');
+          unequipBtn.type = 'button';
+          unequipBtn.className = 'insp-btn';
+          unequipBtn.style.padding = '2px 7px';
+          unequipBtn.style.flex = '0 0 auto';
+          unequipBtn.textContent = 'Ablegen';
+          unequipBtn.onclick = () => this.callbacks?.onEquipIslandItem?.(data.islandId, null);
+          curRow.append(txt, unequipBtn);
+          this.inspectorEl.appendChild(curRow);
+        }
+
+        if (ownedIslandItems.length > 0) {
+          const eqRow = document.createElement('div');
+          eqRow.className = 'insp-actions';
+          for (const entry of ownedIslandItems) {
+            const def = EXPANSION_ITEM_BY_ID[entry.itemId];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'insp-btn success';
+            btn.textContent = `${def.icon} ${def.nameDe} ×${entry.count}`;
+            btn.title = def.descriptionDe;
+            btn.onclick = () => this.callbacks?.onEquipIslandItem?.(data.islandId, entry.itemId);
+            eqRow.appendChild(btn);
+          }
+          this.inspectorEl.appendChild(eqRow);
+        }
+      }
+    }
 
     // Fertility section
     const fertHead = document.createElement('div');
@@ -2108,7 +2336,28 @@ export class StatsPanel {
     const unlockedTier = s.population?.unlockedTier ?? TIER.SAILORS;
     const flowsByRes = new Map((s.resourceFlows ?? []).map((f) => [f.resId, f]));
 
-    const groupedTiers = [TIER.SAILORS, TIER.PIONEERS, TIER.SETTLERS, TIER.CITIZENS];
+    // Summary header for Production Chain Calculator
+    let shortageCount = 0;
+    let tightCount = 0;
+    let stableCount = 0;
+    for (const f of s.resourceFlows ?? []) {
+      if (f.totalDemandPerMin <= 0 && f.productionPerMin <= 0) continue;
+      if (f.netPerMin < -0.05) shortageCount++;
+      else if (f.totalDemandPerMin > 0 && f.productionPerMin < f.totalDemandPerMin * 1.15) tightCount++;
+      else if (f.productionPerMin > 0) stableCount++;
+    }
+
+    const summary = document.createElement('div');
+    summary.className = 'insp-status-banner ' + (shortageCount > 0 ? 'danger' : tightCount > 0 ? 'warn' : 'ok');
+    summary.textContent =
+      shortageCount > 0
+        ? `🔴 ${shortageCount} Mangel · ⚠ ${tightCount} Knapp · ✓ ${stableCount} Stabil — Klicke auf einen Betrieb zum direkten Bauen`
+        : tightCount > 0
+          ? `⚠ ${tightCount} Ketten knapp · ✓ ${stableCount} Stabil — Klicke auf einen Betrieb zum Erweitern`
+          : `✓ Alle aktiven Produktionsketten stabil (${stableCount}) — Klicke auf einen Betrieb zum Bauen`;
+    this.chainsEl.appendChild(summary);
+
+    const groupedTiers = [TIER.SAILORS, TIER.PIONEERS, TIER.SETTLERS, TIER.CITIZENS, TIER.MERCHANTS];
     for (const tier of groupedTiers) {
       const chains = PRODUCTION_CHAINS.filter((c) => c.tier === tier);
       if (chains.length === 0) continue;
@@ -2132,13 +2381,45 @@ export class StatsPanel {
         const flow = flowsByRes.get(chain.outputResId);
         const rateBadge = document.createElement('span');
         rateBadge.className = 'diplo-meta';
+
+        let ratioPct = -1;
+        let statusTone: 'ok' | 'warn' | 'danger' | 'neutral' = 'neutral';
         if (flow && (flow.productionPerMin > 0 || flow.totalDemandPerMin > 0)) {
-          rateBadge.textContent = `Lager: ${flow.stock} · ${flow.netPerMin >= 0 ? '+' : ''}${fmtRate(flow.netPerMin)}/m`;
-          rateBadge.classList.add(flow.netPerMin < 0 ? 'bal-neg' : 'bal-pos');
+          const prod = flow.productionPerMin;
+          const dem = flow.totalDemandPerMin;
+          if (dem > 0) {
+            ratioPct = Math.max(0, Math.min(150, Math.round((prod / dem) * 100)));
+            statusTone = prod < dem - 0.05 ? 'danger' : prod < dem * 1.15 ? 'warn' : 'ok';
+          } else {
+            ratioPct = 100;
+            statusTone = 'ok';
+          }
+          const icon = statusTone === 'danger' ? '🔴' : statusTone === 'warn' ? '⚠' : '✓';
+          rateBadge.textContent = `${icon} ${fmtRate(prod)}/${fmtRate(dem)}/m · Lager ${flow.stock}`;
+          rateBadge.classList.add(flow.netPerMin < -0.05 ? 'bal-neg' : 'bal-pos');
         } else {
           rateBadge.textContent = chain.outputResId === RES.FOOD ? 'Nahrung' : 'Warenkette';
         }
         top.append(outTitle, rateBadge);
+        card.appendChild(top);
+
+        // Live supply coverage bar
+        if (ratioPct >= 0) {
+          const track = document.createElement('div');
+          track.className = 'mini-progress-track';
+          track.style.margin = '2px 0 4px';
+          const fill = document.createElement('div');
+          fill.className = 'mini-progress-fill';
+          fill.style.width = `${Math.min(100, ratioPct)}%`;
+          fill.style.background =
+            statusTone === 'danger'
+              ? '#ef4444'
+              : statusTone === 'warn'
+                ? '#f59e0b'
+                : '#22c55e';
+          track.appendChild(fill);
+          card.appendChild(track);
+        }
 
         const stepsRow = document.createElement('div');
         stepsRow.className = 'chain-steps';
@@ -2150,14 +2431,32 @@ export class StatsPanel {
             arrow.textContent = '→';
             stepsRow.appendChild(arrow);
           }
-          const chip = document.createElement('span');
           const built = st.buildingId !== undefined ? counts[st.buildingId] ?? 0 : -1;
-          chip.className = built > 0 ? 'chain-step built' : 'chain-step';
-          chip.textContent = built >= 0 ? `${st.label} (${built})` : st.label;
-          stepsRow.appendChild(chip);
+          const canQuickBuild =
+            !isLocked &&
+            st.buildingId !== undefined &&
+            isPlayerBuildableId(st.buildingId) &&
+            Boolean(this.callbacks?.onCopyBuilding);
+
+          if (canQuickBuild && st.buildingId !== undefined) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = built > 0 ? 'chain-step built' : 'chain-step';
+            btn.style.cursor = 'pointer';
+            btn.textContent = `${st.label} (${built}) +`;
+            btn.title = `${st.label} direkt zum Bauen auswählen`;
+            const bid = st.buildingId;
+            btn.onclick = () => this.callbacks?.onCopyBuilding?.(bid);
+            stepsRow.appendChild(btn);
+          } else {
+            const chip = document.createElement('span');
+            chip.className = built > 0 ? 'chain-step built' : 'chain-step';
+            chip.textContent = built >= 0 ? `${st.label} (${built})` : st.label;
+            stepsRow.appendChild(chip);
+          }
         }
 
-        card.append(top, stepsRow);
+        card.appendChild(stepsRow);
         if (chain.note) {
           const note = document.createElement('div');
           note.className = 'diplo-meta';

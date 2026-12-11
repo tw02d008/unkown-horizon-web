@@ -1,4 +1,5 @@
 import { FACTIONS, UNIT_ACTION_CODE, UNIT_STRIDE, UNITS } from '../../shared/constants';
+import { computeWindShipSpeedMultiplier, type ExpansionItemId } from '../../shared/expansion';
 import type { EmbarkedSoldierData, SavedShipState, ShipSummary, TradeRouteConfig } from '../../shared/types';
 import { deltaToWorldFacingDeg } from './UnitEntity';
 
@@ -56,6 +57,8 @@ export class ShipEntity {
   repairTicksLeft = 0;
   repairTotalTicks = 0;
   repairStartHp = 0;
+  equippedItemId: ExpansionItemId | null = null;
+  onExpedition = false;
 
   private path: Array<[number, number]> = [];
   private pathIndex = 0;
@@ -85,7 +88,15 @@ export class ShipEntity {
     this.hp = this.maxHp;
   }
 
-  setPath(path: Array<[number, number]>): void {
+  getEffectiveCapacity(): number {
+    return this.capacity + (this.equippedItemId === 'cargo_sails' ? 45 : 0);
+  }
+
+  getEffectiveMaxHp(): number {
+    return this.equippedItemId === 'reinforced_hull' ? Math.round(this.maxHp * 1.35) : this.maxHp;
+  }
+
+  setPath(path: Array<[number, number]>, windAngleDeg?: number, windStrength?: number): void {
     if (path.length <= 1) {
       this.path.length = 0;
       this.pathIndex = 0;
@@ -97,11 +108,11 @@ export class ShipEntity {
     this.pathIndex = 0;
     this.state = 'SAILING';
     this.actionCode = UNIT_ACTION_CODE.MOVE;
-    this.beginNextSegment();
+    this.beginNextSegment(windAngleDeg, windStrength);
   }
 
-  advanceMovement(): 'IDLE' | 'SAILING' | 'ARRIVED' {
-    if (this.state !== 'SAILING' || this.path.length === 0 || this.pathIndex >= this.path.length) {
+  advanceMovement(windAngleDeg?: number, windStrength?: number): 'IDLE' | 'SAILING' | 'ARRIVED' {
+    if (this.onExpedition || this.state !== 'SAILING' || this.path.length === 0 || this.pathIndex >= this.path.length) {
       return 'IDLE';
     }
 
@@ -120,7 +131,7 @@ export class ShipEntity {
         this.path.length = 0;
         return 'ARRIVED';
       }
-      this.beginNextSegment();
+      this.beginNextSegment(windAngleDeg, windStrength);
     }
     return 'SAILING';
   }
@@ -136,12 +147,12 @@ export class ShipEntity {
   }
 
   getFreeCargoSpace(): number {
-    return Math.max(0, this.capacity - this.getTotalCargo());
+    return Math.max(0, this.getEffectiveCapacity() - this.getTotalCargo());
   }
 
   addCargo(resId: number, amount: number): number {
     if (amount <= 0) return 0;
-    const free = Math.max(0, this.capacity - this.getTotalCargo());
+    const free = Math.max(0, this.getEffectiveCapacity() - this.getTotalCargo());
     const added = Math.min(amount, free);
     if (added > 0) {
       this.cargo.set(resId, (this.cargo.get(resId) ?? 0) + added);
@@ -176,9 +187,9 @@ export class ShipEntity {
       x: this.x,
       y: this.y,
       hp: this.hp,
-      maxHp: this.maxHp,
-      state: this.state,
-      capacity: this.capacity,
+      maxHp: this.getEffectiveMaxHp(),
+      state: this.onExpedition ? 'EXPEDITION' : this.state,
+      capacity: this.getEffectiveCapacity(),
       cargo: cargoObj,
       tradeRoute: this.tradeRoute
         ? {
@@ -195,6 +206,8 @@ export class ShipEntity {
       ...(this.troopCapacity > 0
         ? { embarkedCount: this.embarkedSoldiers.length, troopCapacity: this.troopCapacity }
         : {}),
+      ...(this.equippedItemId ? { equippedItemId: this.equippedItemId } : {}),
+      ...(this.onExpedition ? { onExpedition: true } : {}),
     };
   }
 
@@ -208,7 +221,7 @@ export class ShipEntity {
     out[offset + 6] = this.getTotalCargo() > 0 || this.embarkedSoldiers.length > 0 ? 1 : 0;
   }
 
-  private beginNextSegment(): void {
+  private beginNextSegment(windAngleDeg?: number, windStrength?: number): void {
     if (this.pathIndex === 0 && this.path.length > 0) {
       const first = this.path[0];
       if (first) {
@@ -227,7 +240,12 @@ export class ShipEntity {
     const dx = this.stepToX - this.stepFromX;
     const dy = this.stepToY - this.stepFromY;
     this.facingDeg = deltaToWorldFacingDeg(dx, dy, this.facingDeg);
-    this.stepDuration = dx !== 0 && dy !== 0 ? 11 : 8;
+    const baseDuration = dx !== 0 && dy !== 0 ? 11 : 8;
+    let speedMult = this.equippedItemId === 'copper_sheathing' ? 1.22 : 1.0;
+    if (windAngleDeg !== undefined && windStrength !== undefined) {
+      speedMult *= computeWindShipSpeedMultiplier(this.facingDeg, windAngleDeg, windStrength);
+    }
+    this.stepDuration = Math.max(4, Math.round(baseDuration / speedMult));
     this.stepProgress = 0;
   }
 
@@ -286,6 +304,8 @@ export class ShipEntity {
       stepToY: this.stepToY,
       stepProgress: this.stepProgress,
       stepDuration: this.stepDuration,
+      ...(this.equippedItemId ? { equippedItemId: this.equippedItemId } : {}),
+      ...(this.onExpedition ? { onExpedition: true } : {}),
     };
   }
 
@@ -320,7 +340,9 @@ export class ShipEntity {
     ship.patrolWaypoints = saved.patrolWaypoints ? saved.patrolWaypoints.map((w) => [w[0], w[1]]) : [];
     ship.patrolIndex = saved.patrolIndex ?? 0;
     ship.raidCooldown = saved.raidCooldown ?? 0;
-    ship.hp = saved.hp ?? ship.maxHp;
+    ship.equippedItemId = saved.equippedItemId ?? null;
+    ship.onExpedition = saved.onExpedition ?? false;
+    ship.hp = saved.hp ?? ship.getEffectiveMaxHp();
     ship.attackCooldown = saved.attackCooldown ?? 0;
     ship.isFiringTicks = saved.isFiringTicks ?? 0;
     ship.attackTargetShipId = saved.attackTargetShipId ?? 0;

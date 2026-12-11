@@ -289,8 +289,59 @@ export function createSiegeCannonUnitDef(
 }
 
 /**
+ * Builds the `BUILDINGS.COASTAL_BATTERY` (`id = 89`, Küstenbatterie) heavy coastal defense bastion.
+ * Placed directly on the shoreline (Settlers tier) with long naval range and high cannon damage.
+ */
+export function createCoastalBatteryBuildingDef(
+  towerDef?: BuildingDef,
+  actionSetIndex?: ActionSetMap,
+): BuildingDef {
+  const preferredSet =
+    actionSetIndex && actionSetIndex['as_wooden_tower0']
+      ? 'as_wooden_tower0'
+      : towerDef?.actionsets[TIER.SAILORS]?.[0]?.setId ||
+        (actionSetIndex && actionSetIndex['as_lookout0'] ? 'as_lookout0' : 'as_wooden_tower0');
+  const choice = [{ setId: preferredSet, weight: DEFAULT_ACTION_SET_WEIGHT }];
+
+  return {
+    id: BUILDINGS.COASTAL_BATTERY,
+    key: 'coastal_battery',
+    name: 'Coastal Battery',
+    baseclass: 'building.Building',
+    radius: 12,
+    cost: 8,
+    costInactive: 2,
+    sizeX: 2,
+    sizeY: 2,
+    inhabitants: 0,
+    tooltipText: 'Heavy coastal artillery battery guarding harbors and sea lanes against enemy warships.',
+    tier: TIER.SETTLERS,
+    buildingCosts: {
+      [RES.GOLD]: 850,
+      [RES.BOARDS]: 10,
+      [RES.BRICKS]: 8,
+      [RES.TOOLS]: 3,
+      [RES.CANNON]: 4,
+    },
+    showStatusIcons: false,
+    translucent: false,
+    health: 420,
+    storage: null,
+    productionLines: [],
+    collectors: {},
+    fieldBuilder: null,
+    depositResources: {},
+    actionsets: {
+      [TIER.SAILORS]: choice,
+      [TIER.PIONEERS]: choice,
+      [TIER.SETTLERS]: choice,
+    },
+  };
+}
+
+/**
  * Ensures synthetic building & unit definitions (`GRAVEL_PATH`, `FORESTER`, `MONUMENT`,
- * `BARRIER`, `FORESTER_COLLECTOR`, `MUSKETEER`, `SHIP_OF_THE_LINE`, `SIEGE_CANNON`)
+ * `BARRIER`, `COASTAL_BATTERY`, `FORESTER_COLLECTOR`, `MUSKETEER`, `SHIP_OF_THE_LINE`, `SIEGE_CANNON`)
  * exist on a loaded `GameData` object, even when reading an older cached `game-data.json`.
  */
 export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
@@ -298,6 +349,7 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   const needsForester = !gameData.buildings[BUILDINGS.FORESTER];
   const needsMonument = !gameData.buildings[BUILDINGS.MONUMENT];
   const needsBarrier = !gameData.buildings[BUILDINGS.BARRIER];
+  const needsCoastalBattery = !gameData.buildings[BUILDINGS.COASTAL_BATTERY];
   const needsForesterUnit = !gameData.units[UNITS.FORESTER_COLLECTOR];
   const needsMusketeerUnit = !gameData.units[UNITS.MUSKETEER];
   const needsShipOfLine = !gameData.units[UNITS.SHIP_OF_THE_LINE];
@@ -314,6 +366,7 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
     !needsForester &&
     !needsMonument &&
     !needsBarrier &&
+    !needsCoastalBattery &&
     !patchBarrier &&
     !needsForesterUnit &&
     !needsMusketeerUnit &&
@@ -324,7 +377,7 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
   }
 
   const nextBuildings: Record<number, BuildingDef> =
-    needsGravel || needsForester || needsMonument || needsBarrier || patchBarrier
+    needsGravel || needsForester || needsMonument || needsBarrier || needsCoastalBattery || patchBarrier
       ? { ...gameData.buildings }
       : gameData.buildings;
   if (needsGravel) {
@@ -351,6 +404,12 @@ export function ensureSyntheticBuildingDefs(gameData: GameData): GameData {
       health: 450,
       buildingCosts: { [RES.GOLD]: 40, [RES.BRICKS]: 2 },
     };
+  }
+  if (needsCoastalBattery) {
+    nextBuildings[BUILDINGS.COASTAL_BATTERY] = createCoastalBatteryBuildingDef(
+      gameData.buildings[BUILDINGS.WOODEN_TOWER],
+      gameData.actionSetIndex,
+    );
   }
 
   const nextUnits: Record<number, UnitDef> =

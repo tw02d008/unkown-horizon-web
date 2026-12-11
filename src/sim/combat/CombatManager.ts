@@ -23,6 +23,7 @@ const FRIGATE_WEAPON: WeaponProfile = { range: 7.5, damage: 25, cooldown: 24 };
 const PIRATE_WEAPON: WeaponProfile = { range: 6.5, damage: 14, cooldown: 32 };
 const HUKER_WEAPON: WeaponProfile = { range: 5.0, damage: 6, cooldown: 44 };
 const WOODEN_TOWER_WEAPON: WeaponProfile = { range: 10.0, damage: 18, cooldown: 28 };
+const COASTAL_BATTERY_WEAPON: WeaponProfile = { range: 11.5, damage: 36, cooldown: 26 };
 const LOOKOUT_WEAPON: WeaponProfile = { range: 12.0, damage: 8, cooldown: 36 };
 const FLOTSAM_TTL_TICKS = 16 * 120;
 
@@ -35,6 +36,7 @@ function getShipWeapon(unitTypeId: number): WeaponProfile | null {
 }
 
 function getBuildingWeapon(buildingId: number): WeaponProfile | null {
+  if (buildingId === BUILDINGS.COASTAL_BATTERY) return COASTAL_BATTERY_WEAPON;
   if (buildingId === BUILDINGS.WOODEN_TOWER) return WOODEN_TOWER_WEAPON;
   if (buildingId === BUILDINGS.LOOKOUT) return LOOKOUT_WEAPON;
   return null;
@@ -60,6 +62,7 @@ export function defaultMaxHpForBuilding(buildingId: number): number {
   if (buildingId === BUILDINGS.MONUMENT) return 2500;
   if (buildingId === BUILDINGS.WAREHOUSE) return 600;
   if (buildingId === BUILDINGS.BARRIER) return 450;
+  if (buildingId === BUILDINGS.COASTAL_BATTERY) return 420;
   if (buildingId === BUILDINGS.BARRACKS) return 320;
   if (buildingId === BUILDINGS.WOODEN_TOWER) return 260;
   if (buildingId === BUILDINGS.LOOKOUT || buildingId === BUILDINGS.SIGNAL_FIRE) return 200;
@@ -95,6 +98,8 @@ export interface CombatContext {
   armyStance?: import('../../shared/types').ArmyStance;
   getArmyStance?: (ownerId: number) => import('../../shared/types').ArmyStance;
   getWallet: (ownerId: number) => PlayerWallet | undefined;
+  getBuildingDamageMultiplier?: (building: BuildingInstanceData) => number;
+  getShipRepairMultiplier?: (building: BuildingInstanceData) => number;
   onBuildingDamaged?: (building: BuildingInstanceData) => void;
   onBuildingDestroyed?: (building: BuildingInstanceData) => void;
   onBuildingCaptured?: (building: BuildingInstanceData, attackerOwnerId: number) => void;
@@ -193,6 +198,7 @@ export class CombatManager {
 
     // 1. Ship weapon firing checks
     for (const attacker of ctx.ships.values()) {
+      if (attacker.onExpedition) continue;
       if (attacker.isFiringTicks > 0) {
         attacker.isFiringTicks--;
         if (attacker.isFiringTicks === 0) {
@@ -208,13 +214,18 @@ export class CombatManager {
       const weapon = getShipWeapon(attacker.unitTypeId);
       if (!weapon) continue;
 
+      const shipDamage =
+        attacker.equippedItemId === 'cannon_master'
+          ? Math.round(weapon.damage * 1.25)
+          : weapon.damage;
+
       const shipTarget = this.pickShipTarget(attacker, weapon.range, ctx);
       if (shipTarget) {
-        this.spawnProjectile(attacker.ownerId, attacker.x, attacker.y, shipTarget, weapon.damage);
+        this.spawnProjectile(attacker.ownerId, attacker.x, attacker.y, shipTarget, shipDamage);
       } else {
         const bTarget = this.pickBuildingTarget(attacker, weapon.range, ctx);
         if (!bTarget) continue;
-        this.spawnBuildingProjectile(attacker.ownerId, attacker.x, attacker.y, bTarget, weapon.damage);
+        this.spawnBuildingProjectile(attacker.ownerId, attacker.x, attacker.y, bTarget, shipDamage);
       }
       attacker.attackCooldown = weapon.cooldown;
       attacker.isFiringTicks = 8;
@@ -222,7 +233,7 @@ export class CombatManager {
       changed = true;
     }
 
-    // 2. Coastal defense towers (WOODEN_TOWER, LOOKOUT)
+    // 2. Coastal defense towers & batteries (COASTAL_BATTERY, WOODEN_TOWER, LOOKOUT)
     for (const b of ctx.buildings.values()) {
       if (b.ownerId <= 0 || b.underConstruction) continue;
       const weapon = getBuildingWeapon(b.buildingId);
@@ -239,7 +250,9 @@ export class CombatManager {
       const target = this.pickEnemyShipNear(b.ownerId, bx, by, weapon.range, ctx);
       if (!target) continue;
 
-      this.spawnProjectile(b.ownerId, bx, by, target, weapon.damage);
+      const dmgMult = ctx.getBuildingDamageMultiplier?.(b) ?? 1.0;
+      const effectiveDamage = Math.max(1, Math.round(weapon.damage * dmgMult));
+      this.spawnProjectile(b.ownerId, bx, by, target, effectiveDamage);
       this.towerCooldowns.set(b.id, weapon.cooldown);
       changed = true;
     }
@@ -355,7 +368,7 @@ export class CombatManager {
       const dist = distanceToFootprint(ox, oy, candidate);
       if (dist > range) continue;
       const priorityBias =
-        candidate.buildingId === BUILDINGS.WOODEN_TOWER
+        candidate.buildingId === BUILDINGS.COASTAL_BATTERY || candidate.buildingId === BUILDINGS.WOODEN_TOWER
           ? 0
           : candidate.buildingId === BUILDINGS.WAREHOUSE
             ? 1.5
@@ -379,7 +392,7 @@ export class CombatManager {
     let best: ShipEntity | null = null;
     let bestDist = Infinity;
     for (const candidate of ctx.ships.values()) {
-      if (candidate.ownerId === ownerId) continue;
+      if (candidate.ownerId === ownerId || candidate.onExpedition) continue;
       if (!ctx.diplomacy.areEnemies(ownerId, candidate.ownerId)) continue;
       const dist = Math.hypot(candidate.x - ox, candidate.y - oy);
       if (dist <= range && dist < bestDist) {
@@ -560,7 +573,8 @@ export class CombatManager {
   private stepShipyardAutoRepair(ctx: CombatContext): boolean {
     let changed = false;
     for (const ship of ctx.ships.values()) {
-      if (ship.hp >= ship.maxHp || ship.state === 'SAILING') continue;
+      const effMaxHp = ship.getEffectiveMaxHp();
+      if (ship.onExpedition || ship.hp >= effMaxHp || ship.state === 'SAILING') continue;
       if (!isHumanFaction(ship.ownerId) && !isAiFaction(ship.ownerId)) continue;
       for (const b of ctx.buildings.values()) {
         if (b.buildingId !== BUILDINGS.BOAT_BUILDER || b.ownerId !== ship.ownerId) continue;
@@ -570,7 +584,9 @@ export class CombatManager {
           const wallet = ctx.getWallet(ship.ownerId);
           if (wallet && wallet.gold >= 5) {
             wallet.gold -= 5;
-            ship.hp = Math.min(ship.maxHp, ship.hp + 15);
+            const repairMult = ctx.getShipRepairMultiplier?.(b) ?? 1.0;
+            const heal = Math.max(1, Math.round(15 * repairMult));
+            ship.hp = Math.min(effMaxHp, ship.hp + heal);
             changed = true;
           }
           break;

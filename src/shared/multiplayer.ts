@@ -112,6 +112,31 @@ export type MultiplayerCommand =
   | { type: 'RESPOND_DIPLOMACY_PROPOSAL'; proposalId: number; accept: boolean }
   | { type: 'RENAME_ISLAND'; islandId: number; name: string }
   | { type: 'RENAME_WAREHOUSE'; warehouseId: number; name: string }
+  | {
+      type: 'SET_ISLAND_SPECIALIZATION';
+      islandId: number;
+      specialization: import('./expansion').IslandSpecializationId;
+    }
+  | {
+      type: 'START_EXPEDITION';
+      shipId: number;
+      kind: import('./expansion').ExpeditionKind;
+    }
+  | {
+      type: 'RESOLVE_EXPEDITION_CHOICE';
+      expeditionId: number;
+      choiceIndex: 0 | 1;
+    }
+  | {
+      type: 'EQUIP_SHIP_ITEM';
+      shipId: number;
+      itemId: import('./expansion').ExpansionItemId | null;
+    }
+  | {
+      type: 'EQUIP_ISLAND_ITEM';
+      islandId: number;
+      itemId: import('./expansion').ExpansionItemId | null;
+    }
   | { type: 'SET_PLAYER_AI_TAKEOVER'; targetFactionId: number; enabled: boolean };
 
 export interface LockstepTurnBatch {

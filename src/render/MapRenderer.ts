@@ -615,6 +615,8 @@ export class MapRenderer {
       sprite.tint = 0xd8b4fe;
     } else if (b.ownerId === FACTIONS.AI_OPPONENT_2) {
       sprite.tint = 0xfdba74;
+    } else if (b.buildingId === BUILDINGS.COASTAL_BATTERY) {
+      sprite.tint = 0xb8c7d9;
     }
     const record: RenderedEntity = {
       id: b.id,

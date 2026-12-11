@@ -265,6 +265,24 @@ export class Hud {
     }
   }
 
+  private readonly windArrowEl = document.getElementById('hud-wind-arrow');
+  private readonly windLabelEl = document.getElementById('hud-wind-label');
+  private readonly windPillEl = document.getElementById('hud-wind-pill');
+
+  setWind(wind: import('../shared/expansion').WindState, cameraRotation: CameraRotation = 45): void {
+    if (this.windArrowEl) {
+      const screenDeg = ((wind.angleDeg - cameraRotation + 45) % 360 + 360) % 360;
+      this.windArrowEl.style.transform = `rotate(${Math.round(screenDeg)}deg)`;
+    }
+    if (this.windLabelEl) {
+      const pct = Math.round(wind.strength * 100);
+      this.windLabelEl.textContent = `${wind.compassDe} · ${pct}%`;
+    }
+    if (this.windPillEl) {
+      this.windPillEl.title = `Wind Richtung ${wind.compassDe} (${wind.labelDe}, ${Math.round(wind.strength * 100)}%) — Rückenwind +20% Tempo, Gegenwind -15%`;
+    }
+  }
+
   setCamera(rotation: CameraRotation, zoom: number): void {
     if (this.cameraEl) {
       this.cameraEl.textContent = `${rotation}° · ${zoom.toFixed(2)}×`;

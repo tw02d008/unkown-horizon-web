@@ -16,6 +16,8 @@ export interface WarehouseLookup {
   canTradeOwners?: (ownerA: number, ownerB: number) => boolean;
   areAllies?: (ownerA: number, ownerB: number) => boolean;
   gameData?: GameData;
+  windAngleDeg?: number;
+  windStrength?: number;
 }
 
 export function getStopOrders(stop: TradeRouteStop): TradeRouteResourceOrder[] {
@@ -139,8 +141,9 @@ export function stepShips(
   let changed = false;
 
   for (const ship of ships.values()) {
+    if (ship.onExpedition) continue;
     if (ship.state === 'SAILING') {
-      const moveRes = ship.advanceMovement();
+      const moveRes = ship.advanceMovement(lookup.windAngleDeg, lookup.windStrength);
       if (moveRes === 'ARRIVED') {
         changed = true;
         if (ship.tradeRoute?.enabled && ship.tradeRoute.stops.length >= 2) {

@@ -83,6 +83,18 @@ import { computeRoadAction } from './RoadBitmask';
 import { buildSaveSnapshot, restoreSavedEconBuildings, restoreSavedShips } from './SaveSerializer';
 import type { MultiplayerCommand } from '../../shared/multiplayer';
 import { isHumanFaction } from '../../shared/constants';
+import {
+  ISLAND_SPEC_BY_ID,
+  windAngleToCompassDe,
+  windStrengthLabelDe,
+  type ActiveExpeditionView,
+  type ExpeditionKind,
+  type ExpansionItemId,
+  type IslandSpecializationId,
+  type OwnedItemEntry,
+  type WindState,
+} from '../../shared/expansion';
+import { ExpeditionManager } from '../economy/ExpeditionManager';
 
 export interface MutationDiff {
   addedBuildings: BuildingInstanceData[];
@@ -233,6 +245,11 @@ export class SimWorld {
   readonly resources: Record<number, number> = {};
   readonly islandFertilities = new Map<number, Set<FertilityKey>>();
   readonly islandNames = new Map<number, string>();
+  readonly islandSpecializations = new Map<number, IslandSpecializationId>();
+  readonly expeditions = new ExpeditionManager();
+  windAngleDeg = 45;
+  windStrength = 0.65;
+  private nextWindShiftTick = 45 * TICK_RATE;
 
   private readonly startGoods: Record<number, number> = {};
   private activeIslandId: number;
@@ -529,6 +546,15 @@ export class SimWorld {
       mix(Math.round(u.x * 10));
       mix(Math.round(u.y * 10));
       mix(Math.round(u.hp));
+    }
+    mix(Math.round(this.windAngleDeg));
+    mix(Math.round(this.windStrength * 100));
+    mix(this.islandSpecializations.size);
+    mix(this.expeditions.active.length);
+    for (const ex of this.expeditions.active) {
+      mix(ex.id);
+      mix(ex.shipId);
+      mix(ex.bonusGoldAccum);
     }
     return h >>> 0;
   }
@@ -1337,13 +1363,15 @@ export class SimWorld {
       return { ok: false, reason: `Zu weit von ${partnerName} entfernt — segle näher heran (≤ 14 Felder).` };
     }
 
+    const tradeRevMult = this.getTradeRevenueMultiplierForOwner(actorId);
+
     // Special case: sell ALL cargo from ship
     if (resourceId === 0 && amount < 0) {
       let totalUnits = 0;
       let totalGold = 0;
       for (const [rid, onBoard] of [...ship.cargo.entries()]) {
         if (onBoard <= 0) continue;
-        const unitPrice = this.getDirectTradeUnitPrices(rid, stance).sell;
+        const unitPrice = Math.max(1, Math.round(this.getDirectTradeUnitPrices(rid, stance).sell * tradeRevMult));
         const maxPartnerCanBuy =
           partnerKind === 'ai' && partnerWallet ? Math.floor(partnerWallet.gold / unitPrice) : onBoard;
         const qty = Math.min(onBoard, Math.max(0, maxPartnerCanBuy));
@@ -1784,6 +1812,13 @@ export class SimWorld {
         return ps.exportState();
       }),
       upkeepTickCounter: this.upkeepTickCounter,
+      wind: {
+        angleDeg: this.windAngleDeg,
+        strength: this.windStrength,
+        nextShiftTick: this.nextWindShiftTick,
+      },
+      islandSpecializations: this.islandSpecializations,
+      expeditions: this.expeditions.exportState(),
     });
   }
 
@@ -2267,7 +2302,11 @@ export class SimWorld {
         cap += 20 + getHubCumulativeExtraStorage(b.buildingId, b.level);
       }
     }
-    return Math.max(40, cap);
+    let baseCap = Math.max(40, cap);
+    let mult = 1.0;
+    if (this.islandSpecializations.get(islandId) === 'trade_hub') mult += 0.35;
+    if (this.expeditions.getIslandItem(islandId) === 'trade_charter') mult += 0.2;
+    return Math.round(baseCap * mult);
   }
 
   private syncSettlementStorageCapacities(): void {
@@ -2418,12 +2457,16 @@ export class SimWorld {
             inst.buildingId === BUILDINGS.DOCTOR ||
             inst.buildingId === BUILDINGS.BARRACKS ||
             inst.buildingId === BUILDINGS.WOODEN_TOWER ||
+            inst.buildingId === BUILDINGS.COASTAL_BATTERY ||
             inst.buildingId === BUILDINGS.BOAT_BUILDER ||
             inst.buildingId === BUILDINGS.PAVILION ||
             inst.buildingId === BUILDINGS.VILLAGE_SCHOOL ||
             inst.buildingId === BUILDINGS.TAVERN ||
             inst.buildingId === BUILDINGS.PUBLIC_BATH);
-        halfMinCost += active ? def.cost : def.costInactive;
+        const rawCost = active ? def.cost : def.costInactive;
+        const bIsland = this.getBuildingIsland(inst);
+        const itemDiscount = this.expeditions.getIslandItem(bIsland) === 'guild_tools' ? 0.8 : 1.0;
+        halfMinCost += rawCost * itemDiscount;
       }
 
       const totalDeduct = Math.round(halfMinCost * profile.upkeepMultiplier);
@@ -2636,6 +2679,21 @@ export class SimWorld {
     world.loop.setTick(snapshot.tick);
     world.loop.setPaused(snapshot.paused);
     world.loop.prng.setState(snapshot.prngState);
+    if (snapshot.wind) {
+      world.windAngleDeg = snapshot.wind.angleDeg;
+      world.windStrength = snapshot.wind.strength;
+      world.nextWindShiftTick = snapshot.wind.nextShiftTick;
+    }
+    world.islandSpecializations.clear();
+    if (snapshot.islandSpecializations) {
+      for (const [k, v] of Object.entries(snapshot.islandSpecializations)) {
+        const iid = Number.parseInt(k, 10);
+        if (Number.isFinite(iid) && v && v !== 'none' && v in ISLAND_SPEC_BY_ID) {
+          world.islandSpecializations.set(iid, v);
+        }
+      }
+    }
+    world.expeditions.importState(snapshot.expeditions);
     world.syncSettlementStorageCapacities();
     world.syncUnlockedTier();
     world.syncActiveResources();
@@ -2891,6 +2949,7 @@ export class SimWorld {
                 );
               }
             },
+            getProductionSpeedMultiplier: (eb) => this.getProductionSpeedMultiplierForBuilding(eb.instance, islandId),
           },
         )
       ) {
@@ -3066,6 +3125,24 @@ export class SimWorld {
       getWallet: (ownerId) => this.getWallet(ownerId),
     });
 
+    let windChanged = false;
+    if (tick >= this.nextWindShiftTick) {
+      const deltaAngle = Math.round((this.loop.prng.next() * 2 - 1) * 55);
+      this.windAngleDeg = (((this.windAngleDeg + deltaAngle) % 360) + 360) % 360;
+      this.windStrength = Math.round((0.4 + this.loop.prng.next() * 0.58) * 100) / 100;
+      this.nextWindShiftTick = tick + 45 * TICK_RATE;
+      windChanged = true;
+    }
+
+    const expRes = this.expeditions.step(tick, this.loop.prng, this.ships, (ownerId) => this.getWallet(ownerId));
+    const expeditionChanged = expRes.changed || (this.expeditions.active.length > 0 && tick % 16 === 0);
+    for (const notice of expRes.notices) {
+      if (notice.ownerId === this.localPlayerId) {
+        this.diplomacy.pushEvent(tick, notice.text, { kind: notice.isError ? 'warn' : 'success' });
+        this.pendingSoundCues.push({ key: 'events_new_settlement', x: 0, y: 0 });
+      }
+    }
+
     const shipChanged = stepShips(this.ships, this.grid, this.waterPathfinder, {
       getWarehouseBuilding: (id) => this.buildings.get(id),
       getWarehouseInventory: (id) => {
@@ -3080,6 +3157,8 @@ export class SimWorld {
       },
       areAllies: (ownerA, ownerB) => this.diplomacy.areAllies(ownerA, ownerB),
       gameData: this.gameData,
+      windAngleDeg: this.windAngleDeg,
+      windStrength: this.windStrength,
     });
 
     const repairChanged = this.stepRepairs(tick);
@@ -3098,6 +3177,14 @@ export class SimWorld {
           ? this.armyStance
           : (this.humanPlayers.get(ownerId)?.armyStance ?? 'defend'),
       getWallet: (ownerId) => this.getWallet(ownerId),
+      getBuildingDamageMultiplier: (b) => {
+        const isl = this.getBuildingIsland(b);
+        return this.islandSpecializations.get(isl) === 'fortress' ? 1.25 : 1.0;
+      },
+      getShipRepairMultiplier: (b) => {
+        const isl = this.getBuildingIsland(b);
+        return this.islandSpecializations.get(isl) === 'shipyard' ? 1.6 : 1.0;
+      },
       onBuildingDamaged: (b) => {
         this.tickUpdatedBuffer.push({ ...b });
       },
@@ -3176,6 +3263,8 @@ export class SimWorld {
       econChanged ||
       tierUnlocked ||
       shipChanged ||
+      windChanged ||
+      expeditionChanged ||
       neutralChanged ||
       aiChanged ||
       combatChanged ||
@@ -3201,6 +3290,8 @@ export class SimWorld {
         econChanged ||
         tierUnlocked ||
         shipChanged ||
+        windChanged ||
+        expeditionChanged ||
         neutralChanged ||
         aiChanged ||
         combatChanged ||
@@ -3230,7 +3321,7 @@ export class SimWorld {
 
   moveShip(shipId: number, targetX: number, targetY: number, actorId?: number): boolean {
     const ship = this.ships.get(shipId);
-    if (!ship) return false;
+    if (!ship || ship.onExpedition) return false;
     if (actorId !== undefined && ship.ownerId !== actorId) return false;
     const dock = this.waterPathfinder.findNearestDockTile(this.grid, targetX, targetY, 8);
     if (!dock) return false;
@@ -3242,7 +3333,7 @@ export class SimWorld {
     ship.patrolOrigin = null;
     ship.patrolTarget = null;
     if (ship.tradeRoute) ship.tradeRoute.enabled = false;
-    ship.setPath(path);
+    ship.setPath(path, this.windAngleDeg, this.windStrength);
     return true;
   }
 
@@ -3880,7 +3971,7 @@ export class SimWorld {
     ) {
       return { ok: false, reason: 'TIER_LOCKED' };
     }
-    const costs = isLineShip
+    const baseCosts = isLineShip
       ? isAiFaction(builder.ownerId)
         ? AI_SHIP_OF_THE_LINE_BUILD_COSTS
         : SHIP_OF_THE_LINE_BUILD_COSTS
@@ -3890,6 +3981,15 @@ export class SimWorld {
           : FRIGATE_BUILD_COSTS
         : SHIP_BUILD_COSTS;
     const islandId = this.getBuildingIsland(builder);
+    const isShipyardSpec = this.islandSpecializations.get(islandId) === 'shipyard';
+    const costs: Record<number, number> = {};
+    for (const [k, amt] of Object.entries(baseCosts)) {
+      const rid = Number.parseInt(k, 10);
+      costs[rid] =
+        isShipyardSpec && (rid === RES.GOLD || rid === RES.BOARDS)
+          ? Math.max(1, Math.round(amt * 0.75))
+          : amt;
+    }
     const inv = this.settlements.get(islandId);
     if (!inv || !hasResourcesForCosts(inv.toSnapshot(), costs)) {
       return { ok: false, reason: 'INSUFFICIENT_RESOURCES' };
@@ -4213,7 +4313,11 @@ export class SimWorld {
     const roadTier = buildingId === BUILDINGS.GRAVEL_PATH ? 2 : buildingId === BUILDINGS.TRAIL ? 1 : 0;
     const id = this.nextInstanceId++;
 
-    const maxHp = defaultMaxHpForBuilding(buildingId);
+    const rawMaxHp = defaultMaxHpForBuilding(buildingId);
+    const maxHp =
+      rawMaxHp > 0 && this.islandSpecializations.get(check.islandId) === 'fortress'
+        ? Math.round(rawMaxHp * 1.3)
+        : rawMaxHp;
     const buildSec =
       this.enableConstructionSites &&
       isHuman &&
@@ -4696,12 +4800,17 @@ export class SimWorld {
 
   private buildCombinedUnitSnapshot(): Float32Array {
     const collectors = this.collectors.buildUnitSnapshot();
-    const extraCount = this.ships.size + this.groundUnits.size;
+    let visibleShipCount = 0;
+    for (const ship of this.ships.values()) {
+      if (!ship.onExpedition) visibleShipCount++;
+    }
+    const extraCount = visibleShipCount + this.groundUnits.size;
     if (extraCount === 0) return collectors;
     const out = new Float32Array(collectors.length + extraCount * UNIT_STRIDE);
     out.set(collectors, 0);
     let offset = collectors.length;
     for (const ship of this.ships.values()) {
+      if (ship.onExpedition) continue;
       ship.writeToBuffer(out, offset);
       offset += UNIT_STRIDE;
     }
@@ -5348,11 +5457,229 @@ export class SimWorld {
           ? { ok: true, diff: emptyDiff(), notice: `🏛 Kontor umbenannt in „${res.name}“` }
           : { ok: false, diff: emptyDiff(), notice: res.reason, isError: true };
       }
+      case 'SET_ISLAND_SPECIALIZATION': {
+        const res = this.setIslandSpecialization(cmd.islandId, cmd.specialization, actorId);
+        return res.ok
+          ? { ok: true, diff: emptyDiff(), notice: res.message }
+          : { ok: false, diff: emptyDiff(), notice: res.reason, isError: true };
+      }
+      case 'START_EXPEDITION': {
+        const res = this.startExpedition(cmd.shipId, cmd.kind, actorId);
+        return res.ok
+          ? { ok: true, diff: emptyDiff(), notice: res.message }
+          : { ok: false, diff: emptyDiff(), notice: res.reason, isError: true };
+      }
+      case 'RESOLVE_EXPEDITION_CHOICE': {
+        const res = this.resolveExpeditionChoice(cmd.expeditionId, cmd.choiceIndex, actorId);
+        return res.ok
+          ? { ok: true, diff: emptyDiff(), notice: res.message }
+          : { ok: false, diff: emptyDiff(), notice: res.reason, isError: true };
+      }
+      case 'EQUIP_SHIP_ITEM': {
+        const res = this.equipShipItem(cmd.shipId, cmd.itemId, actorId);
+        return res.ok
+          ? { ok: true, diff: emptyDiff(), notice: res.message }
+          : { ok: false, diff: emptyDiff(), notice: res.reason, isError: true };
+      }
+      case 'EQUIP_ISLAND_ITEM': {
+        const res = this.equipIslandItem(cmd.islandId, cmd.itemId, actorId);
+        return res.ok
+          ? { ok: true, diff: emptyDiff(), notice: res.message }
+          : { ok: false, diff: emptyDiff(), notice: res.reason, isError: true };
+      }
       case 'SET_PLAYER_AI_TAKEOVER': {
         const changed = this.setPlayerAiTakeover(cmd.targetFactionId, cmd.enabled);
         return { ok: changed, diff: emptyDiff() };
       }
     }
+  }
+
+  getWindState(): WindState {
+    return {
+      angleDeg: this.windAngleDeg,
+      strength: this.windStrength,
+      compassDe: windAngleToCompassDe(this.windAngleDeg),
+      labelDe: windStrengthLabelDe(this.windStrength),
+    };
+  }
+
+  getIslandSpecializationsSnapshot(): Record<number, IslandSpecializationId> {
+    const out: Record<number, IslandSpecializationId> = {};
+    for (const [islandId, spec] of this.islandSpecializations) {
+      if (spec !== 'none') out[islandId] = spec;
+    }
+    return out;
+  }
+
+  getIslandItemsSnapshot(): Record<number, ExpansionItemId> {
+    return this.expeditions.getIslandItemsSnapshot();
+  }
+
+  getExpeditionViews(ownerId: number = this.localPlayerId): ActiveExpeditionView[] {
+    return this.expeditions.getViewsForOwner(ownerId, this.loop.getTick());
+  }
+
+  getOwnedItems(ownerId: number = this.localPlayerId): OwnedItemEntry[] {
+    return this.expeditions.getOwnedItems(ownerId);
+  }
+
+  getProductionSpeedMultiplierForBuilding(inst: BuildingInstanceData, islandId: number): number {
+    let mult = 1.0;
+    const spec = this.islandSpecializations.get(islandId);
+    const item = this.expeditions.getIslandItem(islandId);
+    const bid = inst.buildingId;
+    const isFoodOrFarm =
+      bid === BUILDINGS.FARM ||
+      bid === BUILDINGS.FISHER ||
+      bid === BUILDINGS.HUNTER ||
+      bid === BUILDINGS.BAKERY ||
+      bid === BUILDINGS.WINDMILL ||
+      bid === BUILDINGS.BUTCHERY ||
+      bid === BUILDINGS.POTATO_FIELD ||
+      bid === BUILDINGS.CORN_FIELD ||
+      bid === BUILDINGS.PASTURE ||
+      bid === BUILDINGS.CATTLE_RUN ||
+      bid === BUILDINGS.PIGSTY;
+    if (spec === 'granary' && isFoodOrFarm) {
+      mult += 0.25;
+    }
+    if (item === 'master_baker') {
+      mult += 0.25;
+    }
+    if (item === 'fertile_compost' && (isFoodOrFarm || bid === BUILDINGS.LUMBERJACK)) {
+      mult += 0.25;
+    }
+    return mult;
+  }
+
+  getTradeRevenueMultiplierForOwner(ownerId: number): number {
+    let mult = 1.0;
+    for (const [islandId, islOwner] of this.settlementOwners) {
+      if (islOwner !== ownerId) continue;
+      if (this.islandSpecializations.get(islandId) === 'trade_hub') {
+        mult = Math.max(mult, 1.25);
+      }
+      if (this.expeditions.getIslandItem(islandId) === 'trade_charter') {
+        mult += 0.2;
+        break;
+      }
+    }
+    return Math.min(1.5, mult);
+  }
+
+  setIslandSpecialization(
+    islandId: number,
+    specialization: IslandSpecializationId,
+    actorId: number = this.localPlayerId,
+  ): { ok: true; message: string } | { ok: false; reason: string } {
+    if (this.settlementOwners.get(islandId) !== actorId) {
+      return { ok: false, reason: 'Du kannst nur eigene Inseln spezialisieren.' };
+    }
+    const specDef = ISLAND_SPEC_BY_ID[specialization];
+    if (!specDef) return { ok: false, reason: 'Unbekannte Spezialisierung.' };
+    const current = this.islandSpecializations.get(islandId) ?? 'none';
+    if (current === specialization) {
+      return { ok: false, reason: `Diese Insel ist bereits als „${specDef.nameDe}“ ausgerichtet.` };
+    }
+    const wallet = this.getWallet(actorId);
+    if (!wallet || wallet.gold < specDef.costGold) {
+      return { ok: false, reason: `Nicht genug Gold (${specDef.costGold} G benötigt).` };
+    }
+    wallet.gold -= specDef.costGold;
+    if (specialization === 'none') this.islandSpecializations.delete(islandId);
+    else this.islandSpecializations.set(islandId, specialization);
+
+    this.syncSettlementStorageCapacities();
+    this.syncActiveResources();
+    this.refreshEconomyStats();
+    if (actorId === this.localPlayerId) {
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `${specDef.icon} Insel #${islandId} spezialisiert: ${specDef.nameDe} (${specDef.shortEffectDe})`,
+        { kind: 'success' },
+      );
+      this.pendingSoundCues.push({ key: 'events_new_settlement', x: 0, y: 0 });
+    }
+    return { ok: true, message: `${specDef.icon} Insel-Spezialisierung „${specDef.nameDe}“ aktiviert!` };
+  }
+
+  startExpedition(
+    shipId: number,
+    kind: ExpeditionKind,
+    actorId: number = this.localPlayerId,
+  ): { ok: true; message: string } | { ok: false; reason: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship) return { ok: false, reason: 'Schiff nicht gefunden.' };
+    const wallet = this.getWallet(actorId);
+    if (!wallet) return { ok: false, reason: 'Kasse nicht gefunden.' };
+    const res = this.expeditions.startExpedition(
+      actorId,
+      ship,
+      kind,
+      this.loop.getTick(),
+      wallet,
+      this.loop.prng,
+    );
+    if (!res.ok) return res;
+    this.syncActiveResources();
+    this.refreshEconomyStats();
+    if (actorId === this.localPlayerId) {
+      this.diplomacy.pushEvent(
+        this.loop.getTick(),
+        `🧭 ${ship.name} ist zur Übersee-Expedition ausgelaufen!`,
+        { kind: 'info', x: ship.x, y: ship.y },
+      );
+      this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+    }
+    return { ok: true, message: `🧭 ${ship.name} segelt in die Ferne!` };
+  }
+
+  resolveExpeditionChoice(
+    expeditionId: number,
+    choiceIndex: 0 | 1,
+    actorId: number = this.localPlayerId,
+  ): { ok: true; message: string } | { ok: false; reason: string } {
+    const res = this.expeditions.resolveChoice(actorId, expeditionId, choiceIndex, this.loop.prng);
+    if (!res.ok) return res;
+    if (actorId === this.localPlayerId) {
+      this.diplomacy.pushEvent(this.loop.getTick(), res.message, { kind: 'info' });
+    }
+    return res;
+  }
+
+  equipShipItem(
+    shipId: number,
+    itemId: ExpansionItemId | null,
+    actorId: number = this.localPlayerId,
+  ): { ok: true; message: string } | { ok: false; reason: string } {
+    const ship = this.ships.get(shipId);
+    if (!ship) return { ok: false, reason: 'Schiff nicht gefunden.' };
+    const res = this.expeditions.equipShipItem(actorId, ship, itemId);
+    if (!res.ok) return res;
+    if (actorId === this.localPlayerId) {
+      this.pendingSoundCues.push({ key: 'events_click', x: ship.x, y: ship.y });
+    }
+    return res;
+  }
+
+  equipIslandItem(
+    islandId: number,
+    itemId: ExpansionItemId | null,
+    actorId: number = this.localPlayerId,
+  ): { ok: true; message: string } | { ok: false; reason: string } {
+    const res = this.expeditions.equipIslandItem(
+      actorId,
+      islandId,
+      this.settlementOwners.get(islandId),
+      itemId,
+    );
+    if (!res.ok) return res;
+    this.syncSettlementStorageCapacities();
+    this.refreshEconomyStats();
+    if (actorId === this.localPlayerId) {
+      this.pendingSoundCues.push({ key: 'events_click', x: 0, y: 0 });
+    }
+    return res;
   }
 
   private updateNeighborRoads(cx: number, cy: number, skipId: number, diff: MutationDiff): void {

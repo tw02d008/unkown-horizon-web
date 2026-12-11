@@ -163,6 +163,7 @@ export const BUILDINGS = {
   SALINE: 86,
   PUBLIC_BATH: 87,
   MONUMENT: 88,
+  COASTAL_BATTERY: 89,
 } as const;
 
 export const RES = {

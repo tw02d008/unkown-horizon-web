@@ -64,9 +64,11 @@ import { ViewSync } from './render/ViewSync';
 import { WorldMirror } from './render/WorldMirror';
 import { createRenderLayers } from './render/layers/Layers';
 import { AtmosphereLayer, type WeatherMoodMode } from './render/layers/AtmosphereLayer';
+import { LivingWorldLayer } from './render/layers/LivingWorldLayer';
 import { WaterLayer } from './render/layers/WaterLayer';
 import { AdvisorBanner } from './ui/AdvisorBanner';
 import { BuildMenu, isPlayerBuildableId, type ActiveTool } from './ui/BuildMenu';
+import { ControlGroupBar, ControlGroupManager, type ControlGroupSlot } from './ui/ControlGroups';
 import { DiplomacyPanel } from './ui/DiplomacyPanel';
 import { EventLogPanel } from './ui/EventLogPanel';
 import { HelpOverlay } from './ui/HelpOverlay';
@@ -87,6 +89,13 @@ import {
 import { ScenarioPanel } from './ui/ScenarioPanel';
 import { ShipPanel } from './ui/ShipPanel';
 import type { FertilityKey } from './shared/progression';
+import type {
+  ActiveExpeditionView,
+  ExpansionItemId,
+  IslandSpecializationId,
+  OwnedItemEntry,
+  WindState,
+} from './shared/expansion';
 import { pickDefaultMapEntry, RANDOM_MAP_ID, sortMapsForMenu, StartOverlay } from './ui/StartOverlay';
 import { StatsPanel, type IslandInspectorData } from './ui/StatsPanel';
 import { VictoryOverlay } from './ui/VictoryOverlay';
@@ -265,6 +274,9 @@ async function bootstrap(): Promise<void> {
   const statusBadgeOverlay = new StatusBadgeOverlay(layers.overlay);
   const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
+  const livingWorld = new LivingWorldLayer(layers.decal, layers.overlay, layers.particle);
+  const controlGroups = new ControlGroupManager();
+  const controlGroupBar = new ControlGroupBar();
   const blueprintOverlay = new BlueprintOverlay(layers.overlay);
   blueprintOverlay.setGameData(rawGameData);
   const buildPreview = new BuildPreview(layers.overlay, assets, rawGameData);
@@ -403,6 +415,24 @@ async function bootstrap(): Promise<void> {
         return { type: 'RENAME_ISLAND', islandId: msg.islandId, name: msg.name };
       case 'RENAME_WAREHOUSE':
         return { type: 'RENAME_WAREHOUSE', warehouseId: msg.warehouseId, name: msg.name };
+      case 'SET_ISLAND_SPECIALIZATION':
+        return {
+          type: 'SET_ISLAND_SPECIALIZATION',
+          islandId: msg.islandId,
+          specialization: msg.specialization,
+        };
+      case 'START_EXPEDITION':
+        return { type: 'START_EXPEDITION', shipId: msg.shipId, kind: msg.kind };
+      case 'RESOLVE_EXPEDITION_CHOICE':
+        return {
+          type: 'RESOLVE_EXPEDITION_CHOICE',
+          expeditionId: msg.expeditionId,
+          choiceIndex: msg.choiceIndex,
+        };
+      case 'EQUIP_SHIP_ITEM':
+        return { type: 'EQUIP_SHIP_ITEM', shipId: msg.shipId, itemId: msg.itemId };
+      case 'EQUIP_ISLAND_ITEM':
+        return { type: 'EQUIP_ISLAND_ITEM', islandId: msg.islandId, itemId: msg.itemId };
       default:
         return null;
     }
@@ -498,6 +528,13 @@ async function bootstrap(): Promise<void> {
   };
   let currentIslandFertilities: Record<number, string[]> = {};
   let currentIslandNames: Record<number, string> = {};
+  let currentIslandSpecializations: Record<number, IslandSpecializationId> = {};
+  let currentIslandItems: Record<number, ExpansionItemId> = {};
+  let currentWind: WindState = { angleDeg: 45, strength: 0.65, compassDe: 'SO', labelDe: 'Frische Brise' };
+  let currentExpeditions: ActiveExpeditionView[] = [];
+  let currentOwnedItems: OwnedItemEntry[] = [];
+  let activeControlGroupSlot: ControlGroupSlot | null = null;
+  let currentSpeedMultiplier = 1;
   let lastAutoSaveTick = 0;
   let nextSaveReqId = 1;
   const pendingSaveModes = new Map<number, { kind: 'idb' | 'download' | 'named' | 'auto'; name?: string }>();
@@ -765,6 +802,7 @@ async function bootstrap(): Promise<void> {
     if (speed <= 0) {
       worker.postMessage({ type: 'PAUSE', paused: true } satisfies MainToSimMessage);
     } else {
+      currentSpeedMultiplier = speed;
       worker.postMessage({ type: 'PAUSE', paused: false } satisfies MainToSimMessage);
       worker.postMessage({ type: 'SET_SPEED', multiplier: speed } satisfies MainToSimMessage);
       viewSync.setSpeedMultiplier(speed);
@@ -953,6 +991,8 @@ async function bootstrap(): Promise<void> {
       centerX: Math.round((island.minX + island.maxX) / 2),
       centerY: Math.round((island.minY + island.maxY) / 2),
       isPreview,
+      specialization: currentIslandSpecializations[islandId] ?? 'none',
+      equippedIslandItem: currentIslandItems[islandId] ?? null,
     };
   };
 
@@ -1938,6 +1978,7 @@ async function bootstrap(): Promise<void> {
     onQualityChange: (quality) => {
       waterLayer.setQuality(quality);
       atmosphereLayer.setQuality(quality);
+      livingWorld.setQuality(quality);
     },
     onToggleAudio: () => audio.toggleMuted(),
     onSaveIndexedDb: () => {
@@ -2368,9 +2409,219 @@ async function bootstrap(): Promise<void> {
         audio.playUiSfx('click');
         worker.postMessage({ type: 'RENAME_WAREHOUSE', warehouseId, name } satisfies MainToSimMessage);
       },
+      onSetIslandSpecialization: (islandId, specialization) => {
+        audio.unlock();
+        audio.playUiSfx('build');
+        worker.postMessage({
+          type: 'SET_ISLAND_SPECIALIZATION',
+          islandId,
+          specialization,
+        } satisfies MainToSimMessage);
+      },
+      onEquipIslandItem: (islandId, itemId) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'EQUIP_ISLAND_ITEM', islandId, itemId } satisfies MainToSimMessage);
+      },
+      onStartExpedition: (shipId, kind) => {
+        audio.unlock();
+        audio.playUiSfx('build');
+        worker.postMessage({ type: 'START_EXPEDITION', shipId, kind } satisfies MainToSimMessage);
+      },
+      onResolveExpeditionChoice: (expeditionId, choiceIndex) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        worker.postMessage({
+          type: 'RESOLVE_EXPEDITION_CHOICE',
+          expeditionId,
+          choiceIndex,
+        } satisfies MainToSimMessage);
+      },
+      onEquipShipItem: (shipId, itemId) => {
+        audio.unlock();
+        audio.playUiSfx('click');
+        worker.postMessage({ type: 'EQUIP_SHIP_ITEM', shipId, itemId } satisfies MainToSimMessage);
+      },
     },
     rawGameData,
   );
+
+  const assignControlGroup = (slot: ControlGroupSlot): void => {
+    audio.unlock();
+    audio.playUiSfx('click');
+    if (selectedShipInspectorId !== null) {
+      const ship = currentShips.find((s) => s.id === selectedShipInspectorId && s.ownerId === localPlayerId);
+      if (ship) {
+        controlGroups.assign(slot, { kind: 'ship', shipId: ship.id, label: ship.name });
+        activeControlGroupSlot = slot;
+        controlGroupBar.render(controlGroups, activeControlGroupSlot);
+        resourceBar.showMessage(`Kontrollgruppe ${slot} → ⛵ ${ship.name}`);
+        return;
+      }
+    }
+    if (selectedGroundUnitId !== null) {
+      const unit = currentGroundUnits.find((u) => u.id === selectedGroundUnitId && u.ownerId === localPlayerId);
+      if (unit) {
+        controlGroups.assign(slot, { kind: 'groundUnit', unitId: unit.id, label: unit.name });
+        activeControlGroupSlot = slot;
+        controlGroupBar.render(controlGroups, activeControlGroupSlot);
+        resourceBar.showMessage(`Kontrollgruppe ${slot} → ⚔ ${unit.name}`);
+        return;
+      }
+    }
+    if (inspectedBuildingId !== null && worldMirror) {
+      const inst = worldMirror.buildings.get(inspectedBuildingId);
+      if (inst) {
+        const label = getGermanBuildingName(inst.buildingId, rawGameData, inst.level);
+        controlGroups.assign(slot, { kind: 'building', buildingId: inst.id, label });
+        activeControlGroupSlot = slot;
+        controlGroupBar.render(controlGroups, activeControlGroupSlot);
+        resourceBar.showMessage(`Kontrollgruppe ${slot} → 🏛 ${label}`);
+        return;
+      }
+    }
+    // Fallback: bookmark current camera / island view
+    camera.getCenterGrid(camCenterGrid);
+    const gx = Math.round(camCenterGrid.x);
+    const gy = Math.round(camCenterGrid.y);
+    const islId = worldMirror ? worldMirror.grid.getIslandId(gx, gy) : -1;
+    const label = islId >= 0 ? (currentIslandNames[islId] ?? `Insel #${islId + 1}`) : `See (${gx},${gy})`;
+    controlGroups.assign(slot, { kind: 'camera', x: gx, y: gy, label });
+    activeControlGroupSlot = slot;
+    controlGroupBar.render(controlGroups, activeControlGroupSlot);
+    resourceBar.showMessage(`Kontrollgruppe ${slot} → 📍 ${label}`);
+  };
+
+  const recallControlGroup = (slot: ControlGroupSlot, forceCenter = false): void => {
+    const target = controlGroups.get(slot);
+    if (!target) {
+      resourceBar.showMessage(`Gruppe ${slot} ist leer — mit Strg+${slot} zuweisen.`);
+      return;
+    }
+    audio.unlock();
+    audio.playUiSfx('click');
+    const shouldCenter = forceCenter || controlGroups.recordRecall(slot, performance.now());
+    activeControlGroupSlot = slot;
+    controlGroupBar.render(controlGroups, activeControlGroupSlot);
+
+    if (target.kind === 'ship') {
+      const ship = currentShips.find((s) => s.id === target.shipId);
+      if (!ship) {
+        controlGroups.clear(slot);
+        controlGroupBar.render(controlGroups, null);
+        return;
+      }
+      inspectedBuildingId = null;
+      inspectedIslandId = null;
+      selectedGroundUnitId = null;
+      armyCommandMode = false;
+      selectedShipInspectorId = ship.id;
+      shipPanel.setSelectedShipId(ship.id);
+      refreshUnitInspector();
+      if (shouldCenter) camera.centerOnGrid(ship.x, ship.y);
+      return;
+    }
+
+    if (target.kind === 'groundUnit') {
+      const unit = currentGroundUnits.find((u) => u.id === target.unitId);
+      if (!unit) {
+        controlGroups.clear(slot);
+        controlGroupBar.render(controlGroups, null);
+        return;
+      }
+      inspectedBuildingId = null;
+      inspectedIslandId = null;
+      selectedShipInspectorId = null;
+      armyCommandMode = false;
+      selectedGroundUnitId = unit.id;
+      refreshUnitInspector();
+      if (shouldCenter) camera.centerOnGrid(unit.x, unit.y);
+      return;
+    }
+
+    if (target.kind === 'building' && worldMirror) {
+      const inst = worldMirror.buildings.get(target.buildingId);
+      if (!inst) {
+        controlGroups.clear(slot);
+        controlGroupBar.render(controlGroups, null);
+        return;
+      }
+      selectedShipInspectorId = null;
+      selectedGroundUnitId = null;
+      inspectedIslandId = null;
+      inspectedBuildingId = inst.id;
+      worker.postMessage({ type: 'INSPECT_BUILDING', buildingInstanceId: inst.id } satisfies MainToSimMessage);
+      if (shouldCenter) camera.centerOnGrid(inst.x + inst.sizeX * 0.5, inst.y + inst.sizeY * 0.5);
+      return;
+    }
+
+    if (target.kind === 'camera') {
+      camera.centerOnGrid(target.x, target.y);
+    }
+  };
+
+  controlGroupBar.bind({
+    onRecall: (slot, forceCenter) => recallControlGroup(slot, forceCenter),
+    onAssign: (slot) => assignControlGroup(slot),
+    onClear: (slot) => {
+      if (controlGroups.clear(slot)) {
+        if (activeControlGroupSlot === slot) activeControlGroupSlot = null;
+        controlGroupBar.render(controlGroups, activeControlGroupSlot);
+        resourceBar.showMessage(`Kontrollgruppe ${slot} geleert.`);
+      }
+    },
+  });
+  controlGroupBar.render(controlGroups, null);
+
+  // Register lightweight PWA Service Worker & handle beforeinstallprompt
+  interface BeforeInstallPromptEvent extends Event {
+    prompt(): Promise<void>;
+    readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  }
+  let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+  const btnPwaInstall = document.getElementById('btn-pwa-install') as HTMLButtonElement | null;
+  const pwaInstallHint = document.getElementById('pwa-install-hint');
+  const isStandalonePwa =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as unknown as { standalone?: boolean }).standalone === true;
+
+  if (btnPwaInstall) {
+    if (isStandalonePwa) {
+      btnPwaInstall.textContent = '✓ Als App installiert';
+      btnPwaInstall.disabled = true;
+    }
+    btnPwaInstall.onclick = async () => {
+      if (deferredInstallPrompt) {
+        await deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+        if (choice.outcome === 'accepted') {
+          btnPwaInstall.textContent = '✓ Installiert';
+          btnPwaInstall.disabled = true;
+          resourceBar.showMessage('📲 Unknown Horizons Web wurde als App installiert!');
+        }
+      } else {
+        resourceBar.showMessage(
+          '📲 Tipp: Browser-Menü → „App installieren“ oder auf iPad/iPhone: Safari → Teilen → „Zum Home-Bildschirm“.',
+        );
+      }
+    };
+  }
+  window.addEventListener('beforeinstallprompt', (ev) => {
+    ev.preventDefault();
+    deferredInstallPrompt = ev as BeforeInstallPromptEvent;
+    if (btnPwaInstall) {
+      btnPwaInstall.disabled = false;
+      btnPwaInstall.classList.add('active');
+      btnPwaInstall.textContent = '📲 Jetzt als App installieren';
+    }
+    if (pwaInstallHint) {
+      pwaInstallHint.textContent = 'Dein Browser unterstützt die direkte 1-Klick-Installation als eigenständige App!';
+    }
+  });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    void navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
   resourceBar.bindFireFocus((x, y) => {
     camera.centerOnGrid(x, y);
     audio.playUiSfx('click');
@@ -2495,6 +2746,8 @@ async function bootstrap(): Promise<void> {
     blueprintOverlay.setRotation(rotation);
     if (currentMap) atmosphereLayer.setMapBounds(currentMap, rotation);
     atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, rotation);
+    livingWorld.setRotation(rotation);
+    hud.setWind(currentWind, rotation);
     hud.setCamera(rotation, camera.getZoom());
     buildPreview.showRoadPath(lastPathResult, rotation);
     refreshHoverPreview();
@@ -3111,6 +3364,14 @@ async function bootstrap(): Promise<void> {
           return;
         }
       }
+      if (hoverGrid && worldMirror) {
+        const hoverBid = worldMirror.grid.getBuildingIdAt(Math.round(hoverGrid.x), Math.round(hoverGrid.y));
+        const hoverInst = hoverBid > 0 ? worldMirror.buildings.get(hoverBid) : undefined;
+        if (hoverInst && isPlayerBuildableId(hoverInst.buildingId)) {
+          copyBuildingToTool(hoverInst.buildingId, hoverInst.rotation);
+          return;
+        }
+      }
       const cur = buildMenu.getActiveTool();
       setTool(cur.kind === 'eyedropper' ? { kind: 'none' } : { kind: 'eyedropper' });
     } else if (e.code === 'KeyR' && !e.repeat) {
@@ -3139,16 +3400,30 @@ async function bootstrap(): Promise<void> {
     } else if (e.code === 'Space' && !e.repeat) {
       e.preventDefault();
       isPausedState = !isPausedState;
-      applySpeed(isPausedState ? 0 : 1);
-    } else if (e.code === 'Digit1' && !e.repeat) {
+      applySpeed(isPausedState ? 0 : currentSpeedMultiplier);
+    } else if ((e.code === 'Equal' || e.code === 'NumpadAdd' || e.key === '+') && !e.repeat) {
       isPausedState = false;
-      applySpeed(1);
-    } else if (e.code === 'Digit2' && !e.repeat) {
+      const next = currentSpeedMultiplier < 2 ? 2 : 4;
+      applySpeed(next);
+    } else if ((e.code === 'Minus' || e.code === 'NumpadSubtract' || e.key === '-') && !e.repeat) {
       isPausedState = false;
-      applySpeed(2);
-    } else if (e.code === 'Digit3' && !e.repeat) {
-      isPausedState = false;
-      applySpeed(4);
+      const next = currentSpeedMultiplier > 2 ? 2 : 1;
+      applySpeed(next);
+    } else if (
+      (e.code === 'Digit1' ||
+        e.code === 'Digit2' ||
+        e.code === 'Digit3' ||
+        e.code === 'Digit4' ||
+        e.code === 'Digit5') &&
+      !e.repeat
+    ) {
+      const slot = Number.parseInt(e.code.slice(5), 10) as ControlGroupSlot;
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        e.preventDefault();
+        assignControlGroup(slot);
+      } else {
+        recallControlGroup(slot, false);
+      }
     }
   });
 
@@ -3185,10 +3460,27 @@ async function bootstrap(): Promise<void> {
       if (msg.islandFertilities) currentIslandFertilities = msg.islandFertilities;
       if (msg.islandNames) currentIslandNames = msg.islandNames;
       else currentIslandNames = {};
+      currentIslandSpecializations = msg.islandSpecializations ?? {};
+      currentIslandItems = msg.islandItems ?? {};
+      currentExpeditions = msg.expeditions ?? [];
+      currentOwnedItems = msg.ownedItems ?? [];
+      if (msg.wind) {
+        currentWind = msg.wind;
+        hud.setWind(currentWind, camera.getRotation());
+        livingWorld.setWind(currentWind.angleDeg, currentWind.strength);
+      }
+      statsPanel.setExpansionState(currentExpeditions, currentOwnedItems);
+      controlGroups.clearAll();
+      activeControlGroupSlot = null;
+      controlGroupBar.render(controlGroups, null);
       if (currentMap && worldMirror) {
         worldMirror.applyReady(msg.buildings, msg.resources, msg.ships, msg.islandFertilities);
         mapRenderer.setMap(currentMap, msg.buildings, camera.getRotation());
         mapRenderer.setFogGrid(clientFog);
+        livingWorld.clear();
+        livingWorld.setFogGrid(clientFog);
+        livingWorld.setRotation(camera.getRotation());
+        livingWorld.syncTownRoads(worldMirror.buildings);
         territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
         blueprintOverlay.setRotation(camera.getRotation());
         clearBlueprints();
@@ -3335,8 +3627,34 @@ async function bootstrap(): Promise<void> {
               severity: 'good',
             });
           }
+          // Launch celebratory settlement fireworks on tier unlock!
+          const wh = currentWarehouses.find((w) => w.ownerId === localPlayerId);
+          if (wh) {
+            livingWorld.triggerFireworks(wh.x, wh.y, 4);
+          }
         }
       }
+      if (msg.islandSpecializations) currentIslandSpecializations = msg.islandSpecializations;
+      if (msg.islandItems) currentIslandItems = msg.islandItems;
+      if (msg.expeditions) currentExpeditions = msg.expeditions;
+      if (msg.ownedItems) currentOwnedItems = msg.ownedItems;
+      if (msg.wind) {
+        currentWind = msg.wind;
+        hud.setWind(currentWind, camera.getRotation());
+        livingWorld.setWind(currentWind.angleDeg, currentWind.strength);
+      }
+      statsPanel.setExpansionState(currentExpeditions, currentOwnedItems);
+
+      // Trigger fireworks when a Cathedral Monument completes an upgrade phase
+      for (const ub of msg.updatedBuildings) {
+        if (ub.ownerId === localPlayerId && ub.buildingId === BUILDINGS.MONUMENT && !ub.underConstruction && ub.level >= 1) {
+          const prev = worldMirror?.buildings.get(ub.id);
+          if (prev && (prev.underConstruction || prev.level < ub.level)) {
+            livingWorld.triggerFireworks(ub.x + ub.sizeX * 0.5, ub.y + ub.sizeY * 0.5, 5);
+          }
+        }
+      }
+
       if (worldMirror) {
         worldMirror.applyDiff(
           msg.resources,
@@ -3349,6 +3667,15 @@ async function bootstrap(): Promise<void> {
         buildingCount = worldMirror.buildings.size;
         if (msg.claimedTiles.length > 0 || msg.removedBuildingIds.length > 0) {
           territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
+        }
+        if (msg.addedBuildings.length > 0 || msg.removedBuildingIds.length > 0) {
+          livingWorld.syncTownRoads(worldMirror.buildings);
+        }
+        const shipIds = new Set(currentShips.map((s) => s.id));
+        const unitIds = new Set(currentGroundUnits.map((u) => u.id));
+        const bIds = new Set(worldMirror.buildings.keys());
+        if (controlGroups.prune(shipIds, unitIds, bIds)) {
+          controlGroupBar.render(controlGroups, activeControlGroupSlot);
         }
       }
       mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
@@ -3396,7 +3723,13 @@ async function bootstrap(): Promise<void> {
       );
       activeScenarioId = msg.scenarioProgress.scenarioId;
       if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
-      audio.setMusicMood(msg.projectiles.length > 0 || msg.activeFires.length > 0 ? 'combat' : 'calm');
+      audio.setMusicMood(
+        msg.projectiles.length > 0 || msg.activeFires.length > 0
+          ? 'combat'
+          : msg.inhabitants >= 18
+            ? 'city'
+            : 'calm',
+      );
 
       if (msg.soundCues && msg.soundCues.length > 0) {
         camera.getCenterGrid(camCenterGrid);
@@ -3553,6 +3886,7 @@ async function bootstrap(): Promise<void> {
       elapsedMs,
       visibleGroundUnits,
     );
+    livingWorld.update(elapsedMs, visibleShips, camera.getRotation());
 
     camera.getCenterGrid(camCenterGrid);
     minimap.updateCameraCenter(camCenterGrid.x, camCenterGrid.y);
@@ -3561,6 +3895,7 @@ async function bootstrap(): Promise<void> {
     if (Math.abs(zoom - lastZoomShown) > 0.005) {
       lastZoomShown = zoom;
       hud.setCamera(camera.getRotation(), zoom);
+      audio.setCameraZoom(zoom);
     }
   });
 }

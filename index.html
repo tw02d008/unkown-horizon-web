@@ -2947,6 +2947,81 @@
         opacity: 0.65;
         border-color: rgba(248, 113, 113, 0.5);
       }
+      #hud-wind-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        background: rgba(15, 29, 46, 0.92);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 12px;
+        color: #bae6fd;
+        cursor: default;
+        white-space: nowrap;
+      }
+      #hud-wind-arrow {
+        display: inline-block;
+        font-size: 13px;
+        color: #f4d35e;
+        transition: transform 0.6s ease;
+        line-height: 1;
+      }
+      #control-groups-bar {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        flex-wrap: wrap;
+        pointer-events: auto;
+      }
+      .ctrl-group-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        background: rgba(13, 27, 42, 0.9);
+        color: #e2e8f0;
+        border: 1px solid rgba(244, 211, 94, 0.42);
+        border-radius: 6px;
+        padding: 3px 8px;
+        font-size: 11px;
+        cursor: pointer;
+        backdrop-filter: blur(5px);
+        transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+      }
+      .ctrl-group-chip.empty {
+        opacity: 0.56;
+        border-color: rgba(224, 225, 221, 0.18);
+      }
+      .ctrl-group-chip:hover {
+        opacity: 1;
+        background: rgba(30, 52, 80, 0.95);
+        border-color: #f4d35e;
+      }
+      .ctrl-group-chip.active {
+        opacity: 1;
+        background: rgba(44, 75, 110, 0.96);
+        border-color: #f4d35e;
+        box-shadow: 0 0 0 1px rgba(244, 211, 94, 0.45);
+      }
+      .cg-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 15px;
+        height: 15px;
+        border-radius: 3px;
+        background: rgba(244, 211, 94, 0.2);
+        color: #f4d35e;
+        font-weight: 700;
+        font-size: 10px;
+      }
+      .cg-lbl {
+        max-width: 96px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
     </style>
   </head>
   <body>
@@ -3014,15 +3089,19 @@
         <button id="btn-weather" type="button" title="Wetter &amp; Tageszeit wechseln (Auto, Tag, Abend, Nacht, Regen, Sturm)">🌤 Auto</button>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="speed-0" data-speed="0" type="button" title="Pause (Space)">⏸</button>
-        <button id="speed-1" data-speed="1" type="button" class="active" title="Normal (1)">1×</button>
-        <button id="speed-2" data-speed="2" type="button" title="Schnell (2)">2×</button>
-        <button id="speed-4" data-speed="4" type="button" title="Sehr schnell (3)">4×</button>
+        <button id="speed-1" data-speed="1" type="button" class="active" title="Normal (−/+)">1×</button>
+        <button id="speed-2" data-speed="2" type="button" title="Schnell (+)">2×</button>
+        <button id="speed-4" data-speed="4" type="button" title="Sehr schnell (+)">4×</button>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="btn-rotate-left" type="button" title="Kamera links drehen (Q)">⟲</button>
         <button id="btn-rotate-right" type="button" title="Kamera rechts drehen (E)">⟳</button>
         <button id="btn-zoom-out" type="button" title="Herauszoomen">−</button>
         <button id="btn-zoom-in" type="button" title="Heranzoomen">+</button>
         <span id="hud-camera">45° · 1.00×</span>
+        <span id="hud-wind-pill" title="Windrichtung &amp; Stärke: Rückenwind beschleunigt Schiffe (+20%), Gegenwind bremst (-15%)">
+          <span id="hud-wind-arrow">➤</span>
+          <span id="hud-wind-label">NO · Brise</span>
+        </span>
         <span class="hud-divider" aria-hidden="true"></span>
         <button id="btn-help" type="button" title="Online-Hilfe &amp; Spielhandbuch (F1)">❓ Hilfe</button>
         <button id="btn-main-menu" type="button" title="Spiel-, Speicher- &amp; Einstellungsmenü (Esc)">☰ Menü</button>
@@ -3252,8 +3331,9 @@
     <div id="bottom-dock">
       <div id="context-tooltip"></div>
       <div id="touch-action-bar"></div>
+      <div id="control-groups-bar" aria-label="Kontrollgruppen 1 bis 5"></div>
       <div id="hud-controls-hint">
-        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · C: Pipette · X: Abriss · B: Baumenü · V: HUD · G: Gebiet · K: Wirtschaft · L: Chronik · F1: Hilfe · Space: Pause
+        WASD: Kamera · Q/E: Drehen · R: Geb. drehen · T: Weg · H: Haus · C: Pipette · Strg+1–5 / 1–5: Gruppen · X: Abriss · B: Baumenü · V: HUD · K: Wirtschaft · F1: Hilfe · Space: Pause
       </div>
       <button id="btn-build-reopen" type="button" style="display: none">🔨 Baumenü öffnen</button>
       <div id="build-menu"></div>
@@ -3441,7 +3521,8 @@
                   <tr><td><span class="kbd">T</span> / <span class="kbd">H</span> / <span class="kbd">X</span></td><td>Feldweg / Wohnhaus / Abriss wählen</td></tr>
                   <tr><td><span class="kbd">B</span> / <span class="kbd">V</span> / <span class="kbd">G</span></td><td>Baumenü ein-/ausblenden · Alle Leisten ausblenden (Freie Sicht) · Siedlungsgrenzen umschalten</td></tr>
                   <tr><td><span class="kbd">K</span> / <span class="kbd">L</span> / <span class="kbd">J</span> / <span class="kbd">U</span></td><td>Wirtschaft · Chronik · Aufträge &amp; Szenario · Diplomatie</td></tr>
-                  <tr><td><span class="kbd">Space</span> / <span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></td><td>Pause · Spieltempo 1× / 2× / 4×</td></tr>
+                  <tr><td><span class="kbd">Strg+1..5</span> / <span class="kbd">1..5</span></td><td><strong>Kontrollgruppen:</strong> Ausgewähltes Schiff, Soldat, Gebäude oder Kamera-Ort speichern &amp; abrufen (Doppeltippen zentriert Kamera)</td></tr>
+                  <tr><td><span class="kbd">Space</span> / <span class="kbd">+</span> <span class="kbd">−</span></td><td>Pause · Spieltempo erhöhen / verringern (1× / 2× / 4×)</td></tr>
                   <tr><td><span class="kbd">F1</span> / <span class="kbd">M</span> / <span class="kbd">Esc</span></td><td>Online-Hilfe · Ton stumm · Werkzeug/Fenster schließen</td></tr>
                 </tbody>
               </table>
@@ -3731,6 +3812,11 @@
               <span>Sound &amp; Effekte (Taste M)</span>
               <button id="btn-audio" type="button" class="start-secondary active" title="Audio Stummschaltung (M)">🔊 Ton</button>
             </div>
+            <div class="start-row">
+              <span>Als App installieren (PWA)</span>
+              <button id="btn-pwa-install" type="button" class="start-secondary" title="Unknown Horizons Web als eigenständige Desktop-/Tablet-App installieren">📲 App installieren</button>
+            </div>
+            <div class="diplo-meta" id="pwa-install-hint">Startet im Vollbild-App-Fenster mit lokalem Asset-Cache. Auf iPad/iPhone: Safari → Teilen → Zum Home-Bildschirm.</div>
             <div class="start-status-line" id="hud-status">Unknown Horizons Web — Initialisiere...</div>
           </div>
 

@@ -76,6 +76,7 @@ export const BUILDING_UNLOCK_TIER: Record<number, number> = {
   [BUILDINGS.WEAPONSMITH]: TIER.SETTLERS,
   [BUILDINGS.BARRACKS]: TIER.SETTLERS,
   [BUILDINGS.GRAVEL_PATH]: TIER.SETTLERS,
+  [BUILDINGS.COASTAL_BATTERY]: TIER.SETTLERS,
 
   // Tier 3: Bürger (Citizens)
   [BUILDINGS.STONE_PIT]: TIER.CITIZENS,
@@ -464,6 +465,15 @@ export function getBuildingRadiusInfo(buildingId: number, gameData?: GameData): 
       kind: 'combat',
       color: 0xf87171,
       label: 'Kanonen-Reichweite (beschießt feindliche Schiffe im Kreis)',
+    };
+  }
+
+  if (buildingId === BUILDINGS.COASTAL_BATTERY) {
+    return {
+      radius: 11.5,
+      kind: 'combat',
+      color: 0xef4444,
+      label: 'Schwere Küstenartillerie (11,5 Felder Reichweite · 36 Schaden gegen feindliche Schiffe)',
     };
   }
 

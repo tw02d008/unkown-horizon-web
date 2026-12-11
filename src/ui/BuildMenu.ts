@@ -100,6 +100,7 @@ const MENU_TABS: readonly MenuTabDef[] = [
       { id: 'tool-blender', label: 'Gewürzmischer', costHint: '500 G · 3 B · 2 W · 3 Z', tool: { kind: 'build', buildingId: BUILDINGS.BLENDER } },
       { id: 'tool-weaponsmith', label: 'Waffenschm.', costHint: '500 G · 2 B · 2 W · 2 Z', tool: { kind: 'build', buildingId: BUILDINGS.WEAPONSMITH } },
       { id: 'tool-barracks', label: 'Kaserne', costHint: '1000 G · 6 B · 4 W · 8 Z', tool: { kind: 'build', buildingId: BUILDINGS.BARRACKS } },
+      { id: 'tool-coastalbattery', label: '⚓ Küstenbatterie', costHint: '850 G · 10 B · 8 Z · 3 W · 4 K (Küste)', tool: { kind: 'build', buildingId: BUILDINGS.COASTAL_BATTERY } },
     ],
   },
   {
@@ -228,6 +229,19 @@ export class BuildMenu {
     buildBpBtn.onclick = () => this.callbacks?.onBuildAllBlueprints?.();
     this.buildBlueprintsBtn = buildBpBtn;
     tabsPin.appendChild(buildBpBtn);
+
+    const pipetteBtn = document.createElement('button');
+    pipetteBtn.id = 'tool-pipette-pin';
+    pipetteBtn.type = 'button';
+    pipetteBtn.className = 'build-tab-btn';
+    pipetteBtn.textContent = '📋';
+    pipetteBtn.title = 'Gebäude-Pipette (C): Bestehendes Gebäude direkt kopieren';
+    pipetteBtn.onclick = () => {
+      const next: ActiveTool =
+        this.activeTool.kind === 'eyedropper' ? { kind: 'none' } : { kind: 'eyedropper' };
+      this.callbacks?.onSelectTool(next);
+    };
+    tabsPin.appendChild(pipetteBtn);
 
     const rotBtn = document.createElement('button');
     rotBtn.id = 'tool-rotate';

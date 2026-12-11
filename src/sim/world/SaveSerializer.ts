@@ -65,6 +65,9 @@ export interface SerializableWorldView {
   readonly islandNames?: ReadonlyMap<number, string>;
   readonly humanPlayers?: readonly import('./PlayerState').SavedHumanPlayerState[];
   readonly upkeepTickCounter?: number;
+  readonly wind?: import('../../shared/expansion').SavedWindState;
+  readonly islandSpecializations?: ReadonlyMap<number, import('../../shared/expansion').IslandSpecializationId>;
+  readonly expeditions?: import('../../shared/expansion').SavedExpeditionManagerState;
 }
 
 export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot {
@@ -213,6 +216,11 @@ export function buildSaveSnapshot(view: SerializableWorldView): SaveGameSnapshot
       ? { humanPlayers: view.humanPlayers.map((p) => ({ ...p })) }
       : {}),
     ...(view.upkeepTickCounter !== undefined ? { upkeepTickCounter: view.upkeepTickCounter } : {}),
+    ...(view.wind ? { wind: { ...view.wind } } : {}),
+    ...(view.islandSpecializations && view.islandSpecializations.size > 0
+      ? { islandSpecializations: Object.fromEntries(view.islandSpecializations.entries()) }
+      : {}),
+    ...(view.expeditions ? { expeditions: view.expeditions } : {}),
   };
 }
 
