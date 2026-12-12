@@ -239,4 +239,85 @@ describe('Mobile / iOS Low-Memory Atlas Loader', () => {
       globalThis.fetch = origFetch;
     }
   });
+
+  it('rejects Cloudflare Pages SPA text/html 200 fallbacks, busts stale HTTP caches with ?v=, and self-heals poisoned cache entries', async () => {
+    const { ASSET_CACHE_PREFIX, AssetCache } = await import('../src/render/AssetCache');
+    const stores = new Map<string, Map<string, Response>>();
+    // Pre-seed a poisoned v1 cache bucket from before the schema bump
+    stores.set(`${ASSET_CACHE_PREFIX}2.0.0-webp-c58afc1724`, new Map());
+
+    const mockCaches = {
+      open: async (name: string) => {
+        let store = stores.get(name);
+        if (!store) {
+          store = new Map();
+          stores.set(name, store);
+        }
+        return {
+          match: async (req: string) => store!.get(req)?.clone(),
+          put: async (req: string, res: Response) => {
+            store!.set(req, res.clone());
+          },
+          delete: async (req: string) => store!.delete(req),
+        } as unknown as Cache;
+      },
+      keys: async () => [...stores.keys()],
+      delete: async (name: string) => stores.delete(name),
+    };
+
+    const requestedUrls: string[] = [];
+    let attempt = 0;
+    const origCaches = (globalThis as Record<string, unknown>)['caches'];
+    const origFetch = globalThis.fetch;
+    (globalThis as Record<string, unknown>)['caches'] = mockCaches;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(urlStr);
+      attempt++;
+      if (urlStr.includes('missing.png')) {
+        // Simulate Cloudflare Pages SPA fallback returning index.html with HTTP 200!
+        return new Response('<!doctype html><html></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      }
+      return new Response(new Uint8Array([82, 73, 70, 70]), {
+        status: 200,
+        headers: { 'content-type': 'image/webp', 'content-length': '4' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const cache = new AssetCache();
+      await cache.init('2.0.0-webp-c58afc1724');
+      await Promise.resolve();
+      // Legacy unprefixed v1 bucket must be pruned automatically
+      expect(stores.has(`${ASSET_CACHE_PREFIX}2.0.0-webp-c58afc1724`)).toBe(false);
+
+      // HTML fallback for an image must throw and NEVER be cached
+      await expect(cache.fetchBlob('https://example.test/assets/atlases/missing.png', 'image')).rejects.toThrow(
+        /Unexpected content-type/i,
+      );
+
+      // Valid WebP fetch appends ?v=<manifestVersion> to bypass stale immutable HTTP disk cache
+      const okRes = await cache.fetchBlob('https://example.test/assets/atlases/units-ships-0.webp', 'image');
+      expect(okRes.fromCache).toBe(false);
+      expect(okRes.blob.size).toBe(4);
+      expect(requestedUrls[attempt - 1]).toContain('?v=2.0.0-webp-c58afc1724');
+
+      // Poison the active cache entry with HTML, verify fetchBlob evicts it and self-heals from network
+      const activeStore = stores.get(`${ASSET_CACHE_PREFIX}v2-2.0.0-webp-c58afc1724`)!;
+      activeStore.set(
+        'https://example.test/assets/atlases/units-ships-0.webp',
+        new Response('<html>oops</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      );
+      const healed = await cache.fetchBlob('https://example.test/assets/atlases/units-ships-0.webp', 'image');
+      expect(healed.fromCache).toBe(false);
+      expect(healed.blob.size).toBe(4);
+    } finally {
+      if (origCaches === undefined) delete (globalThis as Record<string, unknown>)['caches'];
+      else (globalThis as Record<string, unknown>)['caches'] = origCaches;
+      globalThis.fetch = origFetch;
+    }
+  });
 });

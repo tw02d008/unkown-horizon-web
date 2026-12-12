@@ -218,6 +218,20 @@ interface DecodedAtlasImage {
   readonly height: number;
 }
 
+async function decodeBlobAsHtmlImage(blob: Blob): Promise<HTMLImageElement> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode atlas image via HTMLImageElement'));
+      el.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 async function decodeAtlasBlob(
   blob: Blob,
   origWHint: number,
@@ -228,25 +242,20 @@ async function decodeAtlasBlob(
   // Fast path: full-res or already pre-scaled @0.5x.webp on server -> zero client resizing!
   if (preScaled || scale >= 0.99) {
     if (typeof createImageBitmap === 'function') {
-      const bmp = await createImageBitmap(blob);
-      const origW = origWHint > 0 ? origWHint : preScaled ? Math.round(bmp.width / scale) : bmp.width;
-      const origH = origHHint > 0 ? origHHint : preScaled ? Math.round(bmp.height / scale) : bmp.height;
-      return { resource: bmp, origW, origH, width: bmp.width, height: bmp.height };
+      try {
+        const bmp = await createImageBitmap(blob);
+        const origW = origWHint > 0 ? origWHint : preScaled ? Math.round(bmp.width / scale) : bmp.width;
+        const origH = origHHint > 0 ? origHHint : preScaled ? Math.round(bmp.height / scale) : bmp.height;
+        return { resource: bmp, origW, origH, width: bmp.width, height: bmp.height };
+      } catch {
+        // WebKit/Safari can reject createImageBitmap on certain blobs or under transient memory pressure;
+        // fall back cleanly to HTMLImageElement decoding before failing.
+      }
     }
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Failed to decode atlas image'));
-        el.src = objectUrl;
-      });
-      const origW = origWHint > 0 ? origWHint : preScaled ? Math.round(img.naturalWidth / scale) : img.naturalWidth;
-      const origH = origHHint > 0 ? origHHint : preScaled ? Math.round(img.naturalHeight / scale) : img.naturalHeight;
-      return { resource: img, origW, origH, width: img.naturalWidth, height: img.naturalHeight };
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
+    const img = await decodeBlobAsHtmlImage(blob);
+    const origW = origWHint > 0 ? origWHint : preScaled ? Math.round(img.naturalWidth / scale) : img.naturalWidth;
+    const origH = origHHint > 0 ? origHHint : preScaled ? Math.round(img.naturalHeight / scale) : img.naturalHeight;
+    return { resource: img, origW, origH, width: img.naturalWidth, height: img.naturalHeight };
   }
 
   // Client-side downscale fallback (only used if a spritesheet has no pre-scaled mobileImage)
@@ -254,7 +263,7 @@ async function decodeAtlasBlob(
   const hintH = origHHint > 0 ? Math.max(1, Math.round(origHHint * scale)) : 0;
 
   if (typeof createImageBitmap === 'function') {
-    let bmp: ImageBitmap;
+    let bmp: ImageBitmap | null = null;
     try {
       bmp =
         hintW > 0 && hintH > 0
@@ -265,66 +274,62 @@ async function decodeAtlasBlob(
             })
           : await createImageBitmap(blob);
     } catch {
-      bmp = await createImageBitmap(blob);
+      try {
+        bmp = await createImageBitmap(blob);
+      } catch {
+        bmp = null;
+      }
     }
 
-    const expectedW = hintW > 0 ? hintW : Math.max(1, Math.round(bmp.width * scale));
-    const expectedH = hintH > 0 ? hintH : Math.max(1, Math.round(bmp.height * scale));
-    const origW = origWHint > 0 ? origWHint : Math.round(bmp.width / scale);
-    const origH = origHHint > 0 ? origHHint : Math.round(bmp.height / scale);
+    if (bmp) {
+      const expectedW = hintW > 0 ? hintW : Math.max(1, Math.round(bmp.width * scale));
+      const expectedH = hintH > 0 ? hintH : Math.max(1, Math.round(bmp.height * scale));
+      const origW = origWHint > 0 ? origWHint : Math.round(bmp.width / scale);
+      const origH = origHHint > 0 ? origHHint : Math.round(bmp.height / scale);
 
-    if (bmp.width <= expectedW + 1 && bmp.height <= expectedH + 1) {
-      return { resource: bmp, origW, origH, width: bmp.width, height: bmp.height };
-    }
+      if (bmp.width <= expectedW + 1 && bmp.height <= expectedH + 1) {
+        return { resource: bmp, origW, origH, width: bmp.width, height: bmp.height };
+      }
 
-    const canvas = document.createElement('canvas');
-    canvas.width = expectedW;
-    canvas.height = expectedH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      return { resource: bmp, origW: bmp.width, origH: bmp.height, width: bmp.width, height: bmp.height };
-    }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'medium';
-    ctx.drawImage(bmp, 0, 0, expectedW, expectedH);
-    const actualOrigW = origWHint > 0 ? origWHint : bmp.width;
-    const actualOrigH = origHHint > 0 ? origHHint : bmp.height;
-    bmp.close();
-
-    try {
-      const compactBmp = await createImageBitmap(canvas);
-      canvas.width = 0;
-      canvas.height = 0;
-      return { resource: compactBmp, origW: actualOrigW, origH: actualOrigH, width: expectedW, height: expectedH };
-    } catch {
-      return { resource: canvas, origW: actualOrigW, origH: actualOrigH, width: expectedW, height: expectedH };
-    }
-  }
-
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Failed to decode atlas image'));
-      el.src = objectUrl;
-    });
-    const actualOrigW = origWHint > 0 ? origWHint : img.naturalWidth;
-    const actualOrigH = origHHint > 0 ? origHHint : img.naturalHeight;
-    const dstW = Math.max(1, Math.round(actualOrigW * scale));
-    const dstH = Math.max(1, Math.round(actualOrigH * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = dstW;
-    canvas.height = dstH;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
+      const canvas = document.createElement('canvas');
+      canvas.width = expectedW;
+      canvas.height = expectedH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return { resource: bmp, origW: bmp.width, origH: bmp.height, width: bmp.width, height: bmp.height };
+      }
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(img, 0, 0, dstW, dstH);
+      ctx.imageSmoothingQuality = 'medium';
+      ctx.drawImage(bmp, 0, 0, expectedW, expectedH);
+      const actualOrigW = origWHint > 0 ? origWHint : bmp.width;
+      const actualOrigH = origHHint > 0 ? origHHint : bmp.height;
+      bmp.close();
+
+      try {
+        const compactBmp = await createImageBitmap(canvas);
+        canvas.width = 0;
+        canvas.height = 0;
+        return { resource: compactBmp, origW: actualOrigW, origH: actualOrigH, width: expectedW, height: expectedH };
+      } catch {
+        return { resource: canvas, origW: actualOrigW, origH: actualOrigH, width: expectedW, height: expectedH };
+      }
     }
-    return { resource: canvas, origW: actualOrigW, origH: actualOrigH, width: dstW, height: dstH };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
   }
+
+  const img = await decodeBlobAsHtmlImage(blob);
+  const actualOrigW = origWHint > 0 ? origWHint : img.naturalWidth;
+  const actualOrigH = origHHint > 0 ? origHHint : img.naturalHeight;
+  const dstW = Math.max(1, Math.round(actualOrigW * scale));
+  const dstH = Math.max(1, Math.round(actualOrigH * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = dstW;
+  canvas.height = dstH;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(img, 0, 0, dstW, dstH);
+  }
+  return { resource: canvas, origW: actualOrigW, origH: actualOrigH, width: dstW, height: dstH };
 }
 
 async function loadCachedSpritesheet(
@@ -332,16 +337,41 @@ async function loadCachedSpritesheet(
   cache: AssetCache,
   useDownscale: boolean,
   scale: number,
+  forceFresh = false,
+  expectWebp = false,
 ): Promise<{ sheet: Spritesheet; fromCache: boolean }> {
-  const { data: rawData, fromCache: jsonFromCache } = await cache.fetchJson<SpritesheetData>(jsonUrl);
+  let { data: rawData, fromCache: jsonFromCache } = await cache.fetchJson<SpritesheetData>(jsonUrl, forceFresh);
 
   const slashIdx = jsonUrl.lastIndexOf('/');
   const dir = slashIdx >= 0 ? jsonUrl.slice(0, slashIdx + 1) : '';
-  const choice = resolveAtlasImageChoice(rawData, useDownscale, scale);
-  const imageUrl = `${dir}${choice.imageFile}`;
+  let choice = resolveAtlasImageChoice(rawData, useDownscale, scale);
 
-  const { blob, fromCache: imgFromCache } = await cache.fetchBlob(imageUrl);
-  const decoded = await decodeAtlasBlob(blob, choice.origW, choice.origH, choice.targetScale, choice.preScaled);
+  // Self-heal stale HTTP-cached pre-WebP spritesheet JSONs that still reference removed `.png` atlases
+  if (expectWebp && !forceFresh && choice.imageFile.toLowerCase().endsWith('.png')) {
+    await cache.evict(jsonUrl);
+    const fresh = await cache.fetchJson<SpritesheetData>(jsonUrl, true);
+    rawData = fresh.data;
+    jsonFromCache = false;
+    choice = resolveAtlasImageChoice(rawData, useDownscale, scale);
+  }
+
+  const imageUrl = `${dir}${choice.imageFile}`;
+  let { blob, fromCache: imgFromCache } = await cache.fetchBlob(imageUrl, 'image', forceFresh);
+  let decoded: DecodedAtlasImage;
+  try {
+    decoded = await decodeAtlasBlob(blob, choice.origW, choice.origH, choice.targetScale, choice.preScaled);
+  } catch (decodeErr) {
+    if (imgFromCache && !forceFresh) {
+      await cache.evict(imageUrl);
+      const freshImg = await cache.fetchBlob(imageUrl, 'image', true);
+      blob = freshImg.blob;
+      imgFromCache = false;
+      decoded = await decodeAtlasBlob(blob, choice.origW, choice.origH, choice.targetScale, choice.preScaled);
+    } else {
+      throw decodeErr;
+    }
+  }
+
   const actualResolution = decoded.width / Math.max(1, decoded.origW);
   const effectiveScale = actualResolution < 0.99 ? actualResolution : 1;
 
@@ -448,13 +478,35 @@ export class AssetLoader {
       this.memoryProfile.lowMemory &&
       this.memoryProfile.spriteTextureScale < 0.99 &&
       !FULL_RES_CATEGORIES.has(category);
+    const expectWebp = Boolean(this.manifest?.version.toLowerCase().includes('webp'));
 
     try {
-      return await loadCachedSpritesheet(url, this.assetCache, useDownscale, this.memoryProfile.spriteTextureScale);
-    } catch (err) {
-      console.warn(`[AssetLoader] Cached load failed for ${url}, falling back to Pixi Assets.load:`, err);
-      const sheet = await Assets.load<Spritesheet>(url);
-      return { sheet, fromCache: false };
+      return await loadCachedSpritesheet(
+        url,
+        this.assetCache,
+        useDownscale,
+        this.memoryProfile.spriteTextureScale,
+        false,
+        expectWebp,
+      );
+    } catch (firstErr) {
+      console.warn(`[AssetLoader] Cached load failed for ${url}, retrying fresh from network:`, firstErr);
+      await this.assetCache.evict(url);
+      try {
+        return await loadCachedSpritesheet(
+          url,
+          this.assetCache,
+          useDownscale,
+          this.memoryProfile.spriteTextureScale,
+          true,
+          expectWebp,
+        );
+      } catch (retryErr) {
+        console.warn(`[AssetLoader] Fresh cached load failed for ${url}, falling back to Pixi Assets.load:`, retryErr);
+        const bustedUrl = this.assetCache.buildVersionedNetworkUrl(url, true);
+        const sheet = await Assets.load<Spritesheet>(bustedUrl);
+        return { sheet, fromCache: false };
+      }
     }
   }
 

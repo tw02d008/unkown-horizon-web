@@ -4,7 +4,7 @@
  * - Cache-First for immutable hashed Vite JS/CSS bundles and PWA icons
  * - Bypass API / WebSocket / external hosts & leave large atlases/audio to IndexedDB AssetCache
  */
-const SHELL_CACHE = 'uh-web-shell-v1';
+const SHELL_CACHE = 'uh-web-shell-v2';
 const PRECACHE_URLS = [
   './',
   './index.html',
