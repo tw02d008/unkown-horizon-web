@@ -101,11 +101,14 @@ function emitReady(currentWorld: SimWorld): void {
   });
 }
 
+let lastDiffEmitMs = 0;
+
 function restartTimer(speedMultiplier: number): void {
   if (timerId !== null) clearInterval(timerId);
   const speed = Math.max(0.25, speedMultiplier);
   timerId = setInterval(() => {
     if (!world) return;
+    if (world.loop.isPaused()) return;
     const step = world.stepTick();
     if (step.unitSnapshot.length > 0 || hadUnitsLastTick) {
       hadUnitsLastTick = step.unitSnapshot.length > 0;
@@ -114,9 +117,18 @@ function restartTimer(speedMultiplier: number): void {
         [step.unitSnapshot.buffer],
       );
     }
+    const hasStructuralDiff =
+      step.addedBuildings.length > 0 ||
+      step.updatedBuildings.length > 0 ||
+      step.removedBuildingIds.length > 0 ||
+      step.claimedTiles.length > 0;
     const fires = world.getActiveFires();
     const plagues = world.getActivePlagues();
-    if (step.stateChanged || ((fires.length > 0 || plagues.length > 0) && step.tick % 4 === 0)) {
+    const nowMs = performance.now();
+    const wantsRoutineDiff =
+      step.stateChanged || ((fires.length > 0 || plagues.length > 0) && step.tick % 4 === 0);
+    if (hasStructuralDiff || (wantsRoutineDiff && nowMs - lastDiffEmitMs >= 160)) {
+      lastDiffEmitMs = nowMs;
       emitDiff(world, {
         addedBuildings: step.addedBuildings,
         updatedBuildings: step.updatedBuildings,
@@ -124,7 +136,9 @@ function restartTimer(speedMultiplier: number): void {
         claimedTiles: step.claimedTiles,
       });
     }
-    post({ type: 'TICK_ACK', tick: step.tick });
+    if (step.tick % 2 === 0 || hasStructuralDiff) {
+      post({ type: 'TICK_ACK', tick: step.tick });
+    }
   }, TICK_DURATION_MS / speed);
 }
 

@@ -183,8 +183,7 @@ async function bootstrap(): Promise<void> {
   if (!container) throw new Error('#app container not found');
 
   const memoryProfile = detectAssetMemoryProfile();
-  const isCompactPhone = memoryProfile.lowMemory && Math.min(window.innerWidth, window.innerHeight) <= 500;
-  const maxDpr = isCompactPhone ? 1.5 : 2;
+  const maxDpr = memoryProfile.lowMemory ? 1.25 : 1.5;
 
   const app = new Application();
   await app.init({
@@ -199,6 +198,11 @@ async function bootstrap(): Promise<void> {
     // causes island terrain, buildings, and ships to vanish while shaders/graphics stay visible.
     gcActive: false,
     textureGCActive: false,
+  });
+  app.ticker.maxFPS = memoryProfile.lowMemory ? 45 : 60;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) app.ticker.stop();
+    else app.ticker.start();
   });
   app.canvas.style.touchAction = 'none';
   container.appendChild(app.canvas);
@@ -833,6 +837,46 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  let visibleFiresCache: ActiveFireInfo[] = [];
+  let visiblePlaguesCache: ActiveFireInfo[] = [];
+  let visibleFlotsamCache: FlotsamView[] = [];
+  let visibleShipsCache: ShipSummary[] = [];
+  let visibleGroundUnitsCache: GroundUnitSummary[] = [];
+  const visibleProjectilesScratch: Array<ProjectileView | ReturnType<typeof viewSync.updateProjectilesAtTime>[number]> = [];
+
+  const rebuildFogVisibleCaches = (): void => {
+    const fogActive = Boolean(clientFog && clientFog.enabled);
+    if (!fogActive) {
+      visibleFiresCache = activeFires;
+      visiblePlaguesCache = activePlagues;
+      visibleFlotsamCache = currentFlotsam;
+      visibleShipsCache = currentShips;
+      visibleGroundUnitsCache = currentGroundUnits;
+      return;
+    }
+    const fog = clientFog!;
+    visibleFiresCache = activeFires.filter((f) => fog.isExplored(Math.round(f.x), Math.round(f.y)));
+    visiblePlaguesCache = activePlagues.filter((p) => fog.isExplored(Math.round(p.x), Math.round(p.y)));
+    visibleFlotsamCache = currentFlotsam.filter((f) => fog.isExplored(Math.round(f.x), Math.round(f.y)));
+    visibleShipsCache = currentShips.filter(
+      (s) => s.ownerId === localPlayerId || fog.isExplored(Math.round(s.x), Math.round(s.y)),
+    );
+    visibleGroundUnitsCache = currentGroundUnits.filter(
+      (u) => u.ownerId === localPlayerId || fog.isExplored(Math.round(u.x), Math.round(u.y)),
+    );
+  };
+
+  let latestDiploEvents: DiplomaticEvent[] = [];
+  let latestDiploProposals: DiplomaticProposal[] = [];
+  let latestTierCounts: Record<number, number> = {};
+  let diplomacyPanelDirty = false;
+  let statsPanelDirty = false;
+  let shipPanelDirty = false;
+  let lastMinimapUpdateMs = 0;
+  let lastLightSyncFireCount = -1;
+  let prevShipCountForPrune = 0;
+  let prevUnitCountForPrune = 0;
+
   const closeAllLeftPanels = (): void => {
     diplomacyPanel.setVisible(false);
     statsPanel.setVisible(false);
@@ -851,6 +895,14 @@ async function bootstrap(): Promise<void> {
     statsPanel.setVisible(nextStats);
     scenarioPanel.setVisible(nextScen);
     eventLogPanel.setVisible(nextLog);
+    if (nextDiplo && diplomacyPanelDirty) {
+      diplomacyPanelDirty = false;
+      diplomacyPanel.update(currentDiplomacy, latestDiploEvents, latestDiploProposals);
+    }
+    if (nextStats && statsPanelDirty && lastEconomyStats) {
+      statsPanelDirty = false;
+      statsPanel.update(lastEconomyStats, latestTierCounts);
+    }
     if (nextDiplo || nextStats || nextScen || nextLog) {
       if (isTouchUiActive || window.innerWidth <= 1180) {
         shipPanel.setVisible(false);
@@ -888,7 +940,12 @@ async function bootstrap(): Promise<void> {
     return false;
   };
 
-  const refreshShipPanel = (): void => {
+  const refreshShipPanel = (force = false): void => {
+    if (!force && !shipPanel.isVisible()) {
+      shipPanelDirty = true;
+      return;
+    }
+    shipPanelDirty = false;
     shipPanel.update(
       currentShips,
       currentWarehouses,
@@ -2117,6 +2174,7 @@ async function bootstrap(): Promise<void> {
     idleShipCycleIdx = (idleShipCycleIdx + 1) % idle.length;
     shipPanel.setSelectedShipId(target.id);
     shipPanel.setVisible(true);
+    refreshShipPanel(true);
     camera.centerOnGrid(target.x, target.y);
     audio.playUiSfx('click');
     resourceBar.showMessage(`⛵ Untätiges Schiff: ${target.name} (${idle.length} verfügbar)`);
@@ -2823,6 +2881,10 @@ async function bootstrap(): Promise<void> {
     btnShipsEl.onclick = () => {
       const opened = shipPanel.toggleVisible();
       if (opened) {
+        if (shipPanelDirty) {
+          shipPanelDirty = false;
+          refreshShipPanel(true);
+        }
         if (isTouchUiActive || window.innerWidth <= 1180) {
           closeAllLeftPanels();
         }
@@ -3611,6 +3673,11 @@ async function bootstrap(): Promise<void> {
       prevShipHp.clear();
       for (const s of msg.ships) prevShipHp.set(s.id, s.hp);
       refreshQuickJumpCounts();
+      rebuildFogVisibleCaches();
+      buildPreview.invalidateCombatBuildings();
+      lastLightSyncFireCount = activeFires.length;
+      prevShipCountForPrune = currentShips.length;
+      prevUnitCountForPrune = currentGroundUnits.length;
       statsPanel.setExpansionState(currentExpeditions, currentOwnedItems);
       controlGroups.clearAll();
       activeControlGroupSlot = null;
@@ -3848,6 +3915,13 @@ async function bootstrap(): Promise<void> {
         }
       }
 
+      const hadBuildingChange =
+        msg.addedBuildings.length > 0 ||
+        msg.updatedBuildings.length > 0 ||
+        msg.removedBuildingIds.length > 0;
+      const hadStructuralBuildingChange =
+        msg.addedBuildings.length > 0 || msg.removedBuildingIds.length > 0;
+
       if (worldMirror) {
         worldMirror.applyDiff(
           msg.resources,
@@ -3861,19 +3935,34 @@ async function bootstrap(): Promise<void> {
         if (msg.claimedTiles.length > 0 || msg.removedBuildingIds.length > 0) {
           territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
         }
-        if (msg.addedBuildings.length > 0 || msg.removedBuildingIds.length > 0) {
+        if (hadStructuralBuildingChange) {
           livingWorld.syncTownRoads(worldMirror.buildings);
         }
-        const shipIds = new Set(currentShips.map((s) => s.id));
-        const unitIds = new Set(currentGroundUnits.map((u) => u.id));
-        const bIds = new Set(worldMirror.buildings.keys());
-        if (controlGroups.prune(shipIds, unitIds, bIds)) {
-          controlGroupBar.render(controlGroups, activeControlGroupSlot);
+        if (
+          msg.removedBuildingIds.length > 0 ||
+          currentShips.length < prevShipCountForPrune ||
+          currentGroundUnits.length < prevUnitCountForPrune
+        ) {
+          const shipIds = new Set(currentShips.map((s) => s.id));
+          const unitIds = new Set(currentGroundUnits.map((u) => u.id));
+          const bIds = new Set(worldMirror.buildings.keys());
+          if (controlGroups.prune(shipIds, unitIds, bIds)) {
+            controlGroupBar.render(controlGroups, activeControlGroupSlot);
+          }
         }
+        prevShipCountForPrune = currentShips.length;
+        prevUnitCountForPrune = currentGroundUnits.length;
       }
+      if (hadBuildingChange) {
+        buildPreview.invalidateCombatBuildings();
+      }
+      rebuildFogVisibleCaches();
       mapRenderer.applyBuildingDiff(msg.addedBuildings, msg.updatedBuildings, msg.removedBuildingIds);
       pruneFulfilledBlueprints(msg.addedBuildings);
-      atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, camera.getRotation());
+      if (hadStructuralBuildingChange || activeFires.length !== lastLightSyncFireCount) {
+        lastLightSyncFireCount = activeFires.length;
+        atmosphereLayer.syncLightSources(worldMirror?.buildings ?? null, activeFires, camera.getRotation());
+      }
       resourceBar.update(
         msg.resources,
         msg.inhabitants,
@@ -3883,14 +3972,27 @@ async function bootstrap(): Promise<void> {
         msg.economyStats.storageLimit,
       );
       currentDiplomacy = msg.diplomacy;
-      diplomacyPanel.update(msg.diplomacy, msg.diplomaticEvents, msg.diplomaticProposals ?? []);
+      latestDiploEvents = msg.diplomaticEvents;
+      latestDiploProposals = msg.diplomaticProposals ?? [];
+      latestTierCounts = msg.tierCounts;
+      if (diplomacyPanel.isVisible()) {
+        diplomacyPanelDirty = false;
+        diplomacyPanel.update(msg.diplomacy, latestDiploEvents, latestDiploProposals);
+      } else {
+        diplomacyPanelDirty = true;
+      }
       const newDangers = eventLogPanel.update(msg.diplomaticEvents);
       if (newDangers.length > 0) {
         const latestDanger = newDangers[newDangers.length - 1];
         if (latestDanger) resourceBar.showMessage(latestDanger.text, true);
       }
-      announceAdvisorUpdates(msg.diplomaticEvents, msg.diplomaticProposals ?? [], msg.quests ?? []);
-      statsPanel.update(msg.economyStats, msg.tierCounts);
+      announceAdvisorUpdates(msg.diplomaticEvents, latestDiploProposals, msg.quests ?? []);
+      if (statsPanel.isVisible()) {
+        statsPanelDirty = false;
+        statsPanel.update(msg.economyStats, msg.tierCounts);
+      } else {
+        statsPanelDirty = true;
+      }
       evaluateAndNotifyAchievements(
         msg.resources,
         msg.inhabitants,
@@ -3931,7 +4033,11 @@ async function bootstrap(): Promise<void> {
         msg.victoryGoals ?? [],
       );
       activeScenarioId = msg.scenarioProgress.scenarioId;
-      if (worldMirror) minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
+      const diffNowMs = performance.now();
+      if (worldMirror && (hadStructuralBuildingChange || diffNowMs - lastMinimapUpdateMs >= 400)) {
+        lastMinimapUpdateMs = diffNowMs;
+        minimap.updateWorld(worldMirror.buildings, currentShips, activeFires);
+      }
       audio.setMusicMood(
         msg.projectiles.length > 0 || msg.activeFires.length > 0
           ? 'combat'
@@ -3961,7 +4067,9 @@ async function bootstrap(): Promise<void> {
       }
 
       refreshShipPanel();
-      refreshHoverPreview();
+      if (buildMenu.getActiveTool().kind !== 'none') {
+        refreshHoverPreview();
+      }
       updateHudStatus();
     } else if (msg.type === 'BUILDING_INSPECTED') {
       if (msg.building && inspectedBuildingId !== null && msg.building.id !== inspectedBuildingId) {
@@ -4054,9 +4162,11 @@ async function bootstrap(): Promise<void> {
       unitsDirty = false;
     }
     const vp = camera.viewport;
-    waterLayer.update(elapsedMs, camera.getRotation(), vp, app.screen.width, app.screen.height);
+    const zoom = camera.getZoom();
+    const rot = camera.getRotation();
+    waterLayer.update(elapsedMs, rot, vp, app.screen.width, app.screen.height);
     atmosphereLayer.update(elapsedMs);
-    mapRenderer.updateAmbientAnimations(elapsedMs, vp.left, vp.right, vp.top, vp.bottom);
+    mapRenderer.updateAmbientAnimations(elapsedMs, vp.left, vp.right, vp.top, vp.bottom, zoom);
     const interpolatedProjectiles = viewSync.updateProjectilesAtTime(nowMs);
     const highlightUnitId = selectedGroundUnitId ?? shipPanel.getSelectedShipId();
     let selSlot = undefined;
@@ -4071,53 +4181,43 @@ async function bootstrap(): Promise<void> {
     buildPreview.updateSelectedShipRing(
       selSlot ? selSlot.interpX : null,
       selSlot ? selSlot.interpY : null,
-      camera.getRotation(),
+      rot,
     );
-    const fogActive = Boolean(clientFog && clientFog.enabled);
-    const visibleFires = fogActive
-      ? activeFires.filter((f) => clientFog!.isExplored(Math.round(f.x), Math.round(f.y)))
-      : activeFires;
-    const visiblePlagues = fogActive
-      ? activePlagues.filter((p) => clientFog!.isExplored(Math.round(p.x), Math.round(p.y)))
-      : activePlagues;
-    buildPreview.updateDisasterOverlays(visibleFires, visiblePlagues, camera.getRotation(), elapsedMs);
-    statusBadgeOverlay.animate(elapsedMs, camera.getZoom());
+    buildPreview.updateDisasterOverlays(visibleFiresCache, visiblePlaguesCache, rot, elapsedMs);
+    statusBadgeOverlay.animate(elapsedMs, zoom);
     const rawProjectiles = interpolatedProjectiles.length > 0 ? interpolatedProjectiles : currentProjectiles;
-    const visibleProjectiles = fogActive
-      ? rawProjectiles.filter((p) => {
-          const px = 'interpX' in p ? p.interpX : p.x;
-          const py = 'interpY' in p ? p.interpY : p.y;
-          return clientFog!.isExplored(Math.round(px), Math.round(py));
-        })
-      : rawProjectiles;
-    const visibleFlotsam = fogActive
-      ? currentFlotsam.filter((f) => clientFog!.isExplored(Math.round(f.x), Math.round(f.y)))
-      : currentFlotsam;
-    const visibleShips = fogActive
-      ? currentShips.filter((s) => s.ownerId === localPlayerId || clientFog!.isExplored(Math.round(s.x), Math.round(s.y)))
-      : currentShips;
-    const visibleGroundUnits = fogActive
-      ? currentGroundUnits.filter((u) => u.ownerId === localPlayerId || clientFog!.isExplored(Math.round(u.x), Math.round(u.y)))
-      : currentGroundUnits;
+    let visibleProjectiles: readonly (ProjectileView | ReturnType<typeof viewSync.updateProjectilesAtTime>[number])[] =
+      rawProjectiles;
+    if (clientFog && clientFog.enabled && rawProjectiles.length > 0) {
+      visibleProjectilesScratch.length = 0;
+      for (let i = 0; i < rawProjectiles.length; i++) {
+        const p = rawProjectiles[i]!;
+        const px = 'interpX' in p ? p.interpX : p.x;
+        const py = 'interpY' in p ? p.interpY : p.y;
+        if (clientFog.isExplored(Math.round(px), Math.round(py))) {
+          visibleProjectilesScratch.push(p);
+        }
+      }
+      visibleProjectiles = visibleProjectilesScratch;
+    }
     buildPreview.updateCombatVisuals(
       visibleProjectiles,
-      visibleFlotsam,
-      visibleShips,
+      visibleFlotsamCache,
+      visibleShipsCache,
       lastUnitSlots,
       worldMirror?.buildings ?? null,
-      camera.getRotation(),
+      rot,
       elapsedMs,
-      visibleGroundUnits,
+      visibleGroundUnitsCache,
     );
-    livingWorld.update(elapsedMs, visibleShips, camera.getRotation());
+    livingWorld.update(elapsedMs, visibleShipsCache, rot);
 
     camera.getCenterGrid(camCenterGrid);
     minimap.updateCameraCenter(camCenterGrid.x, camCenterGrid.y);
 
-    const zoom = camera.getZoom();
     if (Math.abs(zoom - lastZoomShown) > 0.005) {
       lastZoomShown = zoom;
-      hud.setCamera(camera.getRotation(), zoom);
+      hud.setCamera(rot, zoom);
       audio.setCameraZoom(zoom);
     }
   });

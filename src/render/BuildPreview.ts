@@ -76,6 +76,15 @@ export class BuildPreview {
   private readonly p3: IsoPoint = { x: 0, y: 0 };
   private localPlayerId: number = FACTIONS.PLAYER;
   private readonly activeMapPings: Array<{ x: number; y: number; tint: number; createdAt: number }> = [];
+  private lastCombatDrawMs = -1000;
+  private lastCombatRot: CameraRotation = 45;
+  private lastFireDrawMs = -1000;
+  private fireGfxHasContent = false;
+  private lastSelX: number | null = null;
+  private lastSelY: number | null = null;
+  private lastSelRot: CameraRotation = 45;
+  private combatBuildingsCache: BuildingInstanceData[] = [];
+  private combatBuildingsDirty = true;
 
   constructor(overlayLayer: Container, assets: AssetLoader, gameData: GameData) {
     this.container = overlayLayer;
@@ -98,10 +107,16 @@ export class BuildPreview {
     this.localPlayerId = ownerId;
   }
 
+  /** Marks the cached subset of warehouses / under-construction / damaged buildings dirty on STATE_DIFF. */
+  invalidateCombatBuildings(): void {
+    this.combatBuildingsDirty = true;
+  }
+
   addMapPing(x: number, y: number, hexColor: string): void {
     const parsed = Number.parseInt(hexColor.replace(/^#/, ''), 16);
     const tint = Number.isFinite(parsed) ? parsed : 0xf4d35e;
     this.activeMapPings.push({ x, y, tint, createdAt: Date.now() });
+    this.lastCombatDrawMs = -1000;
   }
 
   updateCombatVisuals(
@@ -114,6 +129,32 @@ export class BuildPreview {
     elapsedMs: number,
     groundUnits: readonly GroundUnitSummary[] = [],
   ): void {
+    // Throttle PixiJS Graphics re-tessellation: 30 FPS during active projectiles/pings, ~15 FPS otherwise
+    const minIntervalMs = projectiles.length > 0 || this.activeMapPings.length > 0 ? 33 : 66;
+    if (
+      camRotation === this.lastCombatRot &&
+      !this.combatBuildingsDirty &&
+      elapsedMs - this.lastCombatDrawMs < minIntervalMs
+    ) {
+      return;
+    }
+    this.lastCombatDrawMs = elapsedMs;
+    this.lastCombatRot = camRotation;
+    if (this.combatBuildingsDirty) {
+      this.combatBuildingsDirty = false;
+      this.combatBuildingsCache.length = 0;
+      if (buildings) {
+        for (const b of buildings.values()) {
+          if (
+            b.underConstruction ||
+            (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId > 0) ||
+            (b.maxHp && b.maxHp > 0 && b.hp !== undefined && b.hp < b.maxHp)
+          ) {
+            this.combatBuildingsCache.push(b);
+          }
+        }
+      }
+    }
     this.combatGfx.clear();
 
     for (let i = 0; i < flotsam.length; i++) {
@@ -268,64 +309,63 @@ export class BuildPreview {
       }
     }
 
-    if (buildings) {
-      for (const b of buildings.values()) {
-        if (b.underConstruction) {
-          this.drawIsoRect(this.combatGfx, b.x, b.y, b.sizeX, b.sizeY, camRotation, 0xf59e0b, 0.2);
-          footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
-          const prog = Math.max(0.05, Math.min(1, b.constructionProgress ?? 0));
-          this.drawHpBar(this.tempPt.x, this.tempPt.y - 36 * ASSET_SCALE, 40 * ASSET_SCALE, prog, 0xf4d35e);
-          continue;
-        }
-        // Faction pennant on Kontor / Warehouse roofs
-        if (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId > 0) {
-          footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
-          const wfCol =
-            b.ownerId === FACTIONS.PIRATES
-              ? 0xef4444
-              : b.ownerId === FACTIONS.AI_OPPONENT
-                ? 0xc084fc
-                : b.ownerId === FACTIONS.AI_OPPONENT_2
-                  ? 0xfb923c
-                  : b.ownerId === FACTIONS.PLAYER_2
-                    ? 0x34d399
-                    : b.ownerId === FACTIONS.PLAYER_3
-                      ? 0xfbbf24
-                      : b.ownerId === FACTIONS.PLAYER_4
-                        ? 0xfb7185
-                        : 0x38bdf8;
-          const wave = Math.sin(elapsedMs * 0.006 + b.id) * 1.8 * ASSET_SCALE;
-          const fx = this.tempPt.x;
-          const fy = this.tempPt.y - 46 * ASSET_SCALE;
-          this.combatGfx
-            .moveTo(fx, fy + 10 * ASSET_SCALE)
-            .lineTo(fx, fy)
-            .stroke({ width: 1.5 * ASSET_SCALE, color: 0xf8fafc, alpha: 0.9 })
-            .poly([
-              fx,
-              fy,
-              fx + 12 * ASSET_SCALE,
-              fy + 3 * ASSET_SCALE + wave,
-              fx,
-              fy + 6 * ASSET_SCALE,
-            ])
-            .fill({ color: wfCol, alpha: 0.95 });
-        }
-        if (!b.maxHp || b.maxHp <= 0 || b.hp === undefined || b.hp >= b.maxHp) continue;
+    for (let i = 0; i < this.combatBuildingsCache.length; i++) {
+      const b = this.combatBuildingsCache[i]!;
+      if (b.underConstruction) {
+        this.drawIsoRect(this.combatGfx, b.x, b.y, b.sizeX, b.sizeY, camRotation, 0xf59e0b, 0.2);
         footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
-        const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));
-        const fillCol =
+        const prog = Math.max(0.05, Math.min(1, b.constructionProgress ?? 0));
+        this.drawHpBar(this.tempPt.x, this.tempPt.y - 36 * ASSET_SCALE, 40 * ASSET_SCALE, prog, 0xf4d35e);
+        continue;
+      }
+      // Faction pennant on Kontor / Warehouse roofs
+      if (b.buildingId === BUILDINGS.WAREHOUSE && b.ownerId > 0) {
+        footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
+        const wfCol =
           b.ownerId === FACTIONS.PIRATES
             ? 0xef4444
             : b.ownerId === FACTIONS.AI_OPPONENT
               ? 0xc084fc
               : b.ownerId === FACTIONS.AI_OPPONENT_2
                 ? 0xfb923c
-                : b.ownerId === this.localPlayerId
-                  ? 0x22c55e
-                  : 0xf59e0b;
-        this.drawHpBar(this.tempPt.x, this.tempPt.y - 38 * ASSET_SCALE, 36 * ASSET_SCALE, ratio, fillCol);
+                : b.ownerId === FACTIONS.PLAYER_2
+                  ? 0x34d399
+                  : b.ownerId === FACTIONS.PLAYER_3
+                    ? 0xfbbf24
+                    : b.ownerId === FACTIONS.PLAYER_4
+                      ? 0xfb7185
+                      : 0x38bdf8;
+        const wave = Math.sin(elapsedMs * 0.006 + b.id) * 1.8 * ASSET_SCALE;
+        const fx = this.tempPt.x;
+        const fy = this.tempPt.y - 46 * ASSET_SCALE;
+        this.combatGfx
+          .moveTo(fx, fy + 10 * ASSET_SCALE)
+          .lineTo(fx, fy)
+          .stroke({ width: 1.5 * ASSET_SCALE, color: 0xf8fafc, alpha: 0.9 })
+          .poly([
+            fx,
+            fy,
+            fx + 12 * ASSET_SCALE,
+            fy + 3 * ASSET_SCALE + wave,
+            fx,
+            fy + 6 * ASSET_SCALE,
+          ])
+          .fill({ color: wfCol, alpha: 0.95 });
       }
+      if (!b.maxHp || b.maxHp <= 0 || b.hp === undefined || b.hp >= b.maxHp) continue;
+      footprintScreenCenter(b.x, b.y, b.sizeX, b.sizeY, camRotation, this.tempPt);
+      const ratio = Math.max(0, Math.min(1, b.hp / b.maxHp));
+      const fillCol =
+        b.ownerId === FACTIONS.PIRATES
+          ? 0xef4444
+          : b.ownerId === FACTIONS.AI_OPPONENT
+            ? 0xc084fc
+            : b.ownerId === FACTIONS.AI_OPPONENT_2
+              ? 0xfb923c
+              : b.ownerId === this.localPlayerId
+                ? 0x22c55e
+                : 0xf59e0b;
+      this.drawHpBar(this.tempPt.x, this.tempPt.y - 38 * ASSET_SCALE, 36 * ASSET_SCALE, ratio, fillCol);
     }
 
     for (let i = 0; i < groundUnits.length; i++) {
@@ -387,8 +427,17 @@ export class BuildPreview {
     camRotation: CameraRotation,
     elapsedMs: number,
   ): void {
+    if (fires.length === 0 && plagues.length === 0) {
+      if (this.fireGfxHasContent) {
+        this.fireGfx.clear();
+        this.fireGfxHasContent = false;
+      }
+      return;
+    }
+    if (elapsedMs - this.lastFireDrawMs < 66) return;
+    this.lastFireDrawMs = elapsedMs;
+    this.fireGfxHasContent = true;
     this.fireGfx.clear();
-    if (fires.length === 0 && plagues.length === 0) return;
 
     const pulse = 0.42 + 0.18 * Math.sin(elapsedMs * 0.0045);
     for (let i = 0; i < fires.length; i++) {
@@ -418,6 +467,19 @@ export class BuildPreview {
   }
 
   updateSelectedShipRing(x: number | null, y: number | null, camRotation: CameraRotation): void {
+    const unchanged =
+      camRotation === this.lastSelRot &&
+      ((x === null && this.lastSelX === null) ||
+        (x !== null &&
+          y !== null &&
+          this.lastSelX !== null &&
+          this.lastSelY !== null &&
+          Math.abs(x - this.lastSelX) < 0.04 &&
+          Math.abs(y - this.lastSelY) < 0.04));
+    if (unchanged) return;
+    this.lastSelX = x;
+    this.lastSelY = y;
+    this.lastSelRot = camRotation;
     this.selectionGfx.clear();
     if (x === null || y === null) return;
     gridToScreen(x, y, camRotation, this.tempPt);

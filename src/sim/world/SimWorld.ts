@@ -2943,13 +2943,31 @@ export class SimWorld {
     if (constructionChanged) econChanged = true;
 
     const profile = DIFFICULTY_PROFILES[this.difficulty];
+    // Pre-group economy buildings by island in a single pass instead of scanning all econBuildings per settlement
+    const econByIsland = new Map<number, Map<number, EconomyBuilding>>();
+    const treeEconBuildings: Array<[number, EconomyBuilding]> = [];
+    for (const [id, eb] of this.econBuildings) {
+      if (eb.instance.buildingId === BUILDINGS.TREE) {
+        treeEconBuildings.push([id, eb]);
+        continue;
+      }
+      const bIsl = this.getBuildingIsland(eb.instance);
+      let bucket = econByIsland.get(bIsl);
+      if (!bucket) {
+        bucket = new Map();
+        econByIsland.set(bIsl, bucket);
+      }
+      bucket.set(id, eb);
+    }
+
     for (const [islandId, inv] of this.settlements) {
       const islandOwner = this.settlementOwners.get(islandId) ?? HUMAN_PLAYER_ID;
       const humanOwnerState = this.humanPlayers.get(islandOwner);
-      const islandBuildings = new Map<number, EconomyBuilding>();
-      for (const [id, eb] of this.econBuildings) {
-        if (eb.instance.buildingId === BUILDINGS.TREE || this.getBuildingIsland(eb.instance) === islandId) {
-          islandBuildings.set(id, eb);
+      const islandBuildings = econByIsland.get(islandId) ?? new Map<number, EconomyBuilding>();
+      if (treeEconBuildings.length > 0) {
+        for (let i = 0; i < treeEconBuildings.length; i++) {
+          const entry = treeEconBuildings[i]!;
+          islandBuildings.set(entry[0], entry[1]);
         }
       }
       if (

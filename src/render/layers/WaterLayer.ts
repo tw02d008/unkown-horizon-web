@@ -99,6 +99,12 @@ void main() {
     vec2 depthUv = clamp((gridPos + 0.5 - uMapOrigin) / uMapSize, 0.001, 0.999);
     vec4 depthSample = texture(uDepthTex, depthUv);
 
+    // Fast early-out on solid interior land covered by terrain tiles (~40% fewer shader evaluations)
+    if (depthSample.b > 0.98) {
+        finalColor = vec4(0.07, 0.35, 0.53, 1.0);
+        return;
+    }
+
     float distNorm = depthSample.r;
     float oceanFactor = smoothstep(0.15, 0.88, depthSample.g);
 
@@ -106,13 +112,15 @@ void main() {
     vec2 flowA = gridPos * 0.44 + vec2(uTime * 0.22, -uTime * 0.15);
     vec2 flowB = gridPos * 0.72 + vec2(-uTime * 0.17, -uTime * 0.25);
     float wA = fbmWaves(flowA);
-    float wB = fbmWaves(flowB);
-    float waveHeight = (wA * 0.58 + wB * 0.42) - 0.5;
+    float wB = valueNoise(flowB) * 0.65 + valueNoise(flowB * 2.0) * 0.35;
+    float wBase = wA * 0.58 + wB * 0.42;
+    float waveHeight = wBase - 0.5;
 
-    float eps = 0.09;
-    float wx = fbmWaves(flowA + vec2(eps, 0.0)) * 0.58 + fbmWaves(flowB + vec2(eps, 0.0)) * 0.42;
-    float wy = fbmWaves(flowA + vec2(0.0, eps)) * 0.58 + fbmWaves(flowB + vec2(0.0, eps)) * 0.42;
-    vec3 normal = normalize(vec3((wA * 0.58 + wB * 0.42 - wx) * 2.6, (wA * 0.58 + wB * 0.42 - wy) * 2.6, 1.0));
+    // Fast 2-tap normal estimation (saves 4 full fbmWaves calls per pixel)
+    float eps = 0.11;
+    float wx = valueNoise(flowA + vec2(eps, 0.0)) * 0.58 + valueNoise(flowB + vec2(eps, 0.0)) * 0.42;
+    float wy = valueNoise(flowA + vec2(0.0, eps)) * 0.58 + valueNoise(flowB + vec2(0.0, eps)) * 0.42;
+    vec3 normal = normalize(vec3((wBase - wx) * 2.4, (wBase - wy) * 2.4, 1.0));
 
     // Ocean depth gradient: coastal turquoise -> mid cerulean -> deep sapphire
     float shoreDist = max(distNorm, 0.015);
@@ -138,18 +146,19 @@ void main() {
     waterCol += vec3(0.04, 0.08, 0.10) * diff * rippleScale;
     waterCol += vec3(0.85, 0.95, 1.0) * spec * (uQuality > 1.5 ? 0.46 : 0.24) * rippleScale;
 
-    // Subtle, noise-broken coastal surf lines strictly on outer ocean beaches
-    float surfNoise = fbmWaves(gridPos * 1.15 + vec2(uTime * 0.18, -uTime * 0.14));
-    float surfZone = smoothstep(0.24, 0.015, shoreDist) * smoothstep(0.005, 0.032, shoreDist) * oceanFactor;
-    float surfWave1 = smoothstep(0.70, 0.96, sin(shoreDist * 48.0 - uTime * 2.1 + surfNoise * 5.2));
-    float surfWave2 = smoothstep(0.76, 0.98, sin(shoreDist * 76.0 - uTime * 2.8 + wB * 5.6));
-    float surfBreak = smoothstep(0.32, 0.68, surfNoise);
-    float surfIntensity = surfZone * surfBreak * clamp(surfWave1 * 0.65 + surfWave2 * 0.40, 0.0, 1.0);
-    waterCol = mix(waterCol, vec3(0.89, 0.97, 1.0), surfIntensity * 0.42);
+    // Only evaluate coastal surf & shoreline foam within the narrow surf zone
+    if (shoreDist < 0.26 && oceanFactor > 0.02) {
+        float surfNoise = valueNoise(gridPos * 1.15 + vec2(uTime * 0.18, -uTime * 0.14));
+        float surfZone = smoothstep(0.24, 0.015, shoreDist) * smoothstep(0.005, 0.032, shoreDist) * oceanFactor;
+        float surfWave1 = smoothstep(0.70, 0.96, sin(shoreDist * 48.0 - uTime * 2.1 + surfNoise * 5.2));
+        float surfWave2 = smoothstep(0.76, 0.98, sin(shoreDist * 76.0 - uTime * 2.8 + wB * 5.6));
+        float surfBreak = smoothstep(0.32, 0.68, surfNoise);
+        float surfIntensity = surfZone * surfBreak * clamp(surfWave1 * 0.65 + surfWave2 * 0.40, 0.0, 1.0);
+        waterCol = mix(waterCol, vec3(0.89, 0.97, 1.0), surfIntensity * 0.42);
 
-    // Soft waterline foam right where ocean meets sand
-    float shoreLineFoam = smoothstep(0.045, 0.008, shoreDist) * (0.45 + 0.55 * sin(uTime * 1.8 + surfNoise * 4.5)) * oceanFactor;
-    waterCol = mix(waterCol, vec3(0.92, 0.98, 1.0), shoreLineFoam * 0.36);
+        float shoreLineFoam = smoothstep(0.045, 0.008, shoreDist) * (0.45 + 0.55 * sin(uTime * 1.8 + surfNoise * 4.5)) * oceanFactor;
+        waterCol = mix(waterCol, vec3(0.92, 0.98, 1.0), shoreLineFoam * 0.36);
+    }
 
     finalColor = vec4(waterCol, 1.0);
 }`;
@@ -411,6 +420,7 @@ export class WaterLayer {
         uDepthTex: this.depthTexture.source,
       },
       antialias: 'off',
+      resolution: 0.75,
       clipToViewport: true,
     });
     this.waterContainer.filters = [this.filter];

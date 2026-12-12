@@ -667,7 +667,13 @@ export class MapRenderer {
     maxWorldX = Infinity,
     minWorldY = -Infinity,
     maxWorldY = Infinity,
+    zoom = 1,
   ): void {
+    // Throttle ambient sway & sprite-frame stepping to ~18 FPS so PixiJS does not rebuild
+    // the entire entity RenderGroup transform batch 60 times per second on static scenes.
+    if (this.lastElapsedMs > 0 && elapsedMs - this.lastElapsedMs < 55) {
+      return;
+    }
     this.lastElapsedMs = elapsedMs;
     const pad = 128 * ASSET_SCALE;
     const x0 = minWorldX - pad;
@@ -675,17 +681,19 @@ export class MapRenderer {
     const y0 = minWorldY - pad;
     const y1 = maxWorldY + pad;
 
-    for (let i = 0; i < this.vegetationEntities.length; i++) {
-      const ent = this.vegetationEntities[i];
-      if (!ent || !ent.sprite.visible) continue;
-      const sx = ent.sprite.x;
-      const sy = ent.sprite.y;
-      if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
-      const phase = ent.data.x * 0.61 + ent.data.y * 0.37;
-      const breeze = Math.sin(elapsedMs * 0.00085 + phase);
-      const gust = Math.sin(elapsedMs * 0.00043 + ent.data.x * 0.14) * 0.4 + 0.6;
-      ent.sprite.skew.x = breeze * gust * 0.015;
-      ent.sprite.rotation = Math.sin(elapsedMs * 0.00068 + phase * 1.31) * 0.008;
+    if (zoom >= 0.48) {
+      for (let i = 0; i < this.vegetationEntities.length; i++) {
+        const ent = this.vegetationEntities[i];
+        if (!ent || !ent.sprite.visible) continue;
+        const sx = ent.sprite.x;
+        const sy = ent.sprite.y;
+        if (sx < x0 || sx > x1 || sy < y0 || sy > y1) continue;
+        const phase = ent.data.x * 0.61 + ent.data.y * 0.37;
+        const breeze = Math.sin(elapsedMs * 0.00085 + phase);
+        const gust = Math.sin(elapsedMs * 0.00043 + ent.data.x * 0.14) * 0.4 + 0.6;
+        ent.sprite.skew.x = breeze * gust * 0.015;
+        ent.sprite.rotation = Math.sin(elapsedMs * 0.00068 + phase * 1.31) * 0.008;
+      }
     }
 
     for (let i = 0; i < this.animatedEntities.length; i++) {

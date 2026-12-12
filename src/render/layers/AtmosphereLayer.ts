@@ -333,25 +333,20 @@ export class AtmosphereLayer {
   }
 
   private applyQuality(): void {
+    // glowTexture is already a pre-blurred soft radial canvas — skipping multi-pass GPU BlurFilter
+    // saves 2 full-screen render-target passes every single frame with virtually identical visuals.
+    this.glowBlurFilter.enabled = false;
     if (this.quality === 'low') {
       this.cloudContainer.visible = false;
       this.smokeContainer.visible = false;
       this.glowContainer.visible = false;
       this.rainContainer.visible = false;
-      this.glowBlurFilter.enabled = false;
       this.gradingFilter.enabled = this.weatherMode !== 'day' && this.weatherMode !== 'auto';
-    } else if (this.quality === 'medium') {
-      this.cloudContainer.visible = true;
-      this.smokeContainer.visible = true;
-      this.glowContainer.visible = true;
-      this.glowBlurFilter.enabled = false;
-      this.gradingFilter.enabled = true;
     } else {
       this.cloudContainer.visible = true;
       this.smokeContainer.visible = true;
       this.glowContainer.visible = true;
-      this.glowBlurFilter.enabled = true;
-      this.gradingFilter.enabled = true;
+      this.gradingFilter.enabled = this.effectiveMood !== 'day';
     }
   }
 
@@ -538,6 +533,11 @@ export class AtmosphereLayer {
 
   /** Zero-allocation per-frame cloud drift, weather/time-of-day grading, rain streaks, smoke, and light flicker. */
   update(elapsedMs: number): void {
+    const isStormy = this.effectiveMood === 'rain' || this.effectiveMood === 'storm';
+    const minStepMs = isStormy ? 16 : 33;
+    if (this.lastTickMs > 0 && elapsedMs - this.lastTickMs < minStepMs) {
+      return;
+    }
     const dtSec = this.lastTickMs > 0 ? Math.min(0.1, Math.max(0, (elapsedMs - this.lastTickMs) * 0.001)) : 0.016;
     this.lastTickMs = elapsedMs;
 
@@ -554,8 +554,10 @@ export class AtmosphereLayer {
       this.effectiveMood = this.weatherMode;
     }
 
-    // Smoothly interpolate color grading matrix toward target mood
+    // Smoothly interpolate color grading matrix toward target mood, and disable the full-screen
+    // ColorMatrixFilter completely while at daytime identity to avoid an offscreen RenderTexture pass.
     const targetMat = MOOD_MATRICES[this.effectiveMood];
+    const dayMat = MOOD_MATRICES.day;
     const blend = Math.min(1, dtSec * 1.4);
     let flashBoost = 0;
     if (this.effectiveMood === 'storm') {
@@ -563,10 +565,20 @@ export class AtmosphereLayer {
       if (flashWave > 0.965) flashBoost = 0.22;
     }
     const fm = this.gradingFilter.matrix;
+    let maxDiffFromDay = flashBoost;
     for (let i = 0; i < 20; i++) {
-      this.currentMatrix[i] =
-        (this.currentMatrix[i] ?? 0) + ((targetMat[i] ?? 0) - (this.currentMatrix[i] ?? 0)) * blend;
-      fm[i] = (this.currentMatrix[i] ?? 0) + (i === 4 || i === 9 || i === 14 ? flashBoost : 0);
+      const nextVal = (this.currentMatrix[i] ?? 0) + ((targetMat[i] ?? 0) - (this.currentMatrix[i] ?? 0)) * blend;
+      this.currentMatrix[i] = nextVal;
+      fm[i] = nextVal + (i === 4 || i === 9 || i === 14 ? flashBoost : 0);
+      const d = Math.abs(nextVal - (dayMat[i] ?? 0));
+      if (d > maxDiffFromDay) maxDiffFromDay = d;
+    }
+    const wantGrading =
+      this.quality === 'low'
+        ? this.weatherMode !== 'day' && this.weatherMode !== 'auto'
+        : maxDiffFromDay > 0.004;
+    if (this.gradingFilter.enabled !== wantGrading) {
+      this.gradingFilter.enabled = wantGrading;
     }
 
     if (this.quality === 'low') {

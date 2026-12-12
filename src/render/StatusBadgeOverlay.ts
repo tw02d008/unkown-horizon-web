@@ -79,7 +79,12 @@ export class StatusBadgeOverlay {
     this.items = [];
   }
 
+  private lastAnimMs = -1000;
+
   animate(elapsedMs: number, zoom = 1): void {
+    if (this.items.length === 0) return;
+    if (elapsedMs - this.lastAnimMs < 50) return;
+    this.lastAnimMs = elapsedMs;
     const showAll = zoom >= 0.48;
     for (const item of this.items) {
       item.node.visible = item.highPriority || showAll;
