@@ -484,6 +484,14 @@ export class MapRenderer {
     }
   }
 
+  /** Rebuilds tilemap GPU vertex buffers & refreshes all entity/road sprites after a WebGL context restore. */
+  rebuildAfterContextRestore(): void {
+    if (this.currentMap) {
+      this.renderTerrainAndWater(this.currentMap);
+      this.updateEntitiesAndRoads();
+    }
+  }
+
   /**
    * Zero-allocation per-frame update of interpolated unit positions, animated sprite frames,
    * and multi-tile topological depth ordering against buildings.
@@ -595,7 +603,10 @@ export class MapRenderer {
 
   private rebuildAllSprites(buildings: readonly BuildingInstanceData[]): void {
     for (const child of this.layers.entity.removeChildren()) child.destroy();
-    for (const child of this.layers.decal.removeChildren()) child.destroy();
+    for (const road of this.roadSprites.values()) {
+      this.layers.decal.removeChild(road.sprite);
+      road.sprite.destroy();
+    }
     this.entities.length = 0;
     this.vegetationEntities.length = 0;
     this.animatedEntities.length = 0;

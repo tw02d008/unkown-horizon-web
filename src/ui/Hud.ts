@@ -104,15 +104,29 @@ export class Hud {
       this.btnHudRestore.onclick = () => this.setHudHidden(false);
     }
 
-    if (this.hudEl) {
-      const sync = (): void => this.syncHudBottom();
-      sync();
-      if (typeof ResizeObserver !== 'undefined') {
-        new ResizeObserver(sync).observe(this.hudEl);
-      }
-      window.addEventListener('resize', sync);
-      window.addEventListener('orientationchange', () => window.setTimeout(sync, 220));
+    const bottomDockEl = document.getElementById('bottom-dock');
+    const syncLayoutMetrics = (): void => {
+      this.syncHudBottom();
+      this.syncBottomDockHeight(bottomDockEl);
+    };
+    syncLayoutMetrics();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncLayoutMetrics);
+      if (this.hudEl) ro.observe(this.hudEl);
+      if (bottomDockEl) ro.observe(bottomDockEl);
     }
+    window.addEventListener('resize', syncLayoutMetrics);
+    window.addEventListener('orientationchange', () => window.setTimeout(syncLayoutMetrics, 220));
+  }
+
+  private syncBottomDockHeight(bottomDockEl: HTMLElement | null): void {
+    if (this.hudHidden || !bottomDockEl) {
+      document.documentElement.style.setProperty('--bottom-dock-height', '12px');
+      return;
+    }
+    const rect = bottomDockEl.getBoundingClientRect();
+    const h = rect.height > 0 ? Math.ceil(window.innerHeight - rect.top) : 12;
+    document.documentElement.style.setProperty('--bottom-dock-height', `${Math.max(12, Math.min(320, h))}px`);
   }
 
   private syncHudBottom(): void {

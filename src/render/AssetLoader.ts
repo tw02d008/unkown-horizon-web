@@ -332,6 +332,15 @@ async function decodeAtlasBlob(
   return { resource: canvas, origW: actualOrigW, origH: actualOrigH, width: dstW, height: dstH };
 }
 
+interface TrackedAtlasSource {
+  readonly source: ImageSource;
+  readonly imageUrl: string;
+  readonly origW: number;
+  readonly origH: number;
+  readonly targetScale: number;
+  readonly preScaled: boolean;
+}
+
 async function loadCachedSpritesheet(
   jsonUrl: string,
   cache: AssetCache,
@@ -339,7 +348,7 @@ async function loadCachedSpritesheet(
   scale: number,
   forceFresh = false,
   expectWebp = false,
-): Promise<{ sheet: Spritesheet; fromCache: boolean }> {
+): Promise<{ sheet: Spritesheet; fromCache: boolean; trackedSource: TrackedAtlasSource }> {
   let { data: rawData, fromCache: jsonFromCache } = await cache.fetchJson<SpritesheetData>(jsonUrl, forceFresh);
 
   const slashIdx = jsonUrl.lastIndexOf('/');
@@ -385,11 +394,24 @@ async function loadCachedSpritesheet(
     resolution: effectiveScale,
     scaleMode: 'linear',
     alphaMode: 'premultiply-alpha-on-upload',
+    autoGarbageCollect: false,
   });
+  source.autoGarbageCollect = false;
   const baseTex = new Texture({ source });
   const sheet = new Spritesheet(baseTex, sheetData);
   await sheet.parse();
-  return { sheet, fromCache: jsonFromCache && imgFromCache };
+  return {
+    sheet,
+    fromCache: jsonFromCache && imgFromCache,
+    trackedSource: {
+      source,
+      imageUrl,
+      origW: choice.origW,
+      origH: choice.origH,
+      targetScale: choice.targetScale,
+      preScaled: choice.preScaled,
+    },
+  };
 }
 
 function yieldMacroTask(): Promise<void> {
@@ -423,6 +445,7 @@ export class AssetLoader {
   readonly memoryProfile: AssetMemoryProfile;
   readonly assetCache: AssetCache;
   private readonly textures = new Map<string, Texture>();
+  private readonly loadedSources: TrackedAtlasSource[] = [];
   private readonly loadedCategories = new Set<string>();
   private readonly pendingCategories = new Map<string, Promise<void>>();
   private readonly angleKeysCache = new WeakMap<Record<number, AnimSequence>, number[]>();
@@ -433,6 +456,34 @@ export class AssetLoader {
   constructor(memoryProfile?: AssetMemoryProfile, assetCache?: AssetCache) {
     this.memoryProfile = memoryProfile ?? detectAssetMemoryProfile();
     this.assetCache = assetCache ?? new AssetCache();
+  }
+
+  /**
+   * Re-uploads (and if WebKit closed an ImageBitmap, re-decodes from local Cache Storage)
+   * every loaded atlas ImageSource after a WebGL context loss/restore event on iPadOS/iOS Safari.
+   */
+  async restoreAllTexturesAfterContextLoss(): Promise<void> {
+    for (const entry of this.loadedSources) {
+      try {
+        const res = entry.source.resource as { width?: number; height?: number } | null;
+        const needsRedecode = !res || (typeof res.width === 'number' && res.width === 0);
+        if (needsRedecode) {
+          const { blob } = await this.assetCache.fetchBlob(entry.imageUrl, 'image');
+          const decoded = await decodeAtlasBlob(
+            blob,
+            entry.origW,
+            entry.origH,
+            entry.targetScale,
+            entry.preScaled,
+          );
+          entry.source.resource = decoded.resource;
+        }
+        entry.source.autoGarbageCollect = false;
+        entry.source.update();
+      } catch (err) {
+        console.warn(`[AssetLoader] Failed to restore texture ${entry.imageUrl} after WebGL context restore:`, err);
+      }
+    }
   }
 
   static getCategoryForFrameKey(frameKey: string): string | null {
@@ -481,7 +532,7 @@ export class AssetLoader {
     const expectWebp = Boolean(this.manifest?.version.toLowerCase().includes('webp'));
 
     try {
-      return await loadCachedSpritesheet(
+      const res = await loadCachedSpritesheet(
         url,
         this.assetCache,
         useDownscale,
@@ -489,11 +540,13 @@ export class AssetLoader {
         false,
         expectWebp,
       );
+      this.loadedSources.push(res.trackedSource);
+      return { sheet: res.sheet, fromCache: res.fromCache };
     } catch (firstErr) {
       console.warn(`[AssetLoader] Cached load failed for ${url}, retrying fresh from network:`, firstErr);
       await this.assetCache.evict(url);
       try {
-        return await loadCachedSpritesheet(
+        const res = await loadCachedSpritesheet(
           url,
           this.assetCache,
           useDownscale,
@@ -501,10 +554,15 @@ export class AssetLoader {
           true,
           expectWebp,
         );
+        this.loadedSources.push(res.trackedSource);
+        return { sheet: res.sheet, fromCache: res.fromCache };
       } catch (retryErr) {
         console.warn(`[AssetLoader] Fresh cached load failed for ${url}, falling back to Pixi Assets.load:`, retryErr);
         const bustedUrl = this.assetCache.buildVersionedNetworkUrl(url, true);
         const sheet = await Assets.load<Spritesheet>(bustedUrl);
+        if (sheet.textureSource) {
+          sheet.textureSource.autoGarbageCollect = false;
+        }
         return { sheet, fromCache: false };
       }
     }

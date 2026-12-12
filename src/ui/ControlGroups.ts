@@ -134,7 +134,10 @@ export class ControlGroupBar {
   }
 
   render(manager: ControlGroupManager, activeSlot: ControlGroupSlot | null = null): void {
-    for (const { slot, target } of manager.getAll()) {
+    const entries = manager.getAll();
+    const hasAnyAssigned = entries.some((e) => e.target !== null);
+    this.root?.classList.toggle('all-empty', !hasAnyAssigned);
+    for (const { slot, target } of entries) {
       const btn = this.buttons.get(slot);
       if (!btn) continue;
       btn.classList.toggle('empty', target === null);

@@ -194,9 +194,11 @@ async function bootstrap(): Promise<void> {
     roundPixels: false,
     autoDensity: true,
     resolution: Math.min(window.devicePixelRatio || 1, maxDpr),
-    textureGCActive: true,
-    textureGCMaxIdle: memoryProfile.lowMemory ? 600 : 3600,
-    textureGCCheckCountMax: memoryProfile.lowMemory ? 120 : 600,
+    // Disable aggressive mid-game GPU texture GC: our atlases are pre-scaled (@0.5x.webp on mobile)
+    // and lazy-loaded by tier, whereas Pixi v8 GCSystem unloading active ImageBitmaps on iPadOS Safari
+    // causes island terrain, buildings, and ships to vanish while shaders/graphics stay visible.
+    gcActive: false,
+    textureGCActive: false,
   });
   app.canvas.style.touchAction = 'none';
   container.appendChild(app.canvas);
@@ -846,6 +848,10 @@ async function bootstrap(): Promise<void> {
     if (nextDiplo || nextStats || nextScen || nextLog) {
       if (isTouchUiActive || window.innerWidth <= 1180) {
         shipPanel.setVisible(false);
+        inspectedBuildingId = null;
+        inspectedIslandId = null;
+        selectedShipInspectorId = null;
+        statsPanel.showInspector(null);
       }
       if (isCompactPhoneViewport()) {
         buildMenu.setVisible(false);
@@ -1393,6 +1399,28 @@ async function bootstrap(): Promise<void> {
   assets.setOnCategoryLoaded(() => {
     mapRenderer.refreshTextures();
     refreshHoverPreview();
+  });
+
+  app.canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    console.warn('[WebGL] Context lost — waiting for restore');
+  });
+  app.canvas.addEventListener('webglcontextrestored', () => {
+    console.warn('[WebGL] Context restored — re-uploading textures and rebuilding tilemaps');
+    void assets.restoreAllTexturesAfterContextLoss().then(() => {
+      if (currentMap) {
+        waterLayer.setMap(currentMap);
+        mapRenderer.rebuildAfterContextRestore();
+        if (worldMirror) {
+          territoryOverlay.rebuild(worldMirror.grid, camera.getRotation());
+          atmosphereLayer.syncLightSources(worldMirror.buildings, activeFires, camera.getRotation());
+        }
+        if (clientFog) {
+          fogOverlay.setGrid(clientFog, camera.getRotation());
+        }
+      }
+      refreshHoverPreview();
+    });
   });
 
   const setTool = (tool: ActiveTool): void => {
