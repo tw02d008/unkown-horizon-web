@@ -286,7 +286,13 @@ async function bootstrap(): Promise<void> {
   const statusBadgeOverlay = new StatusBadgeOverlay(layers.overlay);
   const waterLayer = new WaterLayer(layers.water, layers.waterTilemap, layers.coast);
   const atmosphereLayer = new AtmosphereLayer(layers.root, layers.particle);
-  const livingWorld = new LivingWorldLayer(layers.decal, layers.overlay, layers.particle);
+  const livingWorld = new LivingWorldLayer(
+    layers.decal,
+    layers.overlay,
+    layers.particle,
+    assets,
+    rawGameData.actionSetIndex,
+  );
   const controlGroups = new ControlGroupManager();
   const controlGroupBar = new ControlGroupBar();
   const blueprintOverlay = new BlueprintOverlay(layers.overlay);

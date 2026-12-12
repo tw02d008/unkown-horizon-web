@@ -1,8 +1,9 @@
 import { Container, Sprite, Text, Texture } from 'pixi.js';
 import { ASSET_SCALE, BUILDINGS, type CameraRotation } from '../../shared/constants';
 import type { FogOfWarGrid } from '../../shared/fogOfWar';
-import type { BuildingInstanceData, ShipSummary } from '../../shared/types';
-import { gridToScreen, type IsoPoint } from '../iso/IsoMath';
+import type { ActionSetMap, BuildingInstanceData, ShipSummary } from '../../shared/types';
+import type { AssetLoader } from '../AssetLoader';
+import { getViewSpriteRotation, gridToScreen, type IsoPoint } from '../iso/IsoMath';
 import type { GraphicsQuality } from './WaterLayer';
 
 interface FloatingTextRecord {
@@ -56,11 +57,15 @@ interface FireworkParticle {
 
 interface CitizenStroller {
   readonly sprite: Sprite;
+  readonly primarySetId: string;
+  readonly fallbackSetId: string;
+  readonly animOffsetMs: number;
   active: boolean;
   fromX: number;
   fromY: number;
   toX: number;
   toY: number;
+  facingDeg: number;
   t: number;
   speed: number;
   laneOffsetX: number;
@@ -78,10 +83,30 @@ interface ShipTrackState {
 const MAX_WAKE_PARTICLES = 96;
 const MAX_DAMAGE_SMOKE = 44;
 const MAX_FIREWORK_PARTICLES = 96;
-const MAX_CITIZENS = 44;
+const MAX_CITIZENS = 28;
 
-const CITIZEN_COLORS = [0xfef3c7, 0xbfdbfe, 0xfecaca, 0xd9f99d, 0xfde68a, 0xe9d5ff] as const;
+/** Authentic Unknown Horizons 8-direction animated townspeople (loaded lazily from units-inhabitants). */
+const INHABITANT_ACTIONSETS = [
+  'as_pioneermale0',
+  'as_pioneerfemale0',
+  'as_settlermale0',
+  'as_settlerfemale0',
+  'as_citizenmale0',
+  'as_citizenfemale0',
+] as const;
+
+/** Core worker sprites already present in units-workers.json used seamlessly while units-inhabitants loads. */
+const FALLBACK_WORKER_ACTIONSETS = ['as_carrier0', 'as_lumberjackunit0', 'as_hunterunit0'] as const;
+
 const FIREWORK_COLORS = [0xfde047, 0x38bdf8, 0xfb7185, 0x4ade80, 0xf59e0b, 0xc084fc] as const;
+
+function gridDeltaToFacingDeg(dx: number, dy: number, fallback = 225): number {
+  if (dx === 0 && dy === 0) return fallback;
+  const sx = dx - dy;
+  const sy = dx + dy;
+  const deg = (Math.atan2(-sy, sx) * 180) / Math.PI;
+  return ((Math.round(deg / 45) * 45) % 360 + 360) % 360;
+}
 
 const TOWN_LIFE_BUILDINGS = new Set<number>([
   BUILDINGS.RESIDENTIAL,
@@ -130,49 +155,27 @@ function createSoftCircleTexture(innerRgba: string, outerRgba: string, size = 32
   return Texture.from(canvas);
 }
 
-function createCitizenTexture(): Texture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 16;
-  canvas.height = 24;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    // Ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
-    ctx.beginPath();
-    ctx.ellipse(8, 21, 4.5, 2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Tunic/cloak body (white so sprite.tint colors it cleanly)
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(5, 9, 6, 10, 2);
-    ctx.fill();
-    // Head
-    ctx.fillStyle = '#fde6c4';
-    ctx.beginPath();
-    ctx.arc(8, 6, 2.7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  return Texture.from(canvas);
-}
-
 /**
  * Purely visual "Living World" layer (Paket 3):
  * - Ship bow/stern foam wakes aligned with motion & wind
  * - Rising smoke & embers on damaged ships (< 55% HP)
- * - Strolling city citizens walking along road networks near residential/public buildings
+ * - Authentic 8-direction animated Unknown Horizons citizens strolling along town road networks
  * - Celebratory fireworks on tier-up and Cathedral completion
  *
  * Uses pre-allocated sprite pools (zero per-frame allocations after init).
  */
 export class LivingWorldLayer {
   private readonly wakeContainer = new Container({ label: 'living-wakes' });
-  private readonly citizenContainer = new Container({ label: 'living-citizens' });
+  private readonly citizenContainer = new Container({ label: 'living-citizens', sortableChildren: true });
   private readonly fxContainer = new Container({ label: 'living-fx' });
+
+  private readonly assets: AssetLoader | null;
+  private readonly actionSetIndex: ActionSetMap | null;
+  private inhabitantsAtlasRequested = false;
 
   private readonly wakeTexture: Texture;
   private readonly smokeTexture: Texture;
   private readonly sparkTexture: Texture;
-  private readonly citizenTexture: Texture;
 
   private readonly wakes: WakeParticle[] = [];
   private readonly damageSmokes: DamageSmokeParticle[] = [];
@@ -198,7 +201,15 @@ export class LivingWorldLayer {
   private windAngleDeg = 45;
   private windStrength = 0.65;
 
-  constructor(decalContainer: Container, entityOverlayContainer: Container, particleContainer: Container) {
+  constructor(
+    decalContainer: Container,
+    entityOverlayContainer: Container,
+    particleContainer: Container,
+    assets: AssetLoader | null = null,
+    actionSetIndex: ActionSetMap | null = null,
+  ) {
+    this.assets = assets;
+    this.actionSetIndex = actionSetIndex;
     decalContainer.addChild(this.wakeContainer);
     entityOverlayContainer.addChild(this.citizenContainer);
     particleContainer.addChild(this.fxContainer);
@@ -206,7 +217,6 @@ export class LivingWorldLayer {
     this.wakeTexture = createWakeTexture();
     this.smokeTexture = createSoftCircleTexture('rgba(55, 65, 81, 0.95)', 'rgba(55, 65, 81, 0)', 40);
     this.sparkTexture = createSoftCircleTexture('rgba(255, 250, 220, 0.95)', 'rgba(255, 200, 80, 0)', 24);
-    this.citizenTexture = createCitizenTexture();
 
     for (let i = 0; i < MAX_WAKE_PARTICLES; i++) {
       const sprite = new Sprite(this.wakeTexture);
@@ -292,23 +302,25 @@ export class LivingWorldLayer {
     }
 
     for (let i = 0; i < MAX_CITIZENS; i++) {
-      const sprite = new Sprite(this.citizenTexture);
-      sprite.anchor.set(0.5, 0.88);
-      sprite.scale.set(0.55 * ASSET_SCALE);
-      sprite.tint = CITIZEN_COLORS[i % CITIZEN_COLORS.length]!;
+      const sprite = new Sprite();
+      sprite.roundPixels = false;
       sprite.visible = false;
       this.citizenContainer.addChild(sprite);
       this.citizens.push({
         sprite,
+        primarySetId: INHABITANT_ACTIONSETS[i % INHABITANT_ACTIONSETS.length]!,
+        fallbackSetId: FALLBACK_WORKER_ACTIONSETS[i % FALLBACK_WORKER_ACTIONSETS.length]!,
+        animOffsetMs: (i * 197) % 1000,
         active: false,
         fromX: 0,
         fromY: 0,
         toX: 0,
         toY: 0,
+        facingDeg: 225,
         t: 0,
-        speed: 0.45,
-        laneOffsetX: ((i % 3) - 1) * 5 * ASSET_SCALE,
-        laneOffsetY: (((i >> 1) % 3) - 1) * 3 * ASSET_SCALE,
+        speed: 0.42,
+        laneOffsetX: ((i % 3) - 1) * 4 * ASSET_SCALE,
+        laneOffsetY: (((i >> 1) % 3) - 1) * 2.5 * ASSET_SCALE,
       });
     }
   }
@@ -437,8 +449,13 @@ export class LivingWorldLayer {
 
     const targetCount = Math.min(
       this.quality === 'high' ? MAX_CITIZENS : Math.floor(MAX_CITIZENS * 0.5),
-      Math.max(0, Math.min(townCenters.length * 2, Math.floor(this.roadTiles.length * 0.45))),
+      Math.max(0, Math.min(townCenters.length * 2, Math.floor(this.roadTiles.length * 0.4))),
     );
+
+    if (targetCount > 0 && this.assets && !this.inhabitantsAtlasRequested) {
+      this.inhabitantsAtlasRequested = true;
+      void this.assets.ensureCategories(['units-inhabitants']);
+    }
 
     for (let i = 0; i < this.citizens.length; i++) {
       const c = this.citizens[i]!;
@@ -460,8 +477,9 @@ export class LivingWorldLayer {
         c.fromY = start[1];
         c.toX = next[0];
         c.toY = next[1];
+        c.facingDeg = gridDeltaToFacingDeg(c.toX - c.fromX, c.toY - c.fromY, 225);
         c.t = this.nextRand();
-        c.speed = 0.34 + this.nextRand() * 0.24;
+        c.speed = 0.36 + this.nextRand() * 0.18;
         c.active = true;
       }
     }
@@ -696,7 +714,8 @@ export class LivingWorldLayer {
         p.sprite.alpha = Math.sin(t * Math.PI) * (p.isEmber ? 0.92 : 0.58);
       }
 
-      // Advance strolling city citizens
+      // Advance strolling city citizens with real 8-direction Unknown Horizons villager animations
+      const hasAtlas = Boolean(this.assets && this.actionSetIndex);
       for (let i = 0; i < this.citizens.length; i++) {
         const c = this.citizens[i]!;
         if (!c.active) continue;
@@ -722,17 +741,34 @@ export class LivingWorldLayer {
           }
           c.toX = next[0];
           c.toY = next[1];
+          c.facingDeg = gridDeltaToFacingDeg(c.toX - c.fromX, c.toY - c.fromY, c.facingDeg);
         }
 
         const gx = c.fromX + (c.toX - c.fromX) * c.t;
         const gy = c.fromY + (c.toY - c.fromY) * c.t;
-        if (this.fogGrid && this.fogGrid.enabled && !this.fogGrid.isExplored(Math.round(gx), Math.round(gy))) {
+        if (
+          !hasAtlas ||
+          (this.fogGrid && this.fogGrid.enabled && !this.fogGrid.isExplored(Math.round(gx), Math.round(gy)))
+        ) {
           c.sprite.visible = false;
           continue;
         }
+
+        const viewRot = getViewSpriteRotation(c.facingDeg, camRot);
+        const frameIdx = Math.floor((elapsedMs + c.animOffsetMs) / 55);
+        const tex =
+          this.assets!.resolveActionTexture(this.actionSetIndex!, c.primarySetId, ['move', 'idle'], viewRot, frameIdx) ??
+          this.assets!.resolveActionTexture(this.actionSetIndex!, c.fallbackSetId, ['move', 'idle'], viewRot, frameIdx);
+        if (!tex) {
+          c.sprite.visible = false;
+          continue;
+        }
+
         gridToScreen(gx, gy, camRot, this.tempPt2);
-        const bob = Math.abs(Math.sin(c.t * Math.PI * 3)) * 1.8 * ASSET_SCALE;
-        c.sprite.position.set(this.tempPt2.x + c.laneOffsetX, this.tempPt2.y + c.laneOffsetY - bob);
+        c.sprite.texture = tex;
+        c.sprite.anchor.set(tex.defaultAnchor?.x ?? 0.5, tex.defaultAnchor?.y ?? 0.5);
+        c.sprite.position.set(this.tempPt2.x + c.laneOffsetX, this.tempPt2.y + c.laneOffsetY);
+        c.sprite.zIndex = Math.round(this.tempPt2.y);
         c.sprite.visible = true;
       }
     }
@@ -780,7 +816,6 @@ export class LivingWorldLayer {
     this.wakeTexture.destroy(true);
     this.smokeTexture.destroy(true);
     this.sparkTexture.destroy(true);
-    this.citizenTexture.destroy(true);
     this.wakeContainer.destroy({ children: true });
     this.citizenContainer.destroy({ children: true });
     this.fxContainer.destroy({ children: true });
